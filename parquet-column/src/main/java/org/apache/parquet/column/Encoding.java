@@ -47,6 +47,8 @@ import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainDo
 import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainFloatDictionary;
 import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainIntegerDictionary;
 import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainLongDictionary;
+import org.apache.parquet.column.values.pfor.PforValuesReaderForInt;
+import org.apache.parquet.column.values.pfor.PforValuesReaderForLong;
 import org.apache.parquet.column.values.plain.BinaryPlainValuesReader;
 import org.apache.parquet.column.values.plain.BooleanPlainValuesReader;
 import org.apache.parquet.column.values.plain.FixedLenByteArrayPlainValuesReader;
@@ -166,6 +168,27 @@ public enum Encoding {
         default:
           throw new ParquetDecodingException(
               "ALP encoding is only supported for FLOAT and DOUBLE, not " + descriptor.getType());
+      }
+    }
+  },
+
+  /**
+   * PFOR (Patched Frame of Reference) encoding for INT32 and INT64 types.
+   * Compresses integer columns by subtracting the minimum value, selecting an
+   * optimal bit width via a cost model, bit-packing the deltas, and storing
+   * outlier values as exceptions.
+   */
+  PFOR {
+    @Override
+    public ValuesReader getValuesReader(ColumnDescriptor descriptor, ValuesType valuesType) {
+      switch (descriptor.getType()) {
+        case INT32:
+          return new PforValuesReaderForInt();
+        case INT64:
+          return new PforValuesReaderForLong();
+        default:
+          throw new ParquetDecodingException(
+              "PFOR encoding is only supported for INT32 and INT64, not " + descriptor.getType());
       }
     }
   },
