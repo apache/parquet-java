@@ -25,20 +25,7 @@ import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
 import org.apache.parquet.column.values.bitpacking.Packer;
 import org.apache.parquet.io.ParquetDecodingException;
 
-/**
- * PFOR values reader for INT64 type with lazy per-vector decoding.
- *
- * <p>Reads PFOR-encoded long values from the PFOR page layout.
- * Each vector is decoded on first access.
- *
- * <p>Per-vector format:
- * <pre>
- * PforVectorInfo (11B): frame_of_reference(8) + bit_width(1) + num_exceptions(2)
- * PackedValues: ceil(N * bit_width / 8) bytes
- * ExceptionPositions: num_exceptions * 2 bytes
- * ExceptionValues: num_exceptions * 8 bytes
- * </pre>
- */
+/** Reads INT64 PFOR pages; see {@link PforValuesReader} and {@link PforConstants}. */
 public class PforValuesReaderForLong extends PforValuesReader {
 
   private long[] decodedValues;
@@ -78,9 +65,18 @@ public class PforValuesReaderForLong extends PforValuesReader {
     int pos = getVectorDataPosition(vectorIdx);
 
     long frameOfReference = getLongLE(vectorsData, pos);
-    int bitWidth = readBitWidth(pos + 8, vectorIdx);
+    int bitWidthByte = vectorsData.get(pos + 8) & 0xFF;
+    int bitWidth = bitWidthByte & BIT_WIDTH_MASK;
+    boolean delta = (bitWidthByte & DELTA_FLAG) != 0;
     int numExceptions = getShortLE(vectorsData, pos + 9);
     pos += INT64_VECTOR_INFO_SIZE;
+
+    long startValue = 0;
+    if (delta) {
+      checkStartValueRoom(pos);
+      startValue = getLongLE(vectorsData, pos);
+      pos += INT64_VALUE_BYTE_WIDTH;
+    }
     checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);
 
     if (bitWidth > 0) {
@@ -91,12 +87,10 @@ public class PforValuesReaderForLong extends PforValuesReader {
       }
     }
 
-    // Add frame of reference to reconstruct values
     for (int i = 0; i < vectorLen; i++) {
       decodedValues[i] = residualsBuffer[i] + frameOfReference;
     }
 
-    // Overwrite exception slots with their original values
     for (int e = 0; e < numExceptions; e++) {
       int position = getShortLE(vectorsData, pos);
       checkExceptionPosition(position, vectorLen);
@@ -106,6 +100,17 @@ public class PforValuesReaderForLong extends PforValuesReader {
     for (int e = 0; e < numExceptions; e++) {
       decodedValues[excPositionsBuffer[e]] = getLongLE(vectorsData, pos);
       pos += Long.BYTES;
+    }
+
+    // A delta vector sums its differences after the patch, because summing first would carry an
+    // exception's zero placeholder into every later value. The sum wraps, as the writer's
+    // subtraction does.
+    if (delta) {
+      long acc = startValue;
+      for (int i = 0; i < vectorLen; i++) {
+        acc += decodedValues[i];
+        decodedValues[i] = acc;
+      }
     }
   }
 

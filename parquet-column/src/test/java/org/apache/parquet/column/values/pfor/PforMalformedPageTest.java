@@ -97,28 +97,41 @@ public class PforMalformedPageTest {
     List<Page> pages = new ArrayList<>();
     pages.add(new Page(
         "int sequential",
-        ints(new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator()), noisy),
+        ints(
+            new PforValuesWriter.IntPforValuesWriter(
+                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
+            noisy),
         n,
         false));
     pages.add(new Page(
         "int exceptions",
         ints(
-            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator()),
+            new PforValuesWriter.IntPforValuesWriter(
+                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
             outliers),
         n,
         false));
     pages.add(new Page(
-        "int small vectors",
+        "int delta",
         ints(
-            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), 64),
+            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), true),
             sorted),
         n,
         false));
     pages.add(new Page(
         "long sequential",
         longs(
-            new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator()),
+            new PforValuesWriter.LongPforValuesWriter(
+                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
             longOutliers),
+        n,
+        true));
+    pages.add(new Page(
+        "long delta",
+        longs(
+            new PforValuesWriter.LongPforValuesWriter(
+                1 << 16, 1 << 20, new HeapByteBufferAllocator(), true),
+            longSorted),
         n,
         true));
     return pages;

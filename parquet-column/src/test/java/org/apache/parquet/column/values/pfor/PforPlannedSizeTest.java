@@ -51,10 +51,9 @@ public class PforPlannedSizeTest {
     return end - start;
   }
 
-  // The writer frames each vector at its minimum and asks the planner for the width.
-  private static void assertIntSizes(String name, int[] values) throws Exception {
+  private static void assertIntSizes(String name, int[] values, boolean delta) throws Exception {
     PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator());
+        new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), delta);
     for (int value : values) {
       writer.writeInteger(value);
     }
@@ -64,23 +63,18 @@ public class PforPlannedSizeTest {
     for (int v = 0; v < vectors; v++) {
       int from = v * 1024;
       int len = Math.min(1024, values.length - from);
-      int[] residuals = Arrays.copyOfRange(values, from, from + len);
-      int min = Arrays.stream(residuals).min().getAsInt();
-      for (int i = 0; i < len; i++) {
-        residuals[i] -= min;
-      }
-      PforPlanner.BitWidthResult width = PforPlanner.findBitWidthForInt(residuals, len);
-      long costBits = (long) len * width.bitWidth + (long) width.numExceptions * (16 + 32);
-      long planned = PforConstants.INT32_VECTOR_INFO_SIZE + (costBits + 7) / 8;
+      int[] vector = Arrays.copyOfRange(values, from, from + len);
+      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForInt(vector, len, new int[len], delta);
+      long planned = PforConstants.INT32_VECTOR_INFO_SIZE + (plan.costBits + 7) / 8;
       assertThat((long) vectorBytes(page, v, vectors))
           .as(name + ", vector " + v)
           .isEqualTo(planned);
     }
   }
 
-  private static void assertLongSizes(String name, long[] values) throws Exception {
+  private static void assertLongSizes(String name, long[] values, boolean delta) throws Exception {
     PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator());
+        new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), delta);
     for (long value : values) {
       writer.writeLong(value);
     }
@@ -90,14 +84,9 @@ public class PforPlannedSizeTest {
     for (int v = 0; v < vectors; v++) {
       int from = v * 1024;
       int len = Math.min(1024, values.length - from);
-      long[] residuals = Arrays.copyOfRange(values, from, from + len);
-      long min = Arrays.stream(residuals).min().getAsLong();
-      for (int i = 0; i < len; i++) {
-        residuals[i] -= min;
-      }
-      PforPlanner.BitWidthResult width = PforPlanner.findBitWidthForLong(residuals, len);
-      long costBits = (long) len * width.bitWidth + (long) width.numExceptions * (16 + 64);
-      long planned = PforConstants.INT64_VECTOR_INFO_SIZE + (costBits + 7) / 8;
+      long[] vector = Arrays.copyOfRange(values, from, from + len);
+      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForLong(vector, len, new long[len], delta);
+      long planned = PforConstants.INT64_VECTOR_INFO_SIZE + (plan.costBits + 7) / 8;
       assertThat((long) vectorBytes(page, v, vectors))
           .as(name + ", vector " + v)
           .isEqualTo(planned);
@@ -118,19 +107,25 @@ public class PforPlannedSizeTest {
       cluster[i] = i % 10 == 0 ? random.nextInt(1_000_000) : 8_000_000 + random.nextInt(8);
     }
     Arrays.fill(constant, 42);
-    assertIntSizes("sorted", sorted);
-    assertIntSizes("random", random32);
-    assertIntSizes("cluster", cluster);
-    assertIntSizes("constant", constant);
+    int[][] columns = {sorted, random32, cluster, constant};
+    String[] names = {"sorted", "random", "cluster", "constant"};
+    for (int c = 0; c < columns.length; c++) {
+      assertIntSizes(names[c] + ", values only", columns[c], false);
+      assertIntSizes(names[c] + ", delta chosen per vector", columns[c], true);
+    }
 
     long[] longSorted = new long[N];
     long[] longRandom = new long[N];
+    long[] longConstant = new long[N];
     long y = 1L << 40;
     for (int i = 0; i < N; i++) {
       longSorted[i] = y += random.nextInt(1000);
       longRandom[i] = random.nextLong();
     }
-    assertLongSizes("long sorted", longSorted);
-    assertLongSizes("long random", longRandom);
+    Arrays.fill(longConstant, -7L);
+    assertLongSizes("long sorted, values only", longSorted, false);
+    assertLongSizes("long sorted, delta chosen", longSorted, true);
+    assertLongSizes("long random, delta chosen", longRandom, true);
+    assertLongSizes("long constant", longConstant, true);
   }
 }

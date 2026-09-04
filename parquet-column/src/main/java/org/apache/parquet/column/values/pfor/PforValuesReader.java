@@ -168,24 +168,11 @@ abstract class PforValuesReader extends ValuesReader {
   }
 
   /**
-   * Reads a vector's bit width, rejecting a width byte that sets the reserved bit.
-   *
-   * @param pos position of the width byte
-   */
-  protected int readBitWidth(int pos, int vectorIdx) {
-    int widthByte = vectorsData.get(pos) & 0xFF;
-    if ((widthByte & RESERVED_BIT_WIDTH_BIT) != 0) {
-      throw new ParquetDecodingException(
-          "PFOR vector " + vectorIdx + " sets the reserved bit of its bit width byte: " + widthByte);
-    }
-    return widthByte;
-  }
-
-  /**
    * Checks a vector's bit width, exception count and size against the bytes that remain. They come
    * off the wire and size the writes into the fixed-size decode buffers.
    *
-   * @param pos position of the packed values, that is, just past the vector info
+   * @param pos position of the packed values: after the vector info, and after the start value in
+   *     a delta vector
    */
   protected void checkVectorInfo(int pos, int bitWidth, int numExceptions, int vectorLen) {
     int maxBitWidth = valueByteWidth * Byte.SIZE;
@@ -201,6 +188,19 @@ abstract class PforValuesReader extends ValuesReader {
     if (needed > remaining) {
       throw new ParquetDecodingException(
           "PFOR vector needs " + needed + " bytes but only " + remaining + " remain");
+    }
+  }
+
+  /**
+   * Checks that a delta vector's start value is inside the page. The offset check ran before the
+   * delta flag was known, so it did not cover these bytes.
+   *
+   * @param pos position of the start value, after the vector info
+   */
+  protected void checkStartValueRoom(int pos) {
+    if (pos + valueByteWidth > vectorsData.limit()) {
+      throw new ParquetDecodingException("PFOR delta vector needs " + valueByteWidth
+          + " bytes for its start value but only " + (vectorsData.limit() - pos) + " remain");
     }
   }
 

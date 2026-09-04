@@ -109,7 +109,7 @@ public class TestInterOpPforPages {
       return;
     }
     PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator());
+        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator(), false);
     for (int value : values) {
       writer.writeInteger(value);
     }
@@ -131,7 +131,7 @@ public class TestInterOpPforPages {
       return;
     }
     PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator());
+        new PforValuesWriter.LongPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator(), false);
     for (long value : values) {
       writer.writeLong(value);
     }

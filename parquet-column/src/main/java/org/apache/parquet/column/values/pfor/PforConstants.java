@@ -30,6 +30,12 @@ import org.apache.parquet.Preconditions;
  *   <li>Bit-packing the residuals at that width</li>
  *   <li>Storing the values that do not fit, the exceptions, with their positions</li>
  * </ol>
+ *
+ * <p>A writer may first replace the values of a vector with the differences
+ * between successive values -- the delta mode -- and run all of the above on
+ * those instead. The choice is recorded per vector in bit 7 of the bit width
+ * byte, and such a vector carries its own first value so that it still decodes
+ * without the vector before it.
  */
 public final class PforConstants {
 
@@ -48,9 +54,17 @@ public final class PforConstants {
   static final int MAX_LOG_VECTOR_SIZE = 15;
   static final int MIN_LOG_VECTOR_SIZE = 3;
 
-  // Bit 7 of a vector's bit width byte is reserved. A reader rejects a vector that sets it,
-  // because a later version of the format may give it a meaning.
-  static final int RESERVED_BIT_WIDTH_BIT = 0x80;
+  // The width has seven bits because 64 needs seven. Reading it with six bits would take an INT64
+  // vector of width 64 for a constant vector of width 0, and nothing downstream would notice.
+  public static final int BIT_WIDTH_MASK = 0x7F;
+  public static final int DELTA_FLAG = 0x80;
+
+  // A delta vector stores its first value between its info block and its packed
+  // residuals, so its header is that much longer.
+  public static int vectorInfoSize(int valueByteWidth, boolean delta) {
+    int base = valueByteWidth == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
+    return delta ? base + valueByteWidth : base;
+  }
 
   public static final int INT32_VECTOR_INFO_SIZE = 7;
   public static final int INT64_VECTOR_INFO_SIZE = 11;
