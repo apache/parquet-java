@@ -376,22 +376,98 @@ public class PforAdversarialTest {
     assertRejected(() -> initIntReader(bad, OUTLIER_VECTOR_LEN), "bytes but only");
   }
 
-  // Bit 7 of the bit width byte is reserved, so a reader rejects a vector that sets it rather
-  // than guess what a later version of the format means by it.
+  // The writer takes delta mode for these vectors: a step of 1000 over 64 values needs 16 bits per
+  // value, while the differences are constant and pack at width 0.
+  private static final int DELTA_VECTOR_LEN = 64;
+
+  private static byte[] deltaIntPage() throws Exception {
+    int[] values = new int[DELTA_VECTOR_LEN];
+    for (int i = 0; i < DELTA_VECTOR_LEN; i++) {
+      values[i] = 1_000_000 + i * 1000;
+    }
+    return requireDeltaVector(intPage(DELTA_VECTOR_LEN, values), PforConstants.INT32_VECTOR_INFO_SIZE);
+  }
+
+  private static byte[] deltaLongPage() throws Exception {
+    long[] values = new long[DELTA_VECTOR_LEN];
+    for (int i = 0; i < DELTA_VECTOR_LEN; i++) {
+      values[i] = 1_700_000_000_000L + (long) i * 100_000;
+    }
+    return requireDeltaVector(longPage(DELTA_VECTOR_LEN, values), PforConstants.INT64_VECTOR_INFO_SIZE);
+  }
+
+  // A delta vector with one difference far outside the cluster, so it carries an
+  // exception whose position the tests below can corrupt.
+  private static byte[] deltaOutlierIntPage() throws Exception {
+    int[] values = new int[DELTA_VECTOR_LEN];
+    for (int i = 0; i < DELTA_VECTOR_LEN; i++) {
+      values[i] = 500 + i * 3 + (i >= 40 ? 5_000_000 : 0);
+    }
+    return requireDeltaVector(intPage(DELTA_VECTOR_LEN, values), PforConstants.INT32_VECTOR_INFO_SIZE);
+  }
+
+  // The tests that corrupt a delta vector only mean something if the writer chose the
+  // mode in the first place.
+  private static byte[] requireDeltaVector(byte[] page, int vectorInfoSize) {
+    assertThat(page[bitWidthOffset(vectorInfoSize)] & PforConstants.DELTA_FLAG)
+        .as("delta flag")
+        .isNotZero();
+    return page;
+  }
+
+  // Past the vector info, the start value, and the packed residuals.
+  private static int deltaExceptionPositionOffset(byte[] page, int vectorInfoSize) {
+    int bitWidth = page[bitWidthOffset(vectorInfoSize)] & PforConstants.BIT_WIDTH_MASK;
+    int packedBytes = (DELTA_VECTOR_LEN * bitWidth + 7) / 8;
+    return VECTOR_START + vectorInfoSize + Integer.BYTES + packedBytes;
+  }
+
+  // With bit 7 set the four bytes after the vector info are a start value. They fit in this page, but
+  // the packed differences and exceptions that follow them do not, so the reader rejects the page.
   @Test
-  public void rejectsReservedBitInIntBitWidth() throws Exception {
+  public void rejectsDeltaFlagOnAVectorTooShortForADeltaLayout() throws Exception {
     byte[] page = outlierIntPage();
     int at = bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE);
-    byte[] withReservedBit = mutate(page, at, (byte) (page[at] | 0x80));
-    assertRejected(() -> initIntReader(withReservedBit, OUTLIER_VECTOR_LEN), "reserved bit");
+    byte[] withDeltaFlag = mutate(page, at, (byte) (page[at] | PforConstants.DELTA_FLAG));
+    assertRejected(() -> initIntReader(withDeltaFlag, OUTLIER_VECTOR_LEN), "bytes but only");
+  }
+
+  // A delta vector's start value is bounded separately from its residuals, because the
+  // header bound was checked before the flag was known.
+  @Test
+  public void rejectsDeltaVectorWithTruncatedStartValue() throws Exception {
+    byte[] page = deltaIntPage();
+    // Keep the vector info and two of the start value's four bytes.
+    byte[] bad = truncate(page, VECTOR_START + PforConstants.INT32_VECTOR_INFO_SIZE + 2);
+    assertRejected(() -> initIntReader(bad, DELTA_VECTOR_LEN), "start value");
   }
 
   @Test
-  public void rejectsReservedBitInLongBitWidth() throws Exception {
-    byte[] page = outlierLongPage();
-    int at = bitWidthOffset(PforConstants.INT64_VECTOR_INFO_SIZE);
-    byte[] withReservedBit = mutate(page, at, (byte) (page[at] | 0x80));
-    assertRejected(() -> initLongReader(withReservedBit, OUTLIER_VECTOR_LEN), "reserved bit");
+  public void rejectsDeltaVectorWithTruncatedStartValueLong() throws Exception {
+    byte[] page = deltaLongPage();
+    byte[] bad = truncate(page, VECTOR_START + PforConstants.INT64_VECTOR_INFO_SIZE + 3);
+    assertRejected(() -> initLongReader(bad, DELTA_VECTOR_LEN), "start value");
+  }
+
+  // A corrupt page can claim a width the value type cannot hold, and a set delta flag must not
+  // bypass the width check.
+  @Test
+  public void rejectsBitWidthAboveValueWidthInADeltaVector() throws Exception {
+    byte[] page = deltaIntPage();
+    int at = bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE);
+    byte[] bad = mutate(page, at, (byte) (PforConstants.DELTA_FLAG | 33));
+    assertRejected(() -> initIntReader(bad, DELTA_VECTOR_LEN), "exceeds 32");
+  }
+
+  @Test
+  public void rejectsExceptionPositionPastEndOfDeltaVector() throws Exception {
+    byte[] page = deltaOutlierIntPage();
+    assertThat(shortLE(page, numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)))
+        .as("exceptions")
+        .isPositive();
+    int at = deltaExceptionPositionOffset(page, PforConstants.INT32_VECTOR_INFO_SIZE);
+    byte[] bad = putShortLE(page, at, 100);
+    assertRejected(() -> initIntReader(bad, DELTA_VECTOR_LEN), "is outside a vector of");
   }
 
   // Skip/read bounds

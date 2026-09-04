@@ -178,25 +178,12 @@ abstract class PforValuesReader extends ValuesReader {
   }
 
   /**
-   * Reads a vector's bit width, rejecting a width byte that sets the reserved bit.
-   *
-   * @param pos position of the width byte
-   */
-  int readBitWidth(int pos, int vectorIdx) {
-    int widthByte = vectorsData.get(pos) & 0xFF;
-    if ((widthByte & RESERVED_BIT_WIDTH_BIT) != 0) {
-      throw new ParquetDecodingException(
-          "PFOR vector " + vectorIdx + " sets the reserved bit of its bit width byte: " + widthByte);
-    }
-    return widthByte;
-  }
-
-  /**
    * Checks a vector's bit width, exception count and size against the bytes belonging to this
    * vector. They come off the wire and size the writes into the fixed-size decode buffers.
    *
    * @param vectorIdx index of the vector being decoded
-   * @param pos position of the packed values, that is, just past the vector info
+   * @param pos position of the packed values: after the vector info, and after the start value in
+   *     a delta vector
    */
   void checkVectorInfo(int vectorIdx, int pos, int bitWidth, int numExceptions, int vectorLen) {
     int maxBitWidth = valueByteWidth * Byte.SIZE;
@@ -212,6 +199,21 @@ abstract class PforValuesReader extends ValuesReader {
     if (needed > remaining) {
       throw new ParquetDecodingException(
           "PFOR vector needs " + needed + " bytes but only " + remaining + " remain");
+    }
+  }
+
+  /**
+   * Checks that a delta vector's start value fits inside this vector's slice. The offset check ran
+   * before the delta flag was known, so it did not cover these bytes.
+   *
+   * @param vectorIdx index of the vector being decoded
+   * @param pos position of the start value, after the vector info
+   */
+  void checkStartValueRoom(int vectorIdx, int pos) {
+    int end = getVectorEndPosition(vectorIdx);
+    if (end - pos < valueByteWidth) {
+      throw new ParquetDecodingException("PFOR delta vector needs " + valueByteWidth
+          + " bytes for its start value but only " + (end - pos) + " remain");
     }
   }
 

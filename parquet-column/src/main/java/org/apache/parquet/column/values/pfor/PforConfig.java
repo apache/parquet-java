@@ -18,6 +18,8 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import java.util.Objects;
+
 /**
  * Immutable per-column PFOR encoding configuration.
  * <p>
@@ -26,23 +28,51 @@ package org.apache.parquet.column.values.pfor;
  */
 public final class PforConfig {
 
-  /** Configuration using the default PFOR settings. */
-  public static final PforConfig DEFAULT = new PforConfig();
+  /** Delta mode for PFOR vectors. */
+  public enum DeltaMode {
+    /** Always store raw values without delta encoding. */
+    DISABLED,
+    /** Choose per vector between raw values and sequential differences (packing mode 0). */
+    SEQUENTIAL
+  }
 
-  private PforConfig() {}
+  /** Default delta mode ({@link DeltaMode#SEQUENTIAL}). */
+  public static final DeltaMode DEFAULT_DELTA_MODE = DeltaMode.SEQUENTIAL;
+
+  /** Configuration using the default PFOR settings. */
+  public static final PforConfig DEFAULT = new PforConfig(DEFAULT_DELTA_MODE);
+
+  private final DeltaMode deltaMode;
+
+  /**
+   * @param deltaMode how PFOR vectors handle differences between consecutive values
+   */
+  public PforConfig(DeltaMode deltaMode) {
+    this.deltaMode = Objects.requireNonNull(deltaMode, "PFOR delta mode cannot be null");
+  }
+
+  public DeltaMode getDeltaMode() {
+    return deltaMode;
+  }
 
   @Override
   public boolean equals(Object o) {
-    return o != null && getClass() == o.getClass();
+    if (this == o) {
+      return true;
+    }
+    if (o == null || getClass() != o.getClass()) {
+      return false;
+    }
+    return deltaMode == ((PforConfig) o).deltaMode;
   }
 
   @Override
   public int hashCode() {
-    return 1;
+    return deltaMode.hashCode();
   }
 
   @Override
   public String toString() {
-    return "PforConfig{}";
+    return "PforConfig{deltaMode=" + deltaMode + '}';
   }
 }

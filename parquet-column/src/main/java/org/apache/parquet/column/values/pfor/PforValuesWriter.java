@@ -36,12 +36,14 @@ import org.apache.parquet.column.values.bitpacking.Packer;
  * Writes PFOR pages for INT32 and INT64 columns; the layout is described in {@link PforConstants}.
  * Values are buffered one vector at a time and each full vector is encoded as it fills;
  * {@link #getBytes()} encodes the last, partial vector and assembles the page. {@code PforPlanner}
- * chooses each vector's bit width.
+ * chooses each vector's bit width and delta mode.
  */
 public abstract class PforValuesWriter extends ValuesWriter {
 
   final int vectorSize;
   private final int logVectorSize;
+  final boolean deltaEnabled;
+
   private final CapacityByteArrayOutputStream encodedVectors;
   private final byte[] littleEndianBytes = new byte[Long.BYTES];
   private int[] vectorByteSizes = new int[16];
@@ -50,8 +52,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
   int bufferCount;
 
-  PforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
+  PforValuesWriter(
+      int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize, boolean deltaEnabled) {
     this.vectorSize = PforConstants.validateVectorSize(vectorSize);
+    this.deltaEnabled = deltaEnabled;
     this.logVectorSize = Integer.numberOfTrailingZeros(vectorSize);
     this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
   }
@@ -181,19 +185,35 @@ public abstract class PforValuesWriter extends ValuesWriter {
   public static class IntPforValuesWriter extends PforValuesWriter {
     private final int[] vectorBuffer;
     private final int[] residualsBuffer;
+    private final int[] deltaScratch;
     private final short[] exceptionPositions;
     private final int[] exceptionValues;
     private final byte[] packedGroup = new byte[Integer.SIZE];
     private final int[] paddedGroup = new int[8];
 
     public IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE);
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, true);
+    }
+
+    public IntPforValuesWriter(
+        int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
     }
 
     IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
-      super(initialCapacity, pageSize, allocator, vectorSize);
+      this(initialCapacity, pageSize, allocator, vectorSize, true);
+    }
+
+    IntPforValuesWriter(
+        int initialCapacity,
+        int pageSize,
+        ByteBufferAllocator allocator,
+        int vectorSize,
+        boolean deltaEnabled) {
+      super(initialCapacity, pageSize, allocator, vectorSize, deltaEnabled);
       this.vectorBuffer = new int[vectorSize];
       this.residualsBuffer = new int[vectorSize];
+      this.deltaScratch = new int[vectorSize];
       this.exceptionPositions = new short[vectorSize];
       this.exceptionValues = new int[vectorSize];
     }
@@ -206,16 +226,18 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     void encodeVector(int vectorLen) {
-      int minValue = vectorBuffer[0];
-      for (int i = 1; i < vectorLen; i++) {
-        minValue = Math.min(minValue, vectorBuffer[i]);
-      }
+      PforPlanner.VectorPlan plan =
+          PforPlanner.chooseVectorPlanForInt(vectorBuffer, vectorLen, deltaScratch, deltaEnabled);
+
+      // A delta vector works on the differences the plan left in deltaScratch; its first value is
+      // the start value.
+      int[] source = plan.delta ? deltaScratch : vectorBuffer;
+      int frameOfReference = (int) plan.frameOfReference;
+      int bitWidth = plan.bitWidth;
+      int numExceptions = plan.numExceptions;
       for (int i = 0; i < vectorLen; i++) {
-        residualsBuffer[i] = vectorBuffer[i] - minValue;
+        residualsBuffer[i] = source[i] - frameOfReference;
       }
-      PforPlanner.BitWidthResult width = PforPlanner.findBitWidthForInt(residualsBuffer, vectorLen);
-      int bitWidth = width.bitWidth;
-      int numExceptions = width.numExceptions;
 
       // A width of 32 fits every residual, so a vector with exceptions packs narrower.
       if (numExceptions > 0) {
@@ -224,16 +246,20 @@ public abstract class PforValuesWriter extends ValuesWriter {
         for (int i = 0; i < vectorLen; i++) {
           if (Integer.compareUnsigned(residualsBuffer[i], mask) > 0) {
             exceptionPositions[e] = (short) i;
-            exceptionValues[e] = vectorBuffer[i];
+            // In a delta vector this is the difference; the reader patches it in before summing.
+            exceptionValues[e] = source[i];
             e++;
             residualsBuffer[i] = 0;
           }
         }
       }
 
-      putIntLE(minValue);
-      putByte(bitWidth);
+      putIntLE(frameOfReference);
+      putByte(bitWidth | (plan.delta ? DELTA_FLAG : 0));
       putShortLE(numExceptions);
+      if (plan.delta) {
+        putIntLE((int) plan.startValue);
+      }
       if (bitWidth > 0) {
         packResiduals(vectorLen, bitWidth);
       }
@@ -268,7 +294,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     long vectorBufferBytes() {
-      return (long) (vectorBuffer.length + residualsBuffer.length + exceptionValues.length) * Integer.BYTES
+      return (long) (vectorBuffer.length + residualsBuffer.length + deltaScratch.length + exceptionValues.length)
+              * Integer.BYTES
           + (long) exceptionPositions.length * Short.BYTES;
     }
   }
@@ -276,19 +303,35 @@ public abstract class PforValuesWriter extends ValuesWriter {
   public static class LongPforValuesWriter extends PforValuesWriter {
     private final long[] vectorBuffer;
     private final long[] residualsBuffer;
+    private final long[] deltaScratch;
     private final short[] exceptionPositions;
     private final long[] exceptionValues;
     private final byte[] packedGroup = new byte[Long.SIZE];
     private final long[] paddedGroup = new long[8];
 
     public LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE);
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, true);
+    }
+
+    public LongPforValuesWriter(
+        int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
     }
 
     LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
-      super(initialCapacity, pageSize, allocator, vectorSize);
+      this(initialCapacity, pageSize, allocator, vectorSize, true);
+    }
+
+    LongPforValuesWriter(
+        int initialCapacity,
+        int pageSize,
+        ByteBufferAllocator allocator,
+        int vectorSize,
+        boolean deltaEnabled) {
+      super(initialCapacity, pageSize, allocator, vectorSize, deltaEnabled);
       this.vectorBuffer = new long[vectorSize];
       this.residualsBuffer = new long[vectorSize];
+      this.deltaScratch = new long[vectorSize];
       this.exceptionPositions = new short[vectorSize];
       this.exceptionValues = new long[vectorSize];
     }
@@ -301,16 +344,18 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     void encodeVector(int vectorLen) {
-      long minValue = vectorBuffer[0];
-      for (int i = 1; i < vectorLen; i++) {
-        minValue = Math.min(minValue, vectorBuffer[i]);
-      }
+      PforPlanner.VectorPlan plan =
+          PforPlanner.chooseVectorPlanForLong(vectorBuffer, vectorLen, deltaScratch, deltaEnabled);
+
+      // A delta vector works on the differences the plan left in deltaScratch; its first value is
+      // the start value.
+      long[] source = plan.delta ? deltaScratch : vectorBuffer;
+      long frameOfReference = plan.frameOfReference;
+      int bitWidth = plan.bitWidth;
+      int numExceptions = plan.numExceptions;
       for (int i = 0; i < vectorLen; i++) {
-        residualsBuffer[i] = vectorBuffer[i] - minValue;
+        residualsBuffer[i] = source[i] - frameOfReference;
       }
-      PforPlanner.BitWidthResult width = PforPlanner.findBitWidthForLong(residualsBuffer, vectorLen);
-      int bitWidth = width.bitWidth;
-      int numExceptions = width.numExceptions;
 
       // A width of 64 fits every residual, so a vector with exceptions packs narrower.
       if (numExceptions > 0) {
@@ -319,16 +364,20 @@ public abstract class PforValuesWriter extends ValuesWriter {
         for (int i = 0; i < vectorLen; i++) {
           if (Long.compareUnsigned(residualsBuffer[i], mask) > 0) {
             exceptionPositions[e] = (short) i;
-            exceptionValues[e] = vectorBuffer[i];
+            // In a delta vector this is the difference; the reader patches it in before summing.
+            exceptionValues[e] = source[i];
             e++;
             residualsBuffer[i] = 0;
           }
         }
       }
 
-      putLongLE(minValue);
-      putByte(bitWidth);
+      putLongLE(frameOfReference);
+      putByte(bitWidth | (plan.delta ? DELTA_FLAG : 0));
       putShortLE(numExceptions);
+      if (plan.delta) {
+        putLongLE(plan.startValue);
+      }
       if (bitWidth > 0) {
         packResiduals(vectorLen, bitWidth);
       }
@@ -363,7 +412,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     long vectorBufferBytes() {
-      return (long) (vectorBuffer.length + residualsBuffer.length + exceptionValues.length) * Long.BYTES
+      return (long) (vectorBuffer.length + residualsBuffer.length + deltaScratch.length + exceptionValues.length)
+              * Long.BYTES
           + (long) exceptionPositions.length * Short.BYTES;
     }
   }

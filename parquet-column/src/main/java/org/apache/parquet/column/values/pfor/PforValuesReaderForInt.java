@@ -35,6 +35,7 @@ import org.apache.parquet.io.ParquetDecodingException;
  * <p>Per-vector format:
  * <pre>
  * PforVectorInfo (7B): frame_of_reference(4) + bit_width(1) + num_exceptions(2)
+ * StartValue: 4 bytes, only when bit 7 of bit_width is set
  * PackedValues: ceil(N * bit_width / 8) bytes
  * ExceptionPositions: num_exceptions * 2 bytes
  * ExceptionValues: num_exceptions * 4 bytes
@@ -79,9 +80,17 @@ public final class PforValuesReaderForInt extends PforValuesReader {
     int pos = getVectorDataPosition(vectorIdx);
 
     int frameOfReference = vectorsData.getInt(pos);
-    int bitWidth = readBitWidth(pos + 4, vectorIdx);
+    int bitWidthByte = vectorsData.get(pos + 4) & 0xFF;
+    int bitWidth = bitWidthByte & BIT_WIDTH_MASK;
+    boolean delta = (bitWidthByte & DELTA_FLAG) != 0;
     int numExceptions = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos + 5);
     pos += INT32_VECTOR_INFO_SIZE;
+    int startValue = 0;
+    if (delta) {
+      checkStartValueRoom(vectorIdx, pos);
+      startValue = vectorsData.getInt(pos);
+      pos += INT32_VALUE_BYTE_WIDTH;
+    }
     checkVectorInfo(vectorIdx, pos, bitWidth, numExceptions, vectorLen);
 
     if (bitWidth > 0) {
@@ -92,12 +101,10 @@ public final class PforValuesReaderForInt extends PforValuesReader {
       }
     }
 
-    // Add frame of reference to reconstruct values
     for (int i = 0; i < vectorLen; i++) {
       decodedValues[i] = residualsBuffer[i] + frameOfReference;
     }
 
-    // Overwrite exception slots with their original values
     for (int e = 0; e < numExceptions; e++) {
       int position = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos);
       checkExceptionPosition(position, vectorLen);
@@ -107,6 +114,17 @@ public final class PforValuesReaderForInt extends PforValuesReader {
     for (int e = 0; e < numExceptions; e++) {
       decodedValues[excPositionsBuffer[e]] = vectorsData.getInt(pos);
       pos += Integer.BYTES;
+    }
+
+    // A delta vector sums its differences after the patch, because summing first would carry an
+    // exception's zero placeholder into every later value. The sum wraps, as the writer's
+    // subtraction does.
+    if (delta) {
+      int acc = startValue;
+      for (int i = 0; i < vectorLen; i++) {
+        acc += decodedValues[i];
+        decodedValues[i] = acc;
+      }
     }
   }
 
