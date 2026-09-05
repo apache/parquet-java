@@ -36,7 +36,7 @@ import org.apache.parquet.column.values.bitpacking.Packer;
  * Writes PFOR pages for INT32 and INT64 columns; the layout is described in {@link PforConstants}.
  * Values are buffered one vector at a time and each full vector is encoded as it fills;
  * {@link #getBytes()} encodes the last, partial vector and assembles the page. {@code PforPlanner}
- * chooses each vector's bit width and delta mode.
+ * chooses each vector's frame, width and delta mode.
  */
 public abstract class PforValuesWriter extends ValuesWriter {
 

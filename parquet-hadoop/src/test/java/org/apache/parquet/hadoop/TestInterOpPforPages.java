@@ -31,6 +31,8 @@ import org.apache.parquet.column.values.pfor.PforValuesReaderForInt;
 import org.apache.parquet.column.values.pfor.PforValuesReaderForLong;
 import org.apache.parquet.column.values.pfor.PforValuesWriter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Checks the PFOR reader and writer against the golden PFOR pages in parquet-testing's data/pfor.
@@ -83,15 +85,17 @@ public class TestInterOpPforPages {
     return bytes;
   }
 
-  /** A family of golden pages, named by its file suffix. */
+  /** A family of golden pages: the file suffix and the writer settings that reproduce it. */
   private enum PageFamily {
-    PLAIN("plain"),
-    RAW("raw");
+    PLAIN("plain", false),
+    RAW("raw", false);
 
     final String suffix;
+    final boolean deltaEnabled;
 
-    PageFamily(String suffix) {
+    PageFamily(String suffix, boolean deltaEnabled) {
       this.suffix = suffix;
+      this.deltaEnabled = deltaEnabled;
     }
   }
 
@@ -108,8 +112,8 @@ public class TestInterOpPforPages {
     if (!reencode) {
       return;
     }
-    PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator(), false);
+    PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
+        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
     for (int value : values) {
       writer.writeInteger(value);
     }
@@ -130,8 +134,8 @@ public class TestInterOpPforPages {
     if (!reencode) {
       return;
     }
-    PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator(), false);
+    PforValuesWriter.LongPforValuesWriter writer = new PforValuesWriter.LongPforValuesWriter(
+        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
     for (long value : values) {
       writer.writeLong(value);
     }
@@ -139,22 +143,22 @@ public class TestInterOpPforPages {
     writer.close();
   }
 
-  // This writer frames each vector at its minimum, as the plain pages were written.
-  @Test
-  public void goldenPagesRoundTripByteForByte() throws IOException {
+  @ParameterizedTest
+  @EnumSource(value = PageFamily.class, names = "PLAIN", mode = EnumSource.Mode.EXCLUDE)
+  public void goldenPagesRoundTripByteForByte(PageFamily family) throws IOException {
     for (String column : COLUMNS) {
-      checkInt32(column, PageFamily.PLAIN, true);
-      checkInt64(column, PageFamily.PLAIN, true);
+      checkInt32(column, family, true);
+      checkInt64(column, family, true);
     }
   }
 
-  // The raw pages were written with a searched frame of reference, which this writer does not
-  // search for, so they are decoded but not re-encoded.
+  // The plain pages frame each vector at its minimum. This writer searches for the frame, so they
+  // are decoded but not re-encoded.
   @Test
-  public void searchedFramePagesDecode() throws IOException {
+  public void minimumFramePagesDecode() throws IOException {
     for (String column : COLUMNS) {
-      checkInt32(column, PageFamily.RAW, false);
-      checkInt64(column, PageFamily.RAW, false);
+      checkInt32(column, PageFamily.PLAIN, false);
+      checkInt64(column, PageFamily.PLAIN, false);
     }
   }
 }
