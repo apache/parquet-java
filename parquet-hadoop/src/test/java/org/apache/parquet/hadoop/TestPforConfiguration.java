@@ -57,42 +57,62 @@ public class TestPforConfiguration {
   @Test
   public void testDefault() throws Exception {
     Configuration conf = new Configuration();
-    // PFOR is off unless a job asks for it
+    // PFOR is off unless a job asks for it, and the delta mode is on wherever PFOR is
     assertThat(ParquetOutputFormat.getPforEnabled(conf)).isFalse();
+    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isTrue();
   }
 
   @Test
-  public void testTheKeyNameIsTheDocumentedOne() throws Exception {
-    // This string is the public surface; the class javadoc documents it
+  public void testTheKeyNamesAreTheDocumentedOnes() throws Exception {
     assertThat(ParquetOutputFormat.ENABLE_PFOR).isEqualTo("parquet.enable.pfor");
+    assertThat(ParquetOutputFormat.ENABLE_PFOR_DELTA).isEqualTo("parquet.enable.pfor.delta");
   }
 
   @Test
   public void testSetTrue() throws Exception {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, true);
     assertThat(ParquetOutputFormat.getPforEnabled(conf)).isTrue();
+    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isTrue();
   }
 
   @Test
   public void testSetFalse() throws Exception {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, false);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, false);
     assertThat(ParquetOutputFormat.getPforEnabled(conf)).isFalse();
+    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isFalse();
   }
 
   @Test
-  public void testTheKeyReachesTheWriterProperties() throws Exception {
+  public void testTheDeltaModeCanBeTurnedOffWhilePforStaysOn() throws Exception {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, false);
+    assertThat(ParquetOutputFormat.getPforEnabled(conf)).isTrue();
+    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isFalse();
+  }
+
+  @Test
+  public void testTheKeysReachTheWriterProperties() throws Exception {
+    Configuration conf = new Configuration();
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, false);
 
     ParquetProperties.Builder builder = ParquetProperties.builder();
     if (ParquetOutputFormat.getPforEnabled(conf)) {
-      builder.withPfor();
+      builder.withPfor(new org.apache.parquet.column.values.pfor.PforConfig(
+          ParquetOutputFormat.getPforDeltaEnabled(conf)
+              ? org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.SEQUENTIAL
+              : org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.DISABLED));
     }
     ParquetProperties props = builder.build();
 
     assertThat(props.isPforEnabled(intColumn())).isTrue();
+    assertThat(props.getPforConfig(intColumn()).getDeltaMode())
+        .isEqualTo(org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.DISABLED);
     // PFOR encodes INT32 and INT64 only, whatever the configuration says
     assertThat(props.isPforEnabled(doubleColumn())).isFalse();
   }
