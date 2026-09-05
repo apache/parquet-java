@@ -25,7 +25,8 @@ import org.apache.parquet.Preconditions;
  *
  * <p>PFOR encoding compresses integer columns (INT32/INT64) by:
  * <ol>
- *   <li>Subtracting each vector's minimum value, its frame of reference</li>
+ *   <li>Subtracting a frame of reference: any lower bound on the vector, chosen so the
+ *       residuals pack narrowly, and not necessarily the minimum</li>
  *   <li>Choosing a bit width with a cost model</li>
  *   <li>Bit-packing the residuals at that width</li>
  *   <li>Storing the values that do not fit, the exceptions, with their positions</li>

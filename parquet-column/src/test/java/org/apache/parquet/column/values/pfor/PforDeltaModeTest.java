@@ -186,9 +186,13 @@ public class PforDeltaModeTest {
     byte[] page = intPage(values, 1024, true);
 
     assertThat(intDeltaFlag(page, 0)).as("delta flag").isTrue();
-    // Bit 7 is the flag, so the width has to be read out from under it.
+    // The differences are 0 then 7 repeated. A frame of 7 packs the run at width 0 and leaves the
+    // leading 0 as the one exception, which costs less than charging every value the 3 bits that a
+    // frame at the minimum would need.
+    assertThat(intLE(page, vectorPos(page, 0))).as("frame").isEqualTo(7);
     assertThat(bitWidthByte(page, 0, INT32_VECTOR_INFO_SIZE) & BIT_WIDTH_MASK)
-        .isEqualTo(3);
+        .isEqualTo(0);
+    assertThat(intNumExceptions(page, 0)).isEqualTo(1);
     // The start value sits between the vector info and the packed residuals.
     assertThat(intLE(page, vectorPos(page, 0) + INT32_VECTOR_INFO_SIZE)).isEqualTo(values[0]);
     assertIntRoundTrip(values, 1024, true);
@@ -207,7 +211,8 @@ public class PforDeltaModeTest {
 
     assertThat(longDeltaFlag(page, 0)).as("delta flag").isTrue();
     assertThat(bitWidthByte(page, 0, INT64_VECTOR_INFO_SIZE) & BIT_WIDTH_MASK)
-        .isEqualTo(3);
+        .isEqualTo(0);
+    assertThat(longNumExceptions(page, 0)).isEqualTo(1);
     assertThat(longLE(page, vectorPos(page, 0) + INT64_VECTOR_INFO_SIZE)).isEqualTo(values[0]);
     assertLongRoundTrip(values, 1024, true);
 
@@ -450,20 +455,6 @@ public class PforDeltaModeTest {
   }
 
   @Test
-  public void planTakesDifferencesForMonotoneInts() throws Exception {
-    int[] values = monotoneInts(1024, 1_000_000, 7);
-    PforPlanner.VectorPlan plan =
-        PforPlanner.chooseVectorPlanForInt(values, values.length, new int[values.length], true);
-
-    assertThat(plan.delta).isTrue();
-    assertThat(plan.startValue).isEqualTo(values[0]);
-    // The differences are 0 then 7 repeated, so the frame is 0 and 7 needs 3 bits.
-    assertThat(plan.frameOfReference).isEqualTo(0);
-    assertThat(plan.bitWidth).isEqualTo(3);
-    assertThat(plan.numExceptions).isEqualTo(0);
-  }
-
-  @Test
   public void planTakesDifferencesForMonotoneLongs() throws Exception {
     long[] values = monotoneLongs(1024, 1_700_000_000_000L, 7);
     PforPlanner.VectorPlan plan =
@@ -471,8 +462,9 @@ public class PforDeltaModeTest {
 
     assertThat(plan.delta).isTrue();
     assertThat(plan.startValue).isEqualTo(values[0]);
-    assertThat(plan.frameOfReference).isEqualTo(0);
-    assertThat(plan.bitWidth).isEqualTo(3);
+    assertThat(plan.frameOfReference).isEqualTo(7);
+    assertThat(plan.bitWidth).isEqualTo(0);
+    assertThat(plan.numExceptions).isEqualTo(1);
   }
 
   @Test
@@ -486,8 +478,9 @@ public class PforDeltaModeTest {
 
   @Test
   public void planPaysForTheStartValue() throws Exception {
-    // Eight values stepping by 100: differencing takes the width from 10 bits to 7,
-    // which saves 24 bits over the vector -- less than the 32 the start value costs.
+    // Eight values stepping by 100. Differencing packs them at width 0 with the leading
+    // difference patched (48 bits) plus 32 bits for the start value: 80 bits, exactly what
+    // the values cost as they stand, so the tie keeps the values.
     int[] shortRun = {0, 100, 200, 300, 400, 500, 600, 700};
     PforPlanner.VectorPlan plan =
         PforPlanner.chooseVectorPlanForInt(shortRun, shortRun.length, new int[shortRun.length], true);
@@ -530,8 +523,9 @@ public class PforDeltaModeTest {
         .as("delta cost " + delta.costBits + " vs plain " + plain.costBits)
         .isTrue();
     // The reported cost carries the start value, so it is what the two modes were
-    // compared on rather than the width alone.
-    assertThat(delta.costBits).isEqualTo(1024L * 3 + 32);
+    // compared on rather than the width alone: nothing packed, one exception at 16 bits
+    // of position and 32 of value, and the 32-bit start value.
+    assertThat(delta.costBits).isEqualTo((16 + 32) + 32L);
   }
 
   @Test

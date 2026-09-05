@@ -37,7 +37,8 @@ import org.apache.parquet.column.values.bitpacking.Packer;
  *
  * <p>PFOR compresses integer columns by subtracting a frame of reference from each vector,
  * choosing a bit width with {@link PforPlanner}, bit-packing the residuals, and storing the values
- * that do not fit as exceptions.
+ * that do not fit as exceptions. The frame is searched for rather than taken to be the vector
+ * minimum, so a value below it is an exception just as a value above the packed window is.
  *
  * <p>Per vector, the writer costs the values as they stand and again as the differences between
  * successive values, and keeps the cheaper of the two: the delta mode. A vector in that mode sets
