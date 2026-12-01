@@ -251,7 +251,7 @@ public class Main extends Configured implements Tool {
     // Only normalize a property option while Hadoop is still parsing its prefix;
     // command arguments and option values must be left untouched.
     String[] normalized = args.clone();
-    Set<String> hadoopValueOptions = ImmutableSet.of(
+    Set<String> hadoopValueOptions = Set.of(
         "-conf",
         "-fs",
         "--fs",
