@@ -85,6 +85,7 @@ import org.slf4j.LoggerFactory;
  *
  * # To enable/disable PFOR encoding for INT32 and INT64 columns
  * parquet.enable.pfor=false # true to enable PFOR encoding
+ * parquet.enable.pfor#column.path=true # enable PFOR for one column
  *
  * # To enable/disable summary metadata aggregation at the end of a MR job
  * # The default is true (enabled)
@@ -559,6 +560,10 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
     new ColumnConfigParser()
         .withColumnConfig(
             ENABLE_DICTIONARY, key -> conf.getBoolean(key, false), propsBuilder::withDictionaryEncoding)
+        .withColumnConfig(
+            ENABLE_PFOR,
+            key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_ENABLED),
+            propsBuilder::withPforEncoding)
         .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(
