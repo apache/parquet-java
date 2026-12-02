@@ -240,6 +240,8 @@ class RecordReaderImplementation<T> extends RecordReader<T> {
   private final RecordMaterializer<T> recordMaterializer;
 
   private State[] states;
+  // The states of the repeated columns, which must be at repetition level 0 when a record starts
+  private State[] repeatedStates;
   private ColumnReader[] columnReaders;
 
   private boolean shouldSkipCurrentRecord = false;
@@ -338,6 +340,9 @@ class RecordReaderImplementation<T> extends RecordReader<T> {
       }
       states[i].definitionLevelToDepth = definitionLevelToDepth;
     }
+    repeatedStates = Arrays.stream(states)
+        .filter(state -> state.maxRepetitionLevel > 0)
+        .toArray(State[]::new);
     for (int i = 0; i < leaves.length; i++) {
       State state = states[i];
       int[] nextStateIds = nextColumnIdxForRepLevel[i];
@@ -407,6 +412,16 @@ class RecordReaderImplementation<T> extends RecordReader<T> {
    */
   @Override
   public T read() {
+    for (State state : repeatedStates) {
+      int r = state.column.getCurrentRepetitionLevel();
+      if (r != 0) {
+        throw new ParquetDecodingException("Invalid repetition level " + r
+            + " at the start of a record in column "
+            + Arrays.toString(
+                state.primitiveColumnIO.getColumnDescriptor().getPath())
+            + ": a record must start with repetition level 0");
+      }
+    }
     int currentLevel = 0;
     recordRootConverter.start();
     State currentState = states[0];
