@@ -146,7 +146,7 @@ public class PforAdversarialTest {
   // Offset of the first stored exception position: past the vector info and the
   // packed deltas, whose length depends on the width the writer chose.
   private static int exceptionPositionOffset(byte[] page, int vectorInfoSize) {
-    int bitWidth = page[bitWidthOffset(vectorInfoSize)] & PforConstants.BIT_WIDTH_MASK;
+    int bitWidth = page[bitWidthOffset(vectorInfoSize)] & 0xFF;
     int packedBytes = (OUTLIER_VECTOR_LEN * bitWidth + 7) / 8;
     return VECTOR_START + vectorInfoSize + packedBytes;
   }
@@ -385,19 +385,24 @@ public class PforAdversarialTest {
     assertThatThrownBy(() -> initIntReader(bad, OUTLIER_VECTOR_LEN)).isInstanceOf(ParquetDecodingException.class);
   }
 
-  // Bit 7 of the bit width byte is reserved, so a writer that sets it must not
-  // change what a reader decodes.
+  // Bit 7 of the bit width byte is reserved, so a reader rejects a vector that sets it rather
+  // than guess what a later version of the format means by it.
   @Test
-  public void ignoresReservedBitInBitWidth() throws Exception {
+  public void rejectsReservedBitInIntBitWidth() throws Exception {
     byte[] page = outlierIntPage();
     int at = bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE);
     byte[] withReservedBit = mutate(page, at, (byte) (page[at] | 0x80));
+    assertThatThrownBy(() -> initIntReader(withReservedBit, OUTLIER_VECTOR_LEN))
+        .isInstanceOf(ParquetDecodingException.class);
+  }
 
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(OUTLIER_VECTOR_LEN, ByteBufferInputStream.wrap(ByteBuffer.wrap(withReservedBit)));
-    for (int expected : OUTLIER_INTS) {
-      assertThat(reader.readInteger()).isEqualTo(expected);
-    }
+  @Test
+  public void rejectsReservedBitInLongBitWidth() throws Exception {
+    byte[] page = outlierLongPage();
+    int at = bitWidthOffset(PforConstants.INT64_VECTOR_INFO_SIZE);
+    byte[] withReservedBit = mutate(page, at, (byte) (page[at] | 0x80));
+    assertThatThrownBy(() -> initLongReader(withReservedBit, OUTLIER_VECTOR_LEN))
+        .isInstanceOf(ParquetDecodingException.class);
   }
 
   // Skip/read bounds

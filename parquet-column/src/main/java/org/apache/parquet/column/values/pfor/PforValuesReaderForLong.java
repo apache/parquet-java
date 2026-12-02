@@ -78,7 +78,7 @@ public class PforValuesReaderForLong extends PforValuesReader {
     int pos = getVectorDataPosition(vectorIdx);
 
     long frameOfReference = getLongLE(vectorsData, pos);
-    int bitWidth = vectorsData.get(pos + 8) & BIT_WIDTH_MASK;
+    int bitWidth = readBitWidth(pos + 8, vectorIdx);
     int numExceptions = getShortLE(vectorsData, pos + 9) & 0xFFFF;
     pos += INT64_VECTOR_INFO_SIZE;
     checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);

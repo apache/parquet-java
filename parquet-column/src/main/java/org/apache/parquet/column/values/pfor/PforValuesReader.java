@@ -125,6 +125,20 @@ abstract class PforValuesReader extends ValuesReader {
   }
 
   /**
+   * Reads a vector's bit width, rejecting a width byte that sets the reserved bit.
+   *
+   * @param pos position of the width byte
+   */
+  protected int readBitWidth(int pos, int vectorIdx) {
+    int widthByte = vectorsData.get(pos) & 0xFF;
+    if ((widthByte & RESERVED_BIT_WIDTH_BIT) != 0) {
+      throw new ParquetDecodingException(
+          "PFOR vector " + vectorIdx + " sets the reserved bit of its bit width byte: " + widthByte);
+    }
+    return widthByte;
+  }
+
+  /**
    * Checks a vector's bit width, exception count and size against the bytes that remain. They come
    * off the wire and size the writes into the fixed-size decode buffers.
    *

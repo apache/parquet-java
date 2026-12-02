@@ -51,9 +51,9 @@ public final class PforConstants {
   // Maximum exceptions per vector (uint16)
   public static final int MAX_EXCEPTIONS = 65535;
 
-  // The bit width occupies bits 0..6 of its byte; bit 7 is reserved and must be
-  // masked off before the width is used or range-checked.
-  public static final int BIT_WIDTH_MASK = 0x7F;
+  // Bit 7 of a vector's bit width byte is reserved. A reader rejects a vector that sets it,
+  // because a later version of the format may give it a meaning.
+  static final int RESERVED_BIT_WIDTH_BIT = 0x80;
 
   public static final int INT32_VECTOR_INFO_SIZE = 7;
   public static final int INT64_VECTOR_INFO_SIZE = 11;

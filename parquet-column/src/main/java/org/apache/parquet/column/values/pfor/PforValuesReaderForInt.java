@@ -78,7 +78,7 @@ public class PforValuesReaderForInt extends PforValuesReader {
     int pos = getVectorDataPosition(vectorIdx);
 
     int frameOfReference = getIntLE(vectorsData, pos);
-    int bitWidth = vectorsData.get(pos + 4) & BIT_WIDTH_MASK;
+    int bitWidth = readBitWidth(pos + 4, vectorIdx);
     int numExceptions = getShortLE(vectorsData, pos + 5) & 0xFFFF;
     pos += INT32_VECTOR_INFO_SIZE;
     checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);
