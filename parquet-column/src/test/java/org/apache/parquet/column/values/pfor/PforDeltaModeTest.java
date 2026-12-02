@@ -26,6 +26,7 @@ import static org.apache.parquet.column.values.pfor.PforConstants.PFOR_HEADER_SI
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Random;
 import org.apache.parquet.bytes.ByteBufferInputStream;
@@ -642,6 +643,48 @@ public class PforDeltaModeTest {
     } finally {
       writer.reset();
       writer.close();
+    }
+  }
+
+  // A writer never emits a width-0 delta vector with a nonzero frame and no exceptions, because slot 0 of a delta
+  // vector holds a zero difference. A reader still has to decode one: every difference is the
+  // frame, so value i is the start value plus (i + 1) frames.
+  private static ByteBuffer widthZeroDeltaPage(int valueByteWidth, long frame, long start, int count) {
+    int info = valueByteWidth == 4 ? PforConstants.INT32_VECTOR_INFO_SIZE : PforConstants.INT64_VECTOR_INFO_SIZE;
+    ByteBuffer page = ByteBuffer.allocate(PforConstants.PFOR_HEADER_SIZE + Integer.BYTES + info + valueByteWidth)
+        .order(ByteOrder.LITTLE_ENDIAN);
+    page.put((byte) PforConstants.PFOR_PACKING_MODE_FOR_BIT_PACK);
+    page.put((byte) PforConstants.DEFAULT_VECTOR_SIZE_LOG);
+    page.put((byte) valueByteWidth);
+    page.putInt(count);
+    page.putInt(Integer.BYTES); // the one vector starts right after the offset array
+    if (valueByteWidth == 4) {
+      page.putInt((int) frame);
+    } else {
+      page.putLong(frame);
+    }
+    page.put((byte) PforConstants.DELTA_FLAG); // width 0, delta
+    page.putShort((short) 0); // no exceptions
+    if (valueByteWidth == 4) {
+      page.putInt((int) start);
+    } else {
+      page.putLong(start);
+    }
+    page.flip();
+    return page;
+  }
+
+  @Test
+  public void widthZeroDeltaVectorWithNonzeroFrameStepsByTheFrame() throws Exception {
+    PforValuesReaderForInt ints = new PforValuesReaderForInt();
+    ints.initFromPage(10, ByteBufferInputStream.wrap(widthZeroDeltaPage(4, 5, 100, 10)));
+    for (int i = 0; i < 10; i++) {
+      assertThat(ints.readInteger()).as("int value " + i).isEqualTo(100 + 5 * (i + 1));
+    }
+    PforValuesReaderForLong longs = new PforValuesReaderForLong();
+    longs.initFromPage(10, ByteBufferInputStream.wrap(widthZeroDeltaPage(8, -7, 1L << 40, 10)));
+    for (int i = 0; i < 10; i++) {
+      assertThat(longs.readLong()).as("long value " + i).isEqualTo((1L << 40) - 7L * (i + 1));
     }
   }
 }
