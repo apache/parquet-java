@@ -27,6 +27,11 @@ import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.page.DataPage;
+import org.apache.parquet.column.page.DataPageV1;
+import org.apache.parquet.column.page.DataPageV2;
+import org.apache.parquet.column.page.PageReadStore;
+import org.apache.parquet.column.values.pfor.PforConstants;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroup;
 import org.apache.parquet.hadoop.example.GroupWriteSupport;
@@ -37,6 +42,8 @@ import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestPforConfiguration {
 
@@ -144,6 +151,46 @@ public class TestPforConfiguration {
         } else {
           assertThat(column.getEncodings()).doesNotContain(Encoding.PFOR);
         }
+      }
+    }
+  }
+
+  // A delta vector sets bit 7 of its width byte. With the delta key off for one column, that
+  // column's pages hold no delta vector, while the other column's sorted values still use one.
+  @ParameterizedTest
+  @EnumSource(WriterVersion.class)
+  public void hadoopDeltaKeySelectsOneColumn(WriterVersion version) throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType("message m { required int32 a; required int32 b; }");
+    Configuration conf = new Configuration();
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA + "#b", false);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_DICTIONARY, false);
+    conf.set(ParquetOutputFormat.WRITER_VERSION, version.name());
+    GroupWriteSupport.setSchema(schema, conf);
+    Path local = temp.resolve("pfor_delta_key_" + version.name() + ".parquet");
+
+    RecordWriter<Void, Group> writer = new ParquetOutputFormat<Group>(new GroupWriteSupport())
+        .getRecordWriter(conf, new org.apache.hadoop.fs.Path(local.toUri()), CompressionCodecName.UNCOMPRESSED);
+    for (int i = 0; i < 2048; i++) {
+      SimpleGroup row = new SimpleGroup(schema);
+      row.add("a", 1_000_000 + 3 * i);
+      row.add("b", 1_000_000 + 3 * i);
+      writer.write(null, row);
+    }
+    writer.close(null);
+
+    // The first vector's width byte follows the page header, the two offsets and the frame.
+    int widthByteAt = PforConstants.PFOR_HEADER_SIZE + 2 * Integer.BYTES + Integer.BYTES;
+    try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(local))) {
+      PageReadStore rowGroup = reader.readNextRowGroup();
+      for (ColumnDescriptor column : schema.getColumns()) {
+        DataPage page = rowGroup.getPageReader(column).readPage();
+        // Required columns carry no levels, so the values start the page in both versions.
+        byte[] data = page instanceof DataPageV2
+            ? ((DataPageV2) page).getData().toByteArray()
+            : ((DataPageV1) page).getBytes().toByteArray();
+        boolean delta = (data[widthByteAt] & PforConstants.DELTA_FLAG) != 0;
+        assertThat(delta).as("delta vector in " + column).isEqualTo(column.getPath()[0].equals("a"));
       }
     }
   }

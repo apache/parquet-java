@@ -575,6 +575,10 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
             key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_ENABLED),
             propsBuilder::withPforEncoding)
         .withColumnConfig(
+            ENABLE_PFOR_DELTA,
+            key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED),
+            propsBuilder::withPforDeltaEncoding)
+        .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(
             BLOOM_FILTER_EXPECTED_NDV, key -> conf.getLong(key, -1L), propsBuilder::withBloomFilterNDV)
