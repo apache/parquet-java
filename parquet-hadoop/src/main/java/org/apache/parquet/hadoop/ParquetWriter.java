@@ -794,6 +794,29 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * Enable or disable PFOR encoding for the INT32 and INT64 columns of the constructed writer.
+     *
+     * @param enablePfor whether PFOR encoding should be enabled
+     * @return this builder for method chaining.
+     */
+    public SELF withPforEncoding(boolean enablePfor) {
+      encodingPropsBuilder.withPforEncoding(enablePfor);
+      return self();
+    }
+
+    /**
+     * Enable or disable PFOR encoding for the specified column of the constructed writer.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enablePfor whether PFOR encoding should be enabled
+     * @return this builder for method chaining.
+     */
+    public SELF withPforEncoding(String columnPath, boolean enablePfor) {
+      encodingPropsBuilder.withPforEncoding(columnPath, enablePfor);
+      return self();
+    }
+
+    /**
      * Enable or disable dictionary encoding of the specified column for the constructed writer.
      *
      * @param columnPath       the path of the column (dot-string)
