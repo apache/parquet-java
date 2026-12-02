@@ -21,6 +21,13 @@ package org.apache.parquet.hadoop;
 import static org.apache.parquet.hadoop.ParquetFileWriter.Mode.OVERWRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
 import org.apache.hadoop.conf.Configuration;
@@ -32,7 +39,9 @@ import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.filter2.columnindex.RowRanges;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
+import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
+import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +84,30 @@ public class TestParquetFileReaderRowRanges {
     Configuration conf = new Configuration();
     ParquetReadOptions options = HadoopReadOptions.builder(conf).build();
     return ParquetFileReader.open(HadoopInputFile.fromPath(file, conf), options);
+  }
+
+  @Test
+  void readsPageIndexesWithoutSingleByteReads() throws IOException {
+    Configuration conf = new Configuration();
+    HadoopInputFile input = HadoopInputFile.fromPath(file, conf);
+    SeekableInputStream stream = spy(input.newStream());
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(input, HadoopReadOptions.builder(conf).build(), stream)) {
+      ColumnChunkMetaData column =
+          reader.getRowGroups().get(0).getColumns().get(0);
+      clearInvocations(stream);
+
+      int pages = reader.readOffsetIndex(column).getPageCount();
+      assertThat(pages).isGreaterThan(1);
+      assertThat(stream.getPos())
+          .isEqualTo(column.getOffsetIndexReference().getOffset()
+              + column.getOffsetIndexReference().getLength());
+      assertThat(reader.readColumnIndex(column).getNullPages()).hasSize(pages);
+      assertThat(stream.getPos())
+          .isEqualTo(column.getColumnIndexReference().getOffset()
+              + column.getColumnIndexReference().getLength());
+      verify(stream, never()).read(any(byte[].class), anyInt(), eq(1));
+    }
   }
 
   @Test
