@@ -57,15 +57,8 @@ final class PforConstants {
 
   // The width has seven bits because 64 needs seven. Reading it with six bits would take an INT64
   // vector of width 64 for a constant vector of width 0, and nothing downstream would notice.
-  public static final int BIT_WIDTH_MASK = 0x7F;
-  public static final int DELTA_FLAG = 0x80;
-
-  // A delta vector stores its first value between its info block and its packed
-  // residuals, so its header is that much longer.
-  public static int vectorInfoSize(int valueByteWidth, boolean delta) {
-    int base = valueByteWidth == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
-    return delta ? base + valueByteWidth : base;
-  }
+  static final int BIT_WIDTH_MASK = 0x7F;
+  static final int DELTA_FLAG = 0x80;
 
   static final int INT32_VECTOR_INFO_SIZE = 7;
   static final int INT64_VECTOR_INFO_SIZE = 11;
