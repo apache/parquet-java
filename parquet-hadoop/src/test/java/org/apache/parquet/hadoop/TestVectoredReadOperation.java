@@ -20,13 +20,6 @@ package org.apache.parquet.hadoop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -66,7 +59,9 @@ public class TestVectoredReadOperation {
   public void stopExecutors() throws InterruptedException {
     for (ExecutorService executor : executors) {
       executor.shutdownNow();
-      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS), "Submission worker did not stop");
+      assertThat(executor.awaitTermination(5, TimeUnit.SECONDS))
+          .as("Submission worker did not stop")
+          .isTrue();
     }
   }
 
@@ -128,15 +123,15 @@ public class TestVectoredReadOperation {
     try {
       TimeoutException failure = awaitSubmissionTimeout(operation);
       await(readsPublished);
-      assertFalse(operation.submissionSucceeded());
-      assertEquals(0L, operation.remainingNanos());
+      assertThat(operation.submissionSucceeded()).isFalse();
+      assertThat(operation.remainingNanos()).isZero();
       operation.abort(failure);
 
       await(interrupted);
       await(stream.closed);
-      assertEquals(1, stream.closes.get());
-      assertFalse(stream.closedDuringSubmission);
-      assertEquals(1, allocator.released.size());
+      assertThat(stream.closes.get()).isEqualTo(1);
+      assertThat(stream.closedDuringSubmission).isFalse();
+      assertThat(allocator.released).hasSize(1);
     } finally {
       finishSubmission.countDown();
     }
@@ -163,19 +158,20 @@ public class TestVectoredReadOperation {
     try {
       TimeoutException failure = awaitSubmissionTimeout(operation);
       await(readsPublished);
-      assertTimeoutPreemptively(Duration.ofSeconds(2), () -> operation.abort(failure));
+      assertThat(CompletableFuture.runAsync(() -> operation.abort(failure)))
+          .succeedsWithin(Duration.ofSeconds(2));
       await(interrupted);
 
-      assertTrue(stream.submitting);
-      assertEquals(0, stream.closes.get());
-      assertTrue(allocator.released.isEmpty());
+      assertThat(stream.submitting).isTrue();
+      assertThat(stream.closes.get()).isZero();
+      assertThat(allocator.released).isEmpty();
 
       finishSubmission.countDown();
       await(stream.closed);
-      assertFalse(stream.closedDuringSubmission);
-      assertEquals(1, stream.closes.get());
-      assertEquals(1, allocator.released.size());
-      assertEquals((byte) 37, allocator.released.get(0).get(0));
+      assertThat(stream.closedDuringSubmission).isFalse();
+      assertThat(stream.closes.get()).isEqualTo(1);
+      assertThat(allocator.released).hasSize(1);
+      assertThat(allocator.released.get(0).get(0)).isEqualTo((byte) 37);
     } finally {
       finishSubmission.countDown();
     }
@@ -208,15 +204,15 @@ public class TestVectoredReadOperation {
       await(readsPublished);
       operation.abort(failure);
       await(interrupted);
-      assertEquals(0, stream.closes.get());
+      assertThat(stream.closes.get()).isZero();
 
       finishSubmission.countDown();
       await(stream.closed);
-      assertNotNull(allocationFailure.get());
-      assertTrue(allocator.allocated.isEmpty());
-      assertTrue(allocator.released.isEmpty());
-      assertEquals(1, stream.closes.get());
-      assertFalse(stream.closedDuringSubmission);
+      assertThat(allocationFailure.get()).isNotNull();
+      assertThat(allocator.allocated).isEmpty();
+      assertThat(allocator.released).isEmpty();
+      assertThat(stream.closes.get()).isEqualTo(1);
+      assertThat(stream.closedDuringSubmission).isFalse();
     } finally {
       finishSubmission.countDown();
     }
@@ -254,18 +250,19 @@ public class TestVectoredReadOperation {
     try {
       TimeoutException failure = awaitSubmissionTimeout(operation);
       await(allocationStarted);
-      assertTimeoutPreemptively(Duration.ofSeconds(2), () -> operation.abort(failure));
+      assertThat(CompletableFuture.runAsync(() -> operation.abort(failure)))
+          .succeedsWithin(Duration.ofSeconds(2));
       await(interrupted);
-      assertTrue(stream.submitting);
-      assertEquals(0, stream.closes.get());
+      assertThat(stream.submitting).isTrue();
+      assertThat(stream.closes.get()).isZero();
 
       finishAllocation.countDown();
       await(stream.closed);
-      assertEquals(1, allocator.allocated.size());
-      assertEquals(1, allocator.released.size());
-      assertSame(allocator.allocated.get(0), allocator.released.get(0));
-      assertEquals(1, stream.closes.get());
-      assertFalse(stream.closedDuringSubmission);
+      assertThat(allocator.allocated).hasSize(1);
+      assertThat(allocator.released).hasSize(1);
+      assertThat(allocator.released.get(0)).isSameAs(allocator.allocated.get(0));
+      assertThat(stream.closes.get()).isEqualTo(1);
+      assertThat(stream.closedDuringSubmission).isFalse();
     } finally {
       finishAllocation.countDown();
     }
@@ -291,14 +288,15 @@ public class TestVectoredReadOperation {
       operation.awaitSubmission();
       await(submissionStarted);
 
-      assertTrue(operation.submissionSucceeded());
-      assertTrue(operation.remainingNanos() <= remainingBeforeSubmission - TimeUnit.MILLISECONDS.toNanos(100));
+      assertThat(operation.submissionSucceeded()).isTrue();
+      assertThat(operation.remainingNanos())
+          .isLessThanOrEqualTo(remainingBeforeSubmission - TimeUnit.MILLISECONDS.toNanos(100));
       operation.transferTo(releaser);
     } finally {
       finishSubmission.countDown();
     }
-    assertEquals(1, allocator.released.size());
-    assertEquals(0, stream.closes.get());
+    assertThat(allocator.released).hasSize(1);
+    assertThat(stream.closes.get()).isZero();
   }
 
   @Test
@@ -316,12 +314,12 @@ public class TestVectoredReadOperation {
     try (ByteBufferReleaser releaser = new ByteBufferReleaser(allocator)) {
       operation.awaitSubmission();
       operation.transferTo(releaser);
-      assertTrue(allocator.released.isEmpty());
-      assertFalse(futureView.get() == allocator.allocated.get(0));
+      assertThat(allocator.released).isEmpty();
+      assertThat(futureView.get()).isNotSameAs(allocator.allocated.get(0));
     }
-    assertEquals(1, allocator.released.size());
-    assertSame(allocator.allocated.get(0), allocator.released.get(0));
-    assertEquals(0, stream.closes.get());
+    assertThat(allocator.released).hasSize(1);
+    assertThat(allocator.released.get(0)).isSameAs(allocator.allocated.get(0));
+    assertThat(stream.closes.get()).isZero();
   }
 
   @Test
@@ -340,9 +338,9 @@ public class TestVectoredReadOperation {
     operation.abort(new IOException("Read was cancelled without stopping backend IO"));
 
     await(stream.closed);
-    assertEquals(1, stream.closes.get());
-    assertEquals(1, allocator.allocated.size());
-    assertTrue(allocator.released.isEmpty());
+    assertThat(stream.closes.get()).isEqualTo(1);
+    assertThat(allocator.allocated).hasSize(1);
+    assertThat(allocator.released).isEmpty();
   }
 
   @Test
@@ -356,14 +354,17 @@ public class TestVectoredReadOperation {
     VectoredReadExecutor executor = newExecutor();
     VectoredReadOperation operation =
         new VectoredReadOperation(stream, ranges(2), allocator, executor, 5, TimeUnit.SECONDS);
-    IOException failure = assertThrows(IOException.class, operation::awaitSubmission);
-    assertFalse(operation.submissionSucceeded());
+    Throwable failure = assertThatThrownBy(operation::awaitSubmission)
+        .isInstanceOf(IOException.class)
+        .hasMessage("Rejected before publishing the second range future")
+        .actual();
+    assertThat(operation.submissionSucceeded()).isFalse();
     operation.abort(failure);
 
     await(stream.closed);
-    assertEquals(1, stream.closes.get());
-    assertEquals(1, allocator.allocated.size());
-    assertTrue(allocator.released.isEmpty());
+    assertThat(stream.closes.get()).isEqualTo(1);
+    assertThat(allocator.allocated).hasSize(1);
+    assertThat(allocator.released).isEmpty();
   }
 
   @Test
@@ -381,16 +382,16 @@ public class TestVectoredReadOperation {
     operation.abort(new IOException("Another read failed"));
 
     await(stream.closed);
-    assertEquals(1, stream.closes.get());
-    assertTrue(allocator.released.isEmpty());
-    assertFalse(read.isCancelled());
+    assertThat(stream.closes.get()).isEqualTo(1);
+    assertThat(allocator.released).isEmpty();
+    assertThat(read).isNotCancelled();
 
     ByteBuffer original = allocator.allocated.get(0);
     original.put(0, (byte) 41);
     read.complete(original);
     await(allocator.bufferReleased);
-    assertEquals(1, allocator.released.size());
-    assertSame(original, allocator.released.get(0));
+    assertThat(allocator.released).hasSize(1);
+    assertThat(allocator.released.get(0)).isSameAs(original);
   }
 
   @Test
@@ -658,12 +659,19 @@ public class TestVectoredReadOperation {
   }
 
   private static TimeoutException awaitSubmissionTimeout(VectoredReadOperation operation) {
-    return assertTimeoutPreemptively(
-        Duration.ofSeconds(2), () -> assertThrows(TimeoutException.class, operation::awaitSubmission));
+    // The timeout has two sources with different messages (null from Future.get, and the executor's capacity wait),
+    // so only its type is asserted, as before.
+    CompletableFuture<TimeoutException> timeout =
+        CompletableFuture.supplyAsync(() -> (TimeoutException) assertThatThrownBy(operation::awaitSubmission)
+            .isInstanceOf(TimeoutException.class)
+            .actual());
+    return assertThat(timeout).succeedsWithin(Duration.ofSeconds(2)).actual();
   }
 
   private static void await(CountDownLatch latch) throws InterruptedException {
-    assertTrue(latch.await(5, TimeUnit.SECONDS), "Backend did not reach the expected state");
+    assertThat(latch.await(5, TimeUnit.SECONDS))
+        .as("Backend did not reach the expected state")
+        .isTrue();
   }
 
   private static void awaitIgnoringInterrupts(CountDownLatch latch, CountDownLatch interrupted) throws IOException {

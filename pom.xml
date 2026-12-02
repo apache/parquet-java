@@ -361,6 +361,28 @@
                 <fail>true</fail>
               </configuration>
             </execution>
+            <execution>
+              <id>enforce-assertj-imports</id>
+              <phase>process-test-sources</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration>
+                <rules>
+                  <RestrictImports>
+                    <reason>Use AssertJ (assertThat, assertThatThrownBy, assumeThat) instead of JUnit assertions and assumptions</reason>
+                    <includeTestCode>true</includeTestCode>
+                    <bannedImports>
+                      <bannedImport>org.junit.jupiter.api.Assertions</bannedImport>
+                      <bannedImport>static org.junit.jupiter.api.Assertions.**</bannedImport>
+                      <bannedImport>org.junit.jupiter.api.Assumptions</bannedImport>
+                      <bannedImport>static org.junit.jupiter.api.Assumptions.**</bannedImport>
+                    </bannedImports>
+                  </RestrictImports>
+                </rules>
+                <fail>true</fail>
+              </configuration>
+            </execution>
           </executions>
         </plugin>
         <plugin>
