@@ -675,7 +675,13 @@ abstract class ColumnReaderBase implements ColumnReader {
 
   private void readPage() {
     LOG.debug("loading page");
-    DataPage page = pageReader.readPage();
+    DataPage page;
+    do {
+      page = pageReader.readPage();
+      if (page == null) {
+        throw new ParquetDecodingException("No more data pages for column " + path);
+      }
+    } while (page.getValueCount() == 0);
     page.accept(new DataPage.Visitor<Void>() {
       @Override
       public Void visit(DataPageV1 dataPageV1) {
