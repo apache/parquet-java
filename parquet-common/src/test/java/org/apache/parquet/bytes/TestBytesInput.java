@@ -39,7 +39,10 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.parquet.util.AutoCloseables;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
@@ -47,11 +50,16 @@ import org.mockito.Mockito;
 /**
  * Unit tests for the {@link BytesInput} class and its descendants.
  */
+@ParameterizedClass(name = "{0}")
+@MethodSource("parameters")
 public class TestBytesInput {
 
   private static final Random RANDOM = new Random(2024_02_20_16_28L);
-  private TrackingByteBufferAllocator allocator;
+
+  @Parameter
   private ByteBufferAllocator innerAllocator;
+
+  private TrackingByteBufferAllocator allocator;
 
   static Stream<Arguments> parameters() {
     return Stream.of(
@@ -69,8 +77,8 @@ public class TestBytesInput {
         }));
   }
 
-  private void initAllocator(ByteBufferAllocator innerAllocator) {
-    this.innerAllocator = innerAllocator;
+  @BeforeEach
+  public void initAllocator() {
     allocator = TrackingByteBufferAllocator.wrap(innerAllocator);
   }
 
@@ -79,10 +87,8 @@ public class TestBytesInput {
     allocator.close();
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromSingleByteBuffer(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromSingleByteBuffer() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     Supplier<BytesInput> factory = () -> BytesInput.from(toByteBuffer(data));
@@ -92,10 +98,8 @@ public class TestBytesInput {
     validateToByteBufferIsInternal(factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromMultipleByteBuffers(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromMultipleByteBuffers() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     Supplier<BytesInput> factory = () -> BytesInput.from(
@@ -107,10 +111,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromByteArray(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromByteArray() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     byte[] input = new byte[data.length + 20];
@@ -121,10 +123,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testCopyDoesNotAliasSourceBytes(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testCopyDoesNotAliasSourceBytes() throws IOException {
     byte[] source = {'a'};
     BytesInput copied = BytesInput.copy(BytesInput.from(source));
 
@@ -133,10 +133,8 @@ public class TestBytesInput {
     assertThat(copied.toByteArray()).isEqualTo(new byte[] {'a'});
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromByteArrayToByteArraySubRange(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromByteArrayToByteArraySubRange() throws IOException {
     // Sub-range (offset != 0): toByteArray() must return a copy of the specified range
     byte[] input = new byte[1000];
     RANDOM.nextBytes(input);
@@ -147,10 +145,8 @@ public class TestBytesInput {
     assertThat(result).isEqualTo(expected);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromInputStream(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromInputStream() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     byte[] input = new byte[data.length + 10];
@@ -161,10 +157,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromLargeAvailableAgnosticInputStream(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromLargeAvailableAgnosticInputStream() throws IOException {
     // allocate a bytes that large than
     // java.nio.channel.Channels.ReadableByteChannelImpl.TRANSFER_SIZE = 8192
     byte[] data = new byte[9 * 1024];
@@ -177,10 +171,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromByteArrayOutputStream(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromByteArrayOutputStream() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -190,10 +182,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromCapacityByteArrayOutputStreamOneSlab(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromCapacityByteArrayOutputStreamOneSlab() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     List<CapacityByteArrayOutputStream> toClose = new ArrayList<>();
@@ -217,11 +207,8 @@ public class TestBytesInput {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromCapacityByteArrayOutputStreamMultipleSlabs(ByteBufferAllocator innerAllocator)
-      throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromCapacityByteArrayOutputStreamMultipleSlabs() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     List<CapacityByteArrayOutputStream> toClose = new ArrayList<>();
@@ -241,10 +228,8 @@ public class TestBytesInput {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromInt(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromInt() throws IOException {
     int value = RANDOM.nextInt();
     ByteArrayOutputStream baos = new ByteArrayOutputStream(4);
     BytesUtils.writeIntLittleEndian(baos, value);
@@ -254,10 +239,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromUnsignedVarInt(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromUnsignedVarInt() throws IOException {
     int value = RANDOM.nextInt(Short.MAX_VALUE);
     ByteArrayOutputStream baos = new ByteArrayOutputStream(2);
     BytesUtils.writeUnsignedVarInt(value, baos);
@@ -267,10 +250,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromUnsignedVarLong(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromUnsignedVarLong() throws IOException {
     long value = RANDOM.nextInt(Integer.MAX_VALUE);
     ByteArrayOutputStream baos = new ByteArrayOutputStream(4);
     BytesUtils.writeUnsignedVarLong(value, baos);
@@ -280,10 +261,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromZigZagVarInt(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromZigZagVarInt() throws IOException {
     int value = RANDOM.nextInt() % Short.MAX_VALUE;
     ByteArrayOutputStream baos = new ByteArrayOutputStream();
     BytesUtils.writeZigZagVarInt(value, baos);
@@ -293,10 +272,8 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFromZigZagVarLong(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testFromZigZagVarLong() throws IOException {
     long value = RANDOM.nextInt();
     ByteArrayOutputStream baos = new ByteArrayOutputStream();
     BytesUtils.writeZigZagVarLong(value, baos);
@@ -306,20 +283,16 @@ public class TestBytesInput {
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testEmpty(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testEmpty() throws IOException {
     byte[] data = new byte[0];
     Supplier<BytesInput> factory = () -> BytesInput.empty();
 
     validate(data, factory);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testConcatenatingByteBufferCollectorOneSlab(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testConcatenatingByteBufferCollectorOneSlab() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     List<ConcatenatingByteBufferCollector> toClose = new ArrayList<>();
@@ -340,11 +313,8 @@ public class TestBytesInput {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testConcatenatingByteBufferCollectorMultipleSlabs(ByteBufferAllocator innerAllocator)
-      throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testConcatenatingByteBufferCollectorMultipleSlabs() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
     List<ConcatenatingByteBufferCollector> toClose = new ArrayList<>();
@@ -366,10 +336,8 @@ public class TestBytesInput {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testConcat(ByteBufferAllocator innerAllocator) throws IOException {
-    initAllocator(innerAllocator);
+  @Test
+  public void testConcat() throws IOException {
     byte[] data = new byte[1000];
     RANDOM.nextBytes(data);
 

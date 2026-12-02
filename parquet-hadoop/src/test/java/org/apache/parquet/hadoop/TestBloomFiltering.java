@@ -64,12 +64,16 @@ import org.apache.parquet.io.InputFile;
 import org.apache.parquet.io.api.Binary;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+@ParameterizedClass
+@MethodSource("fileAndEncryption")
 public class TestBloomFiltering {
   private static final Path FILE_V1 = createTempFile(false);
   private static final Path FILE_V2 = createTempFile(false);
@@ -86,6 +90,12 @@ public class TestBloomFiltering {
   private static final String FOOTER_ENCRYPTION_KEY_ID = "kf";
   private static final String COLUMN_ENCRYPTION_KEY1_ID = "kc1";
   private static final String COLUMN_ENCRYPTION_KEY2_ID = "kc2";
+
+  @Parameter(0)
+  Path file;
+
+  @Parameter(1)
+  boolean isEncrypted;
 
   static Stream<Arguments> fileAndEncryption() {
     return Stream.of(
@@ -360,9 +370,8 @@ public class TestBloomFiltering {
     deleteFile(FILE_V2_E);
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testSimpleFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testSimpleFiltering() throws IOException {
     assertCorrectFiltering(file, isEncrypted, record -> record.getId() == 1234L, eq(longColumn("id"), 1234L));
 
     assertCorrectFiltering(
@@ -396,9 +405,8 @@ public class TestBloomFiltering {
         file, isEncrypted, record -> "dummy".equals(record.getName()), in(binaryColumn("name"), values3));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testNestedFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testNestedFiltering() throws IOException {
     assertCorrectFiltering(
         file,
         isEncrypted,
@@ -409,9 +417,8 @@ public class TestBloomFiltering {
         eq(doubleColumn("location.lat"), 99.9));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testContainsEqFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testContainsEqFiltering() throws IOException {
     assertCorrectFiltering(
         file,
         isEncrypted,
@@ -421,9 +428,8 @@ public class TestBloomFiltering {
         contains(eq(longColumn("phoneNumbers.phone.number"), 250L)));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testContainsOrFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testContainsOrFiltering() throws IOException {
     assertCorrectFiltering(
         file,
         isEncrypted,
@@ -435,9 +441,8 @@ public class TestBloomFiltering {
             contains(eq(longColumn("phoneNumbers.phone.number"), 50L))));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testContainsAndFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testContainsAndFiltering() throws IOException {
     assertCorrectFiltering(
         file,
         isEncrypted,
@@ -450,9 +455,8 @@ public class TestBloomFiltering {
             contains(eq(longColumn("phoneNumbers.phone.number"), 5L))));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void checkBloomFilterSize(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void checkBloomFilterSize() throws IOException {
     FileDecryptionProperties fileDecryptionProperties = getFileDecryptionProperties(isEncrypted);
     final ParquetReadOptions readOptions = ParquetReadOptions.builder()
         .withDecryption(fileDecryptionProperties)

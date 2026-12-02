@@ -57,7 +57,9 @@ import org.apache.parquet.hadoop.api.ReadSupport;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,6 +68,8 @@ import org.slf4j.LoggerFactory;
  * Parameterized on Vectored IO enabled/disabled so can verify that
  * ranged reads work through the bridge on compatible hadoop versions.
  */
+@ParameterizedClass(name = "vectored : {0}")
+@ValueSource(booleans = {true, false})
 public class TestInputOutputFormat {
   private static final Logger LOG = LoggerFactory.getLogger(TestInputOutputFormat.class);
 
@@ -81,6 +85,9 @@ public class TestInputOutputFormat {
   private Class<? extends Mapper<?, ?, ?, ?>> readMapperClass;
   private Class<? extends Mapper<?, ?, ?, ?>> writeMapperClass;
 
+  @Parameter
+  private boolean vectoredRead;
+
   @BeforeEach
   public void setUp() {
     writeSchema = "message example {\n" + "required int32 line;\n" + "required binary content;\n" + "}";
@@ -93,9 +100,9 @@ public class TestInputOutputFormat {
     writeMapperClass = WriteMapper.class;
   }
 
-  private Configuration createConf(boolean readType) {
+  private Configuration createConf() {
     Configuration conf = new Configuration();
-    conf.setBoolean(ParquetInputFormat.HADOOP_VECTORED_IO_ENABLED, readType);
+    conf.setBoolean(ParquetInputFormat.HADOOP_VECTORED_IO_ENABLED, vectoredRead);
     return conf;
   }
 
@@ -233,10 +240,9 @@ public class TestInputOutputFormat {
     out.close();
   }
 
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testReadWrite(boolean readType) throws IOException, ClassNotFoundException, InterruptedException {
-    Configuration conf = createConf(readType);
+  @Test
+  public void testReadWrite() throws IOException, ClassNotFoundException, InterruptedException {
+    Configuration conf = createConf();
     // TODO: Lzo requires additional external setup steps so leave it out for now
     testReadWrite(conf, CompressionCodecName.GZIP);
     testReadWrite(conf, CompressionCodecName.UNCOMPRESSED);
@@ -244,11 +250,9 @@ public class TestInputOutputFormat {
     testReadWrite(conf, CompressionCodecName.ZSTD);
   }
 
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testReadWriteTaskSideMD(boolean readType)
-      throws IOException, ClassNotFoundException, InterruptedException {
-    Configuration conf = createConf(readType);
+  @Test
+  public void testReadWriteTaskSideMD() throws IOException, ClassNotFoundException, InterruptedException {
+    Configuration conf = createConf();
     testReadWrite(conf, CompressionCodecName.UNCOMPRESSED, new HashMap<String, String>() {
       {
         put("parquet.task.side.metadata", "true");
@@ -259,9 +263,8 @@ public class TestInputOutputFormat {
   /**
    * Uses a filter that drops all records to test handling of tasks (mappers) that need to do no work at all
    */
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testReadWriteTaskSideMDAggressiveFilter(boolean readType)
+  @Test
+  public void testReadWriteTaskSideMDAggressiveFilter()
       throws IOException, ClassNotFoundException, InterruptedException {
     Configuration conf = new Configuration();
 
@@ -281,9 +284,8 @@ public class TestInputOutputFormat {
     assertThat(lines).isEmpty();
   }
 
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testReadWriteFilter(boolean readType) throws IOException, ClassNotFoundException, InterruptedException {
+  @Test
+  public void testReadWriteFilter() throws IOException, ClassNotFoundException, InterruptedException {
     Configuration conf = new Configuration();
 
     // this filter predicate should keep some records but not all (first 500 characters)
@@ -329,10 +331,9 @@ public class TestInputOutputFormat {
     assertThat(sbFound).asString().isEqualTo(String.join("\n", expected));
   }
 
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testProjection(boolean readType) throws Exception {
-    Configuration conf = createConf(readType);
+  @Test
+  public void testProjection() throws Exception {
+    Configuration conf = createConf();
     readSchema = partialSchema;
     writeMapperClass = PartialWriteMapper.class;
     runMapReduceJob(conf, CompressionCodecName.GZIP);
@@ -350,10 +351,9 @@ public class TestInputOutputFormat {
     return (Long) getValue.invoke(counter);
   }
 
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testReadWriteWithCounter(boolean readType) throws Exception {
-    Configuration conf = createConf(readType);
+  @Test
+  public void testReadWriteWithCounter() throws Exception {
+    Configuration conf = createConf();
     runMapReduceJob(conf, CompressionCodecName.GZIP);
 
     assertThat(value(readJob, "parquet", "bytesread")).isPositive();
@@ -364,10 +364,9 @@ public class TestInputOutputFormat {
     // not testing the time read counter since it could be zero due to the size of data is too small
   }
 
-  @ParameterizedTest(name = "vectored : {0}")
-  @ValueSource(booleans = {true, false})
-  public void testReadWriteWithoutCounter(boolean readType) throws Exception {
-    Configuration conf = createConf(readType);
+  @Test
+  public void testReadWriteWithoutCounter() throws Exception {
+    Configuration conf = createConf();
     conf.set("parquet.benchmark.time.read", "false");
     conf.set("parquet.benchmark.bytes.total", "false");
     conf.set("parquet.benchmark.bytes.read", "false");

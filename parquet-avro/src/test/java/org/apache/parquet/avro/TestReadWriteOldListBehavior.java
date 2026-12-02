@@ -52,23 +52,28 @@ import org.apache.parquet.hadoop.api.WriteSupport;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.io.api.RecordConsumer;
 import org.apache.parquet.schema.MessageTypeParser;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@ParameterizedClass
+@ValueSource(booleans = {false, true})
 public class TestReadWriteOldListBehavior {
 
+  @Parameter
   private boolean compat;
+
   private final Configuration testConf = new Configuration(false);
 
-  private void init(boolean compat) {
-    this.compat = compat;
+  @BeforeEach
+  public void setUpConfiguration() {
     this.testConf.setBoolean(AvroReadSupport.AVRO_COMPATIBILITY, compat);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testEmptyArray(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testEmptyArray() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("array.avsc").openStream());
 
@@ -93,10 +98,8 @@ public class TestReadWriteOldListBehavior {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testEmptyMap(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testEmptyMap() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("map.avsc").openStream());
 
@@ -121,10 +124,8 @@ public class TestReadWriteOldListBehavior {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testMapWithNulls(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testMapWithNulls() throws Exception {
     Schema schema = new Schema.Parser()
         .parse(Resources.getResource("map_with_nulls.avsc").openStream());
 
@@ -153,10 +154,8 @@ public class TestReadWriteOldListBehavior {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testMapRequiredValueWithNull(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testMapRequiredValueWithNull() throws Exception {
     Schema schema = Schema.createRecord("record1", null, null, false);
     schema.setFields(Lists.newArrayList(
         new Schema.Field("mymap", Schema.createMap(Schema.create(Schema.Type.INT)), null, null)));
@@ -181,10 +180,8 @@ public class TestReadWriteOldListBehavior {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testMapWithUtf8Key(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testMapWithUtf8Key() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("map.avsc").openStream());
 
@@ -209,10 +206,8 @@ public class TestReadWriteOldListBehavior {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testAll(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testAll() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("all.avsc").openStream());
 
@@ -288,10 +283,8 @@ public class TestReadWriteOldListBehavior {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testArrayWithNullValues(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testArrayWithNullValues() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("all.avsc").openStream());
 
@@ -348,10 +341,8 @@ public class TestReadWriteOldListBehavior {
         .hasMessageContaining("parquet.avro.write-old-list-structure");
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testAllUsingDefaultAvroSchema(boolean compat) throws Exception {
-    init(compat);
+  @Test
+  public void testAllUsingDefaultAvroSchema() throws Exception {
     File tmp = File.createTempFile(getClass().getSimpleName(), ".tmp");
     tmp.deleteOnExit();
     tmp.delete();
