@@ -64,6 +64,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
   final int vectorSize;
   private final int logVectorSize;
   final boolean deltaEnabled;
+  boolean forceDelta;
 
   private final CapacityByteArrayOutputStream encodedVectors;
   private final byte[] littleEndianBytes = new byte[Long.BYTES];
@@ -87,6 +88,14 @@ public abstract class PforValuesWriter extends ValuesWriter {
   abstract int valueByteWidth();
 
   abstract long vectorBufferBytes();
+
+  /**
+   * Takes the delta mode for every vector, whatever it costs. For tests and benchmarks; no writer
+   * option sets it. It is public because the golden-page test in parquet-hadoop calls it.
+   */
+  public void setForceDelta(boolean forceDelta) {
+    this.forceDelta = forceDelta;
+  }
 
   @Override
   public Encoding getEncoding() {
@@ -248,7 +257,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
     @Override
     void encodeVector(int vectorLen) {
       PforPlanner.VectorPlan plan =
-          PforPlanner.chooseVectorPlanForInt(vectorBuffer, vectorLen, deltaScratch, deltaEnabled);
+          PforPlanner.chooseVectorPlanForInt(vectorBuffer, vectorLen, deltaScratch, deltaEnabled, forceDelta);
 
       // A delta vector works on the differences the plan left in deltaScratch; its first value is
       // the start value.
@@ -371,8 +380,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     void encodeVector(int vectorLen) {
-      PforPlanner.VectorPlan plan =
-          PforPlanner.chooseVectorPlanForLong(vectorBuffer, vectorLen, deltaScratch, deltaEnabled);
+      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForLong(
+          vectorBuffer, vectorLen, deltaScratch, deltaEnabled, forceDelta);
 
       // A delta vector works on the differences the plan left in deltaScratch; its first value is
       // the start value.
