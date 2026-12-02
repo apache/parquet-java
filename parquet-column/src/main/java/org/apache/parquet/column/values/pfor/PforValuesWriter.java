@@ -22,8 +22,7 @@ import static org.apache.parquet.column.values.pfor.PforConstants.*;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 import org.apache.parquet.bytes.ByteBufferAllocator;
 import org.apache.parquet.bytes.BytesInput;
 import org.apache.parquet.bytes.CapacityByteArrayOutputStream;
@@ -86,7 +85,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private int bufferCount;
     private int totalCount;
     private CapacityByteArrayOutputStream encodedVectors;
-    private final List<Integer> vectorByteSizes;
+    private int[] vectorByteSizes;
+    private int numVectors;
 
     // Reusable per-vector buffers to avoid allocations on every encodeAndFlushVector call
     private final int[] deltasBuffer;
@@ -106,7 +106,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
       this.bufferCount = 0;
       this.totalCount = 0;
       this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
-      this.vectorByteSizes = new ArrayList<>();
+      this.vectorByteSizes = new int[16];
+      this.numVectors = 0;
       this.deltasBuffer = new int[vectorSize];
       this.excPosBuffer = new short[vectorSize];
       this.excValBuffer = new int[vectorSize];
@@ -195,7 +196,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
         }
       }
 
-      vectorByteSizes.add((int) (encodedVectors.size() - startSize));
+      if (numVectors == vectorByteSizes.length) {
+        vectorByteSizes = Arrays.copyOf(vectorByteSizes, 2 * numVectors);
+      }
+      vectorByteSizes[numVectors++] = (int) (encodedVectors.size() - startSize);
     }
 
     private void packIntsWithBytePacker(int[] values, int count, int bitWidth) {
@@ -222,7 +226,15 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     public long getBufferedSize() {
-      return encodedVectors.size() + (long) bufferCount * Integer.BYTES;
+      if (totalCount == 0) {
+        return 0;
+      }
+      // The page also carries its header and one offset per vector, the buffered one included.
+      int vectors = numVectors + (bufferCount > 0 ? 1 : 0);
+      return PFOR_HEADER_SIZE
+          + (long) vectors * Integer.BYTES
+          + encodedVectors.size()
+          + (long) bufferCount * Integer.BYTES;
     }
 
     @Override
@@ -231,8 +243,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
         encodeAndFlushVector(bufferCount);
         bufferCount = 0;
       }
-
-      int numVectors = vectorByteSizes.size();
 
       // Header: packing_mode(1) + log_vector_size(1) + value_byte_width(1) + num_elements(4) = 7B
       ByteBuffer header = ByteBuffer.allocate(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -250,7 +260,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       int currentOffset = offsetArraySize;
       for (int v = 0; v < numVectors; v++) {
         offsets.putInt(currentOffset);
-        currentOffset += vectorByteSizes.get(v);
+        currentOffset += vectorByteSizes[v];
       }
 
       return BytesInput.concat(
@@ -262,7 +272,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       bufferCount = 0;
       totalCount = 0;
       encodedVectors.reset();
-      vectorByteSizes.clear();
+      numVectors = 0;
     }
 
     @Override
@@ -272,7 +282,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     public long getAllocatedSize() {
-      return (long) vectorBuffer.length * Integer.BYTES + encodedVectors.getCapacity();
+      return (long) (vectorBuffer.length + deltasBuffer.length + excValBuffer.length) * Integer.BYTES
+          + (long) excPosBuffer.length * Short.BYTES
+          + (long) vectorByteSizes.length * Integer.BYTES
+          + encodedVectors.getCapacity();
     }
 
     @Override
@@ -288,7 +301,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private int bufferCount;
     private int totalCount;
     private CapacityByteArrayOutputStream encodedVectors;
-    private final List<Integer> vectorByteSizes;
+    private int[] vectorByteSizes;
+    private int numVectors;
 
     // Reusable per-vector buffers
     private final long[] deltasBuffer;
@@ -308,7 +322,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
       this.bufferCount = 0;
       this.totalCount = 0;
       this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
-      this.vectorByteSizes = new ArrayList<>();
+      this.vectorByteSizes = new int[16];
+      this.numVectors = 0;
       this.deltasBuffer = new long[vectorSize];
       this.excPosBuffer = new short[vectorSize];
       this.excValBuffer = new long[vectorSize];
@@ -399,7 +414,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
         }
       }
 
-      vectorByteSizes.add((int) (encodedVectors.size() - startSize));
+      if (numVectors == vectorByteSizes.length) {
+        vectorByteSizes = Arrays.copyOf(vectorByteSizes, 2 * numVectors);
+      }
+      vectorByteSizes[numVectors++] = (int) (encodedVectors.size() - startSize);
     }
 
     private void packLongsWithBytePacker(long[] values, int count, int bitWidth) {
@@ -426,7 +444,15 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     public long getBufferedSize() {
-      return encodedVectors.size() + (long) bufferCount * Long.BYTES;
+      if (totalCount == 0) {
+        return 0;
+      }
+      // The page also carries its header and one offset per vector, the buffered one included.
+      int vectors = numVectors + (bufferCount > 0 ? 1 : 0);
+      return PFOR_HEADER_SIZE
+          + (long) vectors * Integer.BYTES
+          + encodedVectors.size()
+          + (long) bufferCount * Long.BYTES;
     }
 
     @Override
@@ -435,8 +461,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
         encodeAndFlushVector(bufferCount);
         bufferCount = 0;
       }
-
-      int numVectors = vectorByteSizes.size();
 
       ByteBuffer header = ByteBuffer.allocate(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
       header.put((byte) PFOR_PACKING_MODE_FOR);
@@ -453,7 +477,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       int currentOffset = offsetArraySize;
       for (int v = 0; v < numVectors; v++) {
         offsets.putInt(currentOffset);
-        currentOffset += vectorByteSizes.get(v);
+        currentOffset += vectorByteSizes[v];
       }
 
       return BytesInput.concat(
@@ -465,7 +489,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       bufferCount = 0;
       totalCount = 0;
       encodedVectors.reset();
-      vectorByteSizes.clear();
+      numVectors = 0;
     }
 
     @Override
@@ -475,7 +499,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     public long getAllocatedSize() {
-      return (long) vectorBuffer.length * Long.BYTES + encodedVectors.getCapacity();
+      return (long) (vectorBuffer.length + deltasBuffer.length + excValBuffer.length) * Long.BYTES
+          + (long) excPosBuffer.length * Short.BYTES
+          + (long) vectorByteSizes.length * Integer.BYTES
+          + encodedVectors.getCapacity();
     }
 
     @Override

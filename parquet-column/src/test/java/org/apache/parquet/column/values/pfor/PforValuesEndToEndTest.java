@@ -427,4 +427,26 @@ public class PforValuesEndToEndTest {
     assertThat(bytes.size()).isEqualTo(PforConstants.PFOR_HEADER_SIZE);
     writer.close();
   }
+
+  // Whole vectors are encoded as they fill, so once the last vector is full the buffered size is
+  // exactly the size of the page, header and offset array included.
+  @Test
+  public void bufferedSizeMatchesPageSizeAtVectorBoundary() throws Exception {
+    PforValuesWriter.IntPforValuesWriter intWriter =
+        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator());
+    PforValuesWriter.LongPforValuesWriter longWriter =
+        new PforValuesWriter.LongPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator());
+    assertThat(intWriter.getBufferedSize()).isZero();
+    Random random = new Random(7);
+    for (int i = 0; i < 3 * 1024; i++) {
+      intWriter.writeInteger(random.nextInt(1000));
+      longWriter.writeLong(random.nextInt(1000));
+    }
+    long intBuffered = intWriter.getBufferedSize();
+    long longBuffered = longWriter.getBufferedSize();
+    assertThat(intWriter.getBytes().size()).isEqualTo(intBuffered);
+    assertThat(longWriter.getBytes().size()).isEqualTo(longBuffered);
+    intWriter.close();
+    longWriter.close();
+  }
 }
