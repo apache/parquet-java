@@ -56,6 +56,10 @@ abstract class PforValuesReader extends ValuesReader {
   @Override
   public void initFromPage(int valuesCount, ByteBufferInputStream stream)
       throws ParquetDecodingException, IOException {
+    if (stream.available() < PFOR_HEADER_SIZE) {
+      throw new ParquetDecodingException("PFOR page of " + stream.available() + " bytes is shorter than its "
+          + PFOR_HEADER_SIZE + "-byte header");
+    }
     ByteBuffer headerBuf = stream.slice(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     int packingMode = headerBuf.get() & 0xFF;
     int logVectorSize = headerBuf.get() & 0xFF;
@@ -81,27 +85,65 @@ abstract class PforValuesReader extends ValuesReader {
           "PFOR header element count " + numElements + " exceeds page valuesCount " + valuesCount);
     }
 
-    this.vectorSize = 1 << logVectorSize;
-    this.totalCount = numElements;
-    this.valueByteWidth = valueBW;
-    this.vectorInfoSize = valueBW == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
+    // The page is checked in locals and the fields are set only once it passes, so a rejected page
+    // leaves the reader unchanged.
+    int pageVectorSize = 1 << logVectorSize;
     // In long: a count near Integer.MAX_VALUE would overflow the rounding up.
-    this.numVectors = (int) (((long) numElements + vectorSize - 1) / vectorSize);
-    this.currentIndex = 0;
-    this.currentVectorIndex = -1;
+    int pageNumVectors = (int) (((long) numElements + pageVectorSize - 1) / pageVectorSize);
 
-    this.offsetArraySize = numVectors * Integer.BYTES;
-    ByteBuffer offsetBuf = stream.slice(offsetArraySize).order(ByteOrder.LITTLE_ENDIAN);
-    this.vectorOffsets = new int[numVectors];
-    for (int v = 0; v < numVectors; v++) {
-      vectorOffsets[v] = offsetBuf.getInt();
+    long payloadSize = stream.available();
+    if ((long) pageNumVectors * Integer.BYTES > payloadSize) {
+      throw new ParquetDecodingException("PFOR offset array for " + pageNumVectors
+          + " vectors does not fit in a page body of " + payloadSize + " bytes");
     }
+    int pageOffsetArraySize = pageNumVectors * Integer.BYTES;
+    ByteBuffer offsetBuf = stream.slice(pageOffsetArraySize).order(ByteOrder.LITTLE_ENDIAN);
+    int[] offsets = new int[pageNumVectors];
+    for (int v = 0; v < pageNumVectors; v++) {
+      offsets[v] = offsetBuf.getInt();
+    }
+    validateOffsets(offsets, pageOffsetArraySize, payloadSize);
 
     int remainingBytes = (int) stream.available();
     ByteBuffer rawSlice = stream.slice(remainingBytes);
+
+    this.vectorSize = pageVectorSize;
+    this.totalCount = numElements;
+    this.valueByteWidth = valueBW;
+    this.vectorInfoSize = valueBW == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
+    this.numVectors = pageNumVectors;
+    this.currentIndex = 0;
+    this.currentVectorIndex = -1;
+    this.offsetArraySize = pageOffsetArraySize;
+    this.vectorOffsets = offsets;
     this.vectorsData = rawSlice.slice().order(ByteOrder.LITTLE_ENDIAN);
 
     allocateDecodedBuffer(vectorSize);
+  }
+
+  /**
+   * Checks the offset array when the page is opened: the first vector follows the array, each later
+   * vector starts after the one before it, and every vector starts inside the page body.
+   */
+  private static void validateOffsets(int[] vectorOffsets, int offsetArraySize, long payloadSize) {
+    long previous = -1;
+    for (int v = 0; v < vectorOffsets.length; v++) {
+      long offset = vectorOffsets[v] & 0xFFFFFFFFL;
+      if (v == 0) {
+        if (offset != offsetArraySize) {
+          throw new ParquetDecodingException("PFOR first vector offset " + offset + " does not follow the "
+              + offsetArraySize + " byte offset array");
+        }
+      } else if (offset <= previous) {
+        throw new ParquetDecodingException("PFOR vector " + v + " offset " + offset + " does not follow offset "
+            + previous + " of the vector before it");
+      }
+      if (offset >= payloadSize) {
+        throw new ParquetDecodingException("PFOR vector " + v + " offset " + offset + " is past the end of the "
+            + payloadSize + " byte page body");
+      }
+      previous = offset;
+    }
   }
 
   protected int getVectorLength(int vectorIdx) {

@@ -273,6 +273,80 @@ public class PforAdversarialTest {
     assertThatThrownBy(() -> initIntReader(page, 500)).isInstanceOf(ParquetDecodingException.class);
   }
 
+  // Offset array validation. A two-vector page has its offsets at bytes 7..14: the first must equal
+  // the 8-byte array, the second must follow the first, and both must point inside the page body.
+
+  private static byte[] putIntLE(byte[] original, int pos, int value) {
+    byte[] copy = original.clone();
+    copy[pos] = (byte) value;
+    copy[pos + 1] = (byte) (value >>> 8);
+    copy[pos + 2] = (byte) (value >>> 16);
+    copy[pos + 3] = (byte) (value >>> 24);
+    return copy;
+  }
+
+  @Test
+  public void rejectsFirstOffsetNotFollowingOffsetArray() throws Exception {
+    byte[] page = validIntPage(2048, VECTOR_SIZE);
+    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE, 12);
+    assertThatThrownBy(() -> initIntReader(bad, 2048)).isInstanceOf(ParquetDecodingException.class);
+  }
+
+  @Test
+  public void rejectsOffsetsOutOfOrder() throws Exception {
+    byte[] page = validIntPage(2048, VECTOR_SIZE);
+    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, 8);
+    assertThatThrownBy(() -> initIntReader(bad, 2048)).isInstanceOf(ParquetDecodingException.class);
+  }
+
+  @Test
+  public void rejectsOffsetPastEndOfPage() throws Exception {
+    byte[] page = validIntPage(2048, VECTOR_SIZE);
+    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, page.length);
+    assertThatThrownBy(() -> initIntReader(bad, 2048)).isInstanceOf(ParquetDecodingException.class);
+  }
+
+  @Test
+  public void rejectsOffsetArrayLargerThanPage() throws Exception {
+    byte[] page = validIntPage(1024, VECTOR_SIZE);
+    // Claim a million elements in a page that holds one vector, with a value count to match.
+    byte[] bad = putIntLE(page, 3, 1_000_000);
+    assertThatThrownBy(() -> initIntReader(bad, 1_000_000)).isInstanceOf(ParquetDecodingException.class);
+  }
+
+  // Rounding the count up to whole vectors overflows an int near Integer.MAX_VALUE.
+  @Test
+  public void rejectsElementCountThatOverflowsTheVectorCount() throws Exception {
+    byte[] page = validIntPage(8, 8);
+    byte[] bad = putIntLE(page, 3, Integer.MAX_VALUE);
+    assertThatThrownBy(() -> initIntReader(bad, Integer.MAX_VALUE))
+        .isInstanceOf(ParquetDecodingException.class)
+        .hasMessageContaining("does not fit in a page body");
+  }
+
+  @Test
+  public void aRejectedPageLeavesAFreshReaderWithNothingToRead() throws Exception {
+    byte[] page = validIntPage(2048, VECTOR_SIZE);
+    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, page.length);
+    PforValuesReaderForInt reader = new PforValuesReaderForInt();
+    assertThatThrownBy(() -> reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(bad))))
+        .isInstanceOf(ParquetDecodingException.class);
+    assertThatThrownBy(reader::readInteger).isInstanceOf(ParquetDecodingException.class);
+  }
+
+  @Test
+  public void aRejectedPageLeavesTheEarlierPageReadable() throws Exception {
+    byte[] page = validIntPage(2048, VECTOR_SIZE);
+    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, page.length);
+    PforValuesReaderForInt reader = new PforValuesReaderForInt();
+    reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    assertThat(reader.readInteger()).isEqualTo(3);
+    assertThatThrownBy(() -> reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(bad))))
+        .isInstanceOf(ParquetDecodingException.class);
+    // The second value of the first page, 1 * 7 + 3.
+    assertThat(reader.readInteger()).isEqualTo(10);
+  }
+
   // Truncation / corruption
 
   @Test
