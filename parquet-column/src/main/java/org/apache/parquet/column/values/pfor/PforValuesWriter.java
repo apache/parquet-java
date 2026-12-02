@@ -260,19 +260,25 @@ public abstract class PforValuesWriter extends ValuesWriter {
         residualsBuffer[i] = source[i] - frameOfReference;
       }
 
-      // A width of 32 fits every residual, so a vector with exceptions packs narrower.
-      if (numExceptions > 0) {
+      // The scan runs even when the plan expects none, so a missed exception fails below instead of
+      // being truncated by the packer. A width of 32 fits every residual.
+      int found = 0;
+      if (bitWidth < 32) {
         int mask = (1 << bitWidth) - 1;
-        int e = 0;
         for (int i = 0; i < vectorLen; i++) {
           if (Integer.compareUnsigned(residualsBuffer[i], mask) > 0) {
-            exceptionPositions[e] = (short) i;
+            exceptionPositions[found] = (short) i;
             // In a delta vector this is the difference; the reader patches it in before summing.
-            exceptionValues[e] = source[i];
-            e++;
+            exceptionValues[found] = source[i];
+            found++;
             residualsBuffer[i] = 0;
           }
         }
+      }
+      // The header carries the plan's count, so a different count would make the page unreadable.
+      if (found != numExceptions) {
+        throw new IllegalStateException(
+            "PFOR plan counted " + numExceptions + " exceptions but the vector has " + found);
       }
 
       putIntLE(frameOfReference);
@@ -378,19 +384,25 @@ public abstract class PforValuesWriter extends ValuesWriter {
         residualsBuffer[i] = source[i] - frameOfReference;
       }
 
-      // A width of 64 fits every residual, so a vector with exceptions packs narrower.
-      if (numExceptions > 0) {
+      // The scan runs even when the plan expects none, so a missed exception fails below instead of
+      // being truncated by the packer. A width of 64 fits every residual.
+      int found = 0;
+      if (bitWidth < 64) {
         long mask = (1L << bitWidth) - 1L;
-        int e = 0;
         for (int i = 0; i < vectorLen; i++) {
           if (Long.compareUnsigned(residualsBuffer[i], mask) > 0) {
-            exceptionPositions[e] = (short) i;
+            exceptionPositions[found] = (short) i;
             // In a delta vector this is the difference; the reader patches it in before summing.
-            exceptionValues[e] = source[i];
-            e++;
+            exceptionValues[found] = source[i];
+            found++;
             residualsBuffer[i] = 0;
           }
         }
+      }
+      // The header carries the plan's count, so a different count would make the page unreadable.
+      if (found != numExceptions) {
+        throw new IllegalStateException(
+            "PFOR plan counted " + numExceptions + " exceptions but the vector has " + found);
       }
 
       putLongLE(frameOfReference);
