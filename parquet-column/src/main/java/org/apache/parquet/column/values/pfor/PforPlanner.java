@@ -170,11 +170,20 @@ final class PforPlanner {
    */
   public static VectorPlan chooseVectorPlanForInt(
       int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled) {
+    return chooseVectorPlanForInt(values, numElements, deltaScratch, deltaEnabled, false);
+  }
+
+  /**
+   * As above, and with {@code forceDelta} the delta mode is taken whatever it costs. That writes
+   * an ordinary delta vector any reader decodes; it exists to exercise and measure the mode.
+   */
+  static VectorPlan chooseVectorPlanForInt(
+      int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {
     VectorPlan raw = searchForInt(values, numElements);
 
     // One element has no difference to take, and a vector that costs nothing cannot be improved
     // on. Width 0 alone is not enough: its exceptions can cost more than a delta vector.
-    if (!deltaEnabled || numElements < 2 || raw.costBits == 0) {
+    if (!deltaEnabled || (!forceDelta && (numElements < 2 || raw.costBits == 0))) {
       return raw;
     }
 
@@ -186,14 +195,14 @@ final class PforPlanner {
     // skips the pass that writes the differences out and the search over them. The
     // estimate is loose, so it declines only where the two modes are more than a
     // sampling error apart, which is where the choice matters least.
-    if (estimateDeltaCostBitsForInt(values, numElements) + startValueBits >= raw.costBits) {
+    if (!forceDelta && estimateDeltaCostBitsForInt(values, numElements) + startValueBits >= raw.costBits) {
       return raw;
     }
 
     computeDeltasForInt(values, numElements, deltaScratch);
     VectorPlan delta = searchForInt(deltaScratch, numElements);
     long deltaCost = delta.costBits + startValueBits;
-    if (deltaCost >= raw.costBits) {
+    if (!forceDelta && deltaCost >= raw.costBits) {
       return raw;
     }
     return new VectorPlan(true, delta.frameOfReference, values[0], delta.bitWidth, delta.numExceptions, deltaCost);
@@ -202,21 +211,27 @@ final class PforPlanner {
   /** Decide how to encode one INT64 vector. See {@link #chooseVectorPlanForInt}. */
   public static VectorPlan chooseVectorPlanForLong(
       long[] values, int numElements, long[] deltaScratch, boolean deltaEnabled) {
+    return chooseVectorPlanForLong(values, numElements, deltaScratch, deltaEnabled, false);
+  }
+
+  /** As above, with {@code forceDelta} as in {@link #chooseVectorPlanForInt}. */
+  static VectorPlan chooseVectorPlanForLong(
+      long[] values, int numElements, long[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {
     VectorPlan raw = searchForLong(values, numElements);
 
-    if (!deltaEnabled || numElements < 2 || raw.costBits == 0) {
+    if (!deltaEnabled || (!forceDelta && (numElements < 2 || raw.costBits == 0))) {
       return raw;
     }
 
     final long startValueBits = 64;
-    if (estimateDeltaCostBitsForLong(values, numElements) + startValueBits >= raw.costBits) {
+    if (!forceDelta && estimateDeltaCostBitsForLong(values, numElements) + startValueBits >= raw.costBits) {
       return raw;
     }
 
     computeDeltasForLong(values, numElements, deltaScratch);
     VectorPlan delta = searchForLong(deltaScratch, numElements);
     long deltaCost = delta.costBits + startValueBits;
-    if (deltaCost >= raw.costBits) {
+    if (!forceDelta && deltaCost >= raw.costBits) {
       return raw;
     }
     return new VectorPlan(true, delta.frameOfReference, values[0], delta.bitWidth, delta.numExceptions, deltaCost);
