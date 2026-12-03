@@ -42,7 +42,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 public class TestInterOpPforPages {
 
-  private static final String CHANGESET = "dc29c5e";
+  private static final String CHANGESET = "e9a5acd";
   private static final String SUBDIR = "data/pfor";
 
   private static final String[] COLUMNS = {
@@ -87,20 +87,25 @@ public class TestInterOpPforPages {
 
   /** A family of golden pages: the file suffix and the writer settings that reproduce it. */
   private enum PageFamily {
-    PLAIN("plain", false, false),
-    RAW("raw", false, false),
-    AUTO("auto", true, false),
+    PLAIN("plain", false, false, false),
+    RAW("raw", false, false, false),
+    AUTO("auto", true, false, false),
     // Every vector a delta vector, whatever it costs, so the delta path runs on every column.
-    SEQ("seq", true, true);
+    SEQ("seq", true, true, false),
+    // Packing mode 1 is defined for INT32 only, so these families have no INT64 pages.
+    FL("fl", true, true, true),
+    FL_AUTO("flauto", true, false, true);
 
     final String suffix;
     final boolean deltaEnabled;
     final boolean forceDelta;
+    final boolean fastLanesDeltaEnabled;
 
-    PageFamily(String suffix, boolean deltaEnabled, boolean forceDelta) {
+    PageFamily(String suffix, boolean deltaEnabled, boolean forceDelta, boolean fastLanesDeltaEnabled) {
       this.suffix = suffix;
       this.deltaEnabled = deltaEnabled;
       this.forceDelta = forceDelta;
+      this.fastLanesDeltaEnabled = fastLanesDeltaEnabled;
     }
   }
 
@@ -118,7 +123,7 @@ public class TestInterOpPforPages {
       return;
     }
     PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled, false);
+        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled, family.fastLanesDeltaEnabled);
     writer.setForceDelta(family.forceDelta);
     for (int value : values) {
       writer.writeInteger(value);
@@ -155,7 +160,9 @@ public class TestInterOpPforPages {
   public void goldenPagesRoundTripByteForByte(PageFamily family) throws IOException {
     for (String column : COLUMNS) {
       checkInt32(column, family, true);
-      checkInt64(column, family, true);
+      if (!family.fastLanesDeltaEnabled) {
+        checkInt64(column, family, true);
+      }
     }
   }
 
