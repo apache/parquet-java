@@ -353,6 +353,38 @@ public class ParquetProperties {
     }
   }
 
+  /**
+   * Checks the PFOR configuration against the schema it will be used with. PFOR only applies to
+   * INT32 and INT64 columns, and a column cannot be both PFOR and BYTE_STREAM_SPLIT encoded, so
+   * both cases are rejected before anything is written.
+   *
+   * @param schema the schema being written
+   * @throws IllegalArgumentException if a column is misconfigured
+   */
+  private void validatePfor(MessageType schema) {
+    Set<ColumnPath> pforColumns = pforEnabled.getColumnPaths();
+    if (!pforEnabled.getDefaultValue() && pforColumns.isEmpty()) {
+      return;
+    }
+
+    for (ColumnDescriptor column : schema.getColumns()) {
+      ColumnPath path = ColumnPath.get(column.getPath());
+      PrimitiveTypeName type = column.getPrimitiveType().getPrimitiveTypeName();
+
+      boolean enabledExplicitly = pforColumns.contains(path) && pforEnabled.getValue(path);
+      if (enabledExplicitly && type != PrimitiveTypeName.INT32 && type != PrimitiveTypeName.INT64) {
+        throw new IllegalArgumentException("PFOR encoding is enabled for column " + path.toDotString()
+            + " of type " + type + ", but PFOR only supports INT32 and INT64 columns");
+      }
+
+      if (isPforEnabled(column) && isByteStreamSplitEnabled(column)) {
+        throw new IllegalArgumentException(
+            "Column " + path.toDotString()
+                + " has both PFOR and BYTE_STREAM_SPLIT encoding enabled, but a column can only use one of them");
+      }
+    }
+  }
+
   /** Renders the ALP property, showing "off" rather than "null" wherever ALP is not configured. */
   private String alpToString() {
     AlpConfig defaultConfig = alp.getDefaultValue();
@@ -373,6 +405,7 @@ public class ParquetProperties {
 
   public ColumnWriteStore newColumnWriteStore(MessageType schema, PageWriteStore pageStore) {
     validateAlp(schema);
+    validatePfor(schema);
     return switch (writerVersion) {
       case PARQUET_1_0 -> new ColumnWriteStoreV1(schema, pageStore, this);
       case PARQUET_2_0 -> new ColumnWriteStoreV2(schema, pageStore, this);
@@ -383,6 +416,7 @@ public class ParquetProperties {
   public ColumnWriteStore newColumnWriteStore(
       MessageType schema, PageWriteStore pageStore, BloomFilterWriteStore bloomFilterWriteStore) {
     validateAlp(schema);
+    validatePfor(schema);
     return switch (writerVersion) {
       case PARQUET_1_0 -> new ColumnWriteStoreV1(schema, pageStore, bloomFilterWriteStore, this);
       case PARQUET_2_0 -> new ColumnWriteStoreV2(schema, pageStore, bloomFilterWriteStore, this);
@@ -407,6 +441,7 @@ public class ParquetProperties {
       BloomFilterWriteStore bloomFilterWriteStore,
       List<ContentDefinedChunker> chunkers) {
     validateAlp(schema);
+    validatePfor(schema);
     return switch (writerVersion) {
       case PARQUET_1_0 -> new ColumnWriteStoreV1(schema, pageStore, bloomFilterWriteStore, this, chunkers);
       case PARQUET_2_0 -> new ColumnWriteStoreV2(schema, pageStore, bloomFilterWriteStore, this, chunkers);

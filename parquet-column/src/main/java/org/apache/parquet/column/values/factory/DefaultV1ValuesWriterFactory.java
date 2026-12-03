@@ -105,7 +105,7 @@ public class DefaultV1ValuesWriterFactory implements ValuesWriterFactory {
 
   private ValuesWriter getInt32ValuesWriter(ColumnDescriptor path) {
     final ValuesWriter fallbackWriter;
-    if (this.parquetProperties.isPforEnabled(path)) {
+    if (parquetProperties.isPforEnabled(path)) {
       fallbackWriter = new PforValuesWriter.IntPforValuesWriter(
           parquetProperties.getInitialSlabSize(),
           parquetProperties.getPageSizeThreshold(),
@@ -127,7 +127,7 @@ public class DefaultV1ValuesWriterFactory implements ValuesWriterFactory {
 
   private ValuesWriter getInt64ValuesWriter(ColumnDescriptor path) {
     final ValuesWriter fallbackWriter;
-    if (this.parquetProperties.isPforEnabled(path)) {
+    if (parquetProperties.isPforEnabled(path)) {
       fallbackWriter = new PforValuesWriter.LongPforValuesWriter(
           parquetProperties.getInitialSlabSize(),
           parquetProperties.getPageSizeThreshold(),

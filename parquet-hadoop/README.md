@@ -117,9 +117,9 @@ conf.set("parquet.enable.dictionary#column.path", false);
 **Property:** `parquet.enable.pfor`  
 **Description:** Whether to write INT32 and INT64 columns with the PFOR (patched frame of reference) encoding.
 It applies to columns that are not dictionary encoded, and to dictionary-encoded columns once they fall back to their
-non-dictionary encoding. It applies at both writer versions and takes precedence over byte stream split for the same
-column. It is possible to enable or disable the encoding for some columns by specifying the column name in the property.
-**Default value:** `false`
+non-dictionary encoding. It applies at both writer versions. A column cannot use both PFOR and byte stream split, and
+the writer rejects that configuration. It is possible to enable or disable the encoding for some columns by specifying the column name in the property.  
+**Default value:** `false`  
 **Example:**
 ```java
 // Enable PFOR for all INT32 and INT64 columns
