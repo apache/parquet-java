@@ -35,9 +35,9 @@ import org.apache.parquet.column.values.bitpacking.Packer;
 /**
  * PFOR (Patched Frame of Reference) values writer for INT32 and INT64 columns.
  *
- * <p>PFOR compresses integer columns by subtracting the minimum value (FOR),
- * selecting an optimal bit width via a histogram-based cost model, bit-packing
- * the deltas, and storing outlier values (exceptions) separately.
+ * <p>PFOR compresses integer columns by subtracting each vector's minimum value (its frame of
+ * reference), choosing a bit width with {@link PforPlanner}, bit-packing the residuals, and storing
+ * the values that do not fit as exceptions.
  *
  * <p>Writing is incremental: values are buffered in a fixed-size vector buffer,
  * and each full vector is encoded and flushed to the output stream immediately.
@@ -89,7 +89,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private int numVectors;
 
     // Reusable per-vector buffers to avoid allocations on every encodeAndFlushVector call
-    private final int[] deltasBuffer;
+    private final int[] residualsBuffer;
     private final short[] excPosBuffer;
     private final int[] excValBuffer;
     private final byte[] metadataBuf;
@@ -108,7 +108,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
       this.vectorByteSizes = new int[16];
       this.numVectors = 0;
-      this.deltasBuffer = new int[vectorSize];
+      this.residualsBuffer = new int[vectorSize];
       this.excPosBuffer = new short[vectorSize];
       this.excValBuffer = new int[vectorSize];
       this.metadataBuf = new byte[INT32_VECTOR_INFO_SIZE];
@@ -135,27 +135,26 @@ public abstract class PforValuesWriter extends ValuesWriter {
         }
       }
 
-      // Compute unsigned deltas into reusable buffer
+      // Residuals: each value minus the frame, read as unsigned
       for (int i = 0; i < vectorLen; i++) {
-        deltasBuffer[i] = vectorBuffer[i] - minValue;
+        residualsBuffer[i] = vectorBuffer[i] - minValue;
       }
 
-      // Find optimal bit width via cost model
-      PforEncoderDecoder.BitWidthResult result =
-          PforEncoderDecoder.findOptimalBitWidthForInt(deltasBuffer, vectorLen);
+      // Choose the bit width
+      PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residualsBuffer, vectorLen);
       int bitWidth = result.bitWidth;
       int numExceptions = result.numExceptions;
 
-      // Collect exceptions: values whose delta doesn't fit in bitWidth bits
+      // Collect exceptions: values whose residual does not fit in bitWidth bits
       int excIdx = 0;
       if (numExceptions > 0) {
         int mask = (bitWidth == 32) ? -1 : (1 << bitWidth) - 1;
         for (int i = 0; i < vectorLen; i++) {
-          if (Integer.compareUnsigned(deltasBuffer[i], mask) > 0) {
+          if (Integer.compareUnsigned(residualsBuffer[i], mask) > 0) {
             excPosBuffer[excIdx] = (short) i;
             excValBuffer[excIdx] = vectorBuffer[i];
             excIdx++;
-            deltasBuffer[i] = 0;
+            residualsBuffer[i] = 0;
           }
         }
       }
@@ -172,9 +171,9 @@ public abstract class PforValuesWriter extends ValuesWriter {
       metadataBuf[6] = (byte) ((numExceptions >>> 8) & 0xFF);
       encodedVectors.write(metadataBuf, 0, INT32_VECTOR_INFO_SIZE);
 
-      // Pack deltas
+      // Pack the residuals
       if (bitWidth > 0) {
-        packIntsWithBytePacker(deltasBuffer, vectorLen, bitWidth);
+        packIntsWithBytePacker(residualsBuffer, vectorLen, bitWidth);
       }
 
       // Exception positions then values
@@ -246,7 +245,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
       // Header: packing_mode(1) + log_vector_size(1) + value_byte_width(1) + num_elements(4) = 7B
       ByteBuffer header = ByteBuffer.allocate(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-      header.put((byte) PFOR_PACKING_MODE_FOR);
+      header.put((byte) PFOR_PACKING_MODE_FOR_BIT_PACK);
       header.put((byte) logVectorSize);
       header.put((byte) INT32_VALUE_BYTE_WIDTH);
       header.putInt(totalCount);
@@ -282,7 +281,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     public long getAllocatedSize() {
-      return (long) (vectorBuffer.length + deltasBuffer.length + excValBuffer.length) * Integer.BYTES
+      return (long) (vectorBuffer.length + residualsBuffer.length + excValBuffer.length) * Integer.BYTES
           + (long) excPosBuffer.length * Short.BYTES
           + (long) vectorByteSizes.length * Integer.BYTES
           + encodedVectors.getCapacity();
@@ -305,7 +304,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private int numVectors;
 
     // Reusable per-vector buffers
-    private final long[] deltasBuffer;
+    private final long[] residualsBuffer;
     private final short[] excPosBuffer;
     private final long[] excValBuffer;
     private final byte[] metadataBuf;
@@ -324,7 +323,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
       this.vectorByteSizes = new int[16];
       this.numVectors = 0;
-      this.deltasBuffer = new long[vectorSize];
+      this.residualsBuffer = new long[vectorSize];
       this.excPosBuffer = new short[vectorSize];
       this.excValBuffer = new long[vectorSize];
       this.metadataBuf = new byte[INT64_VECTOR_INFO_SIZE];
@@ -351,11 +350,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
       }
 
       for (int i = 0; i < vectorLen; i++) {
-        deltasBuffer[i] = vectorBuffer[i] - minValue;
+        residualsBuffer[i] = vectorBuffer[i] - minValue;
       }
 
-      PforEncoderDecoder.BitWidthResult result =
-          PforEncoderDecoder.findOptimalBitWidthForLong(deltasBuffer, vectorLen);
+      PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForLong(residualsBuffer, vectorLen);
       int bitWidth = result.bitWidth;
       int numExceptions = result.numExceptions;
 
@@ -363,11 +361,11 @@ public abstract class PforValuesWriter extends ValuesWriter {
       if (numExceptions > 0) {
         long mask = (bitWidth == 64) ? -1L : (1L << bitWidth) - 1L;
         for (int i = 0; i < vectorLen; i++) {
-          if (Long.compareUnsigned(deltasBuffer[i], mask) > 0) {
+          if (Long.compareUnsigned(residualsBuffer[i], mask) > 0) {
             excPosBuffer[excIdx] = (short) i;
             excValBuffer[excIdx] = vectorBuffer[i];
             excIdx++;
-            deltasBuffer[i] = 0;
+            residualsBuffer[i] = 0;
           }
         }
       }
@@ -389,7 +387,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       encodedVectors.write(metadataBuf, 0, INT64_VECTOR_INFO_SIZE);
 
       if (bitWidth > 0) {
-        packLongsWithBytePacker(deltasBuffer, vectorLen, bitWidth);
+        packLongsWithBytePacker(residualsBuffer, vectorLen, bitWidth);
       }
 
       if (numExceptions > 0) {
@@ -463,7 +461,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
       }
 
       ByteBuffer header = ByteBuffer.allocate(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-      header.put((byte) PFOR_PACKING_MODE_FOR);
+      header.put((byte) PFOR_PACKING_MODE_FOR_BIT_PACK);
       header.put((byte) logVectorSize);
       header.put((byte) INT64_VALUE_BYTE_WIDTH);
       header.putInt(totalCount);
@@ -499,7 +497,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     public long getAllocatedSize() {
-      return (long) (vectorBuffer.length + deltasBuffer.length + excValBuffer.length) * Long.BYTES
+      return (long) (vectorBuffer.length + residualsBuffer.length + excValBuffer.length) * Long.BYTES
           + (long) excPosBuffer.length * Short.BYTES
           + (long) vectorByteSizes.length * Integer.BYTES
           + encodedVectors.getCapacity();

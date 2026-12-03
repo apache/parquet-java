@@ -173,10 +173,10 @@ public enum Encoding {
   },
 
   /**
-   * PFOR (Patched Frame of Reference) encoding for INT32 and INT64 types.
-   * Compresses integer columns by subtracting the minimum value, selecting an
-   * optimal bit width via a cost model, bit-packing the deltas, and storing
-   * outlier values as exceptions.
+   * PFOR (Patched Frame of Reference) encoding for INT32 and INT64 types. Each vector of values
+   * is stored as its minimum value, the frame of reference, and the residuals left after
+   * subtracting it, bit-packed at the width a cost model chooses; values whose residuals do not
+   * fit that width are stored separately as exceptions.
    */
   PFOR {
     @Override

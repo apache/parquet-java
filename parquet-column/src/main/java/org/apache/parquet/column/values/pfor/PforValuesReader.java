@@ -66,7 +66,7 @@ abstract class PforValuesReader extends ValuesReader {
     int valueBW = headerBuf.get() & 0xFF;
     int numElements = headerBuf.getInt();
 
-    if (packingMode != PFOR_PACKING_MODE_FOR) {
+    if (packingMode != PFOR_PACKING_MODE_FOR_BIT_PACK) {
       throw new ParquetDecodingException("Unsupported PFOR packing mode: " + packingMode);
     }
     if (logVectorSize < MIN_LOG_VECTOR_SIZE || logVectorSize > MAX_LOG_VECTOR_SIZE) {

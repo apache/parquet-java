@@ -25,10 +25,10 @@ import org.apache.parquet.Preconditions;
  *
  * <p>PFOR encoding compresses integer columns (INT32/INT64) by:
  * <ol>
- *   <li>Subtracting the minimum value (Frame of Reference)</li>
- *   <li>Choosing an optimal bit width via a cost model</li>
- *   <li>Bit-packing the deltas at the chosen width</li>
- *   <li>Storing outlier values (exceptions) separately with their positions</li>
+ *   <li>Subtracting each vector's minimum value, its frame of reference</li>
+ *   <li>Choosing a bit width with a cost model</li>
+ *   <li>Bit-packing the residuals at that width</li>
+ *   <li>Storing the values that do not fit, the exceptions, with their positions</li>
  * </ol>
  */
 public final class PforConstants {
@@ -37,7 +37,7 @@ public final class PforConstants {
     // Utility class
   }
 
-  public static final int PFOR_PACKING_MODE_FOR = 0;
+  public static final int PFOR_PACKING_MODE_FOR_BIT_PACK = 0;
   public static final int PFOR_HEADER_SIZE = 7;
 
   public static final int DEFAULT_VECTOR_SIZE = 1024;

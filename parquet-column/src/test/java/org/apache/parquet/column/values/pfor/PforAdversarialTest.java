@@ -352,7 +352,7 @@ public class PforAdversarialTest {
   @Test
   public void rejectsHeaderOnlyPage() {
     byte[] page = new byte[PforConstants.PFOR_HEADER_SIZE];
-    page[0] = (byte) PforConstants.PFOR_PACKING_MODE_FOR;
+    page[0] = (byte) PforConstants.PFOR_PACKING_MODE_FOR_BIT_PACK;
     page[1] = (byte) PforConstants.DEFAULT_VECTOR_SIZE_LOG;
     page[2] = (byte) PforConstants.INT32_VALUE_BYTE_WIDTH;
     // num_elements = 100 in LE
