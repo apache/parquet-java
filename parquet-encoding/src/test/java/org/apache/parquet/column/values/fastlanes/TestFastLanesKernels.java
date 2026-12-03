@@ -80,4 +80,28 @@ public class TestFastLanesKernels {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("outside 1..32");
   }
+
+  @Test
+  public void prefixSumAndUntransposeMatchesASumDownEachRun() {
+    Random random = new Random(5);
+    int[] deltas = new int[1024];
+    int[] bases = new int[32];
+    for (int i = 0; i < 1024; i++) {
+      deltas[i] = random.nextInt(1000) - 500;
+    }
+    for (int l = 0; l < 32; l++) {
+      bases[l] = random.nextInt();
+    }
+    int[] expected = new int[1024];
+    for (int l = 0; l < 32; l++) {
+      int sum = bases[l];
+      for (int k = 0; k < 32; k++) {
+        sum += deltas[FastLanes.chainRow(k) * 32 + l];
+        expected[FastLanes.runStart(l) + k] = sum;
+      }
+    }
+    int[] out = new int[1024];
+    FastLanesKernels.prefixSumAndUntranspose(deltas.clone(), bases, out);
+    assertThat(out).isEqualTo(expected);
+  }
 }
