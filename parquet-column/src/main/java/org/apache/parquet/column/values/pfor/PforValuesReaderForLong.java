@@ -29,7 +29,7 @@ import org.apache.parquet.io.ParquetDecodingException;
  * PFOR values reader for INT64 type with lazy per-vector decoding.
  *
  * <p>Reads PFOR-encoded long values from the PFOR page layout.
- * Each vector is decoded on first access using BytePackerForLong-based unpacking.
+ * Each vector is decoded on first access.
  *
  * <p>Per-vector format:
  * <pre>
@@ -79,7 +79,7 @@ public class PforValuesReaderForLong extends PforValuesReader {
 
     long frameOfReference = getLongLE(vectorsData, pos);
     int bitWidth = readBitWidth(pos + 8, vectorIdx);
-    int numExceptions = getShortLE(vectorsData, pos + 9) & 0xFFFF;
+    int numExceptions = getShortLE(vectorsData, pos + 9);
     pos += INT64_VECTOR_INFO_SIZE;
     checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);
 
@@ -97,17 +97,15 @@ public class PforValuesReaderForLong extends PforValuesReader {
     }
 
     // Overwrite exception slots with their original values
-    if (numExceptions > 0) {
-      for (int e = 0; e < numExceptions; e++) {
-        int position = getShortLE(vectorsData, pos) & 0xFFFF;
-        checkExceptionPosition(position, vectorLen);
-        excPositionsBuffer[e] = position;
-        pos += Short.BYTES;
-      }
-      for (int e = 0; e < numExceptions; e++) {
-        decodedValues[excPositionsBuffer[e]] = getLongLE(vectorsData, pos);
-        pos += Long.BYTES;
-      }
+    for (int e = 0; e < numExceptions; e++) {
+      int position = getShortLE(vectorsData, pos);
+      checkExceptionPosition(position, vectorLen);
+      excPositionsBuffer[e] = position;
+      pos += Short.BYTES;
+    }
+    for (int e = 0; e < numExceptions; e++) {
+      decodedValues[excPositionsBuffer[e]] = getLongLE(vectorsData, pos);
+      pos += Long.BYTES;
     }
   }
 

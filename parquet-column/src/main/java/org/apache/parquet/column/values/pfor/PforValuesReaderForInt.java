@@ -29,7 +29,7 @@ import org.apache.parquet.io.ParquetDecodingException;
  * PFOR values reader for INT32 type with lazy per-vector decoding.
  *
  * <p>Reads PFOR-encoded int values from the PFOR page layout.
- * Each vector is decoded on first access using BytePacker-based unpacking.
+ * Each vector is decoded on first access.
  *
  * <p>Per-vector format:
  * <pre>
@@ -79,7 +79,7 @@ public class PforValuesReaderForInt extends PforValuesReader {
 
     int frameOfReference = getIntLE(vectorsData, pos);
     int bitWidth = readBitWidth(pos + 4, vectorIdx);
-    int numExceptions = getShortLE(vectorsData, pos + 5) & 0xFFFF;
+    int numExceptions = getShortLE(vectorsData, pos + 5);
     pos += INT32_VECTOR_INFO_SIZE;
     checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);
 
@@ -97,17 +97,15 @@ public class PforValuesReaderForInt extends PforValuesReader {
     }
 
     // Overwrite exception slots with their original values
-    if (numExceptions > 0) {
-      for (int e = 0; e < numExceptions; e++) {
-        int position = getShortLE(vectorsData, pos) & 0xFFFF;
-        checkExceptionPosition(position, vectorLen);
-        excPositionsBuffer[e] = position;
-        pos += Short.BYTES;
-      }
-      for (int e = 0; e < numExceptions; e++) {
-        decodedValues[excPositionsBuffer[e]] = getIntLE(vectorsData, pos);
-        pos += Integer.BYTES;
-      }
+    for (int e = 0; e < numExceptions; e++) {
+      int position = getShortLE(vectorsData, pos);
+      checkExceptionPosition(position, vectorLen);
+      excPositionsBuffer[e] = position;
+      pos += Short.BYTES;
+    }
+    for (int e = 0; e < numExceptions; e++) {
+      decodedValues[excPositionsBuffer[e]] = getIntLE(vectorsData, pos);
+      pos += Integer.BYTES;
     }
   }
 

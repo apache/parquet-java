@@ -63,7 +63,7 @@ abstract class PforValuesReader extends ValuesReader {
     ByteBuffer headerBuf = stream.slice(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     int packingMode = headerBuf.get() & 0xFF;
     int logVectorSize = headerBuf.get() & 0xFF;
-    int valueBW = headerBuf.get() & 0xFF;
+    int headerValueByteWidth = headerBuf.get() & 0xFF;
     int numElements = headerBuf.getInt();
 
     if (packingMode != PFOR_PACKING_MODE_FOR_BIT_PACK) {
@@ -73,9 +73,9 @@ abstract class PforValuesReader extends ValuesReader {
       throw new ParquetDecodingException("Invalid PFOR log vector size: " + logVectorSize + ", must be between "
           + MIN_LOG_VECTOR_SIZE + " and " + MAX_LOG_VECTOR_SIZE);
     }
-    if (valueBW != columnValueByteWidth) {
-      throw new ParquetDecodingException(
-          "Invalid PFOR value byte width: " + valueBW + ", the column type needs " + columnValueByteWidth);
+    if (headerValueByteWidth != columnValueByteWidth) {
+      throw new ParquetDecodingException("Invalid PFOR value byte width: " + headerValueByteWidth
+          + ", the column type needs " + columnValueByteWidth);
     }
     if (numElements < 0) {
       throw new ParquetDecodingException("Invalid PFOR element count: " + numElements);
@@ -109,8 +109,9 @@ abstract class PforValuesReader extends ValuesReader {
 
     this.vectorSize = pageVectorSize;
     this.totalCount = numElements;
-    this.valueByteWidth = valueBW;
-    this.vectorInfoSize = valueBW == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
+    this.valueByteWidth = headerValueByteWidth;
+    this.vectorInfoSize =
+        headerValueByteWidth == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
     this.numVectors = pageNumVectors;
     this.currentIndex = 0;
     this.currentVectorIndex = -1;

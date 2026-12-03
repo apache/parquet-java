@@ -48,9 +48,6 @@ public final class PforConstants {
   static final int MAX_LOG_VECTOR_SIZE = 15;
   static final int MIN_LOG_VECTOR_SIZE = 3;
 
-  // Maximum exceptions per vector (uint16)
-  public static final int MAX_EXCEPTIONS = 65535;
-
   // Bit 7 of a vector's bit width byte is reserved. A reader rejects a vector that sets it,
   // because a later version of the format may give it a meaning.
   static final int RESERVED_BIT_WIDTH_BIT = 0x80;
