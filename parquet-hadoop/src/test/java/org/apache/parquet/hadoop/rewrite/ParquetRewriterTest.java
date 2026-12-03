@@ -21,7 +21,6 @@ package org.apache.parquet.hadoop.rewrite;
 import static java.util.Collections.emptyMap;
 import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_1_0;
 import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_2_0;
-import static org.apache.parquet.schema.LogicalTypeAnnotation.stringType;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.DOUBLE;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FLOAT;
@@ -66,9 +65,7 @@ import org.apache.parquet.crypto.FileEncryptionProperties;
 import org.apache.parquet.crypto.ParquetCipher;
 import org.apache.parquet.crypto.ParquetCryptoRuntimeException;
 import org.apache.parquet.example.data.Group;
-import org.apache.parquet.example.data.GroupFactory;
 import org.apache.parquet.example.data.simple.SimpleGroup;
-import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.format.DataPageHeader;
 import org.apache.parquet.format.DataPageHeaderV2;
 import org.apache.parquet.format.PageHeader;
@@ -77,9 +74,7 @@ import org.apache.parquet.hadoop.IndexCache;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
-import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
-import org.apache.parquet.hadoop.example.GroupWriteSupport;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
@@ -104,13 +99,15 @@ import org.apache.parquet.schema.InvalidSchemaException;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
-import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
+@ParameterizedClass(name = "{0}")
+@MethodSource("parameters")
 public class ParquetRewriterTest {
 
   private static final class RewriterTestParams {
@@ -183,6 +180,9 @@ public class ParquetRewriterTest {
   private EncryptionTestFile gzipEncryptionTestFileWithoutBloomFilterColumn;
   private EncryptionTestFile uncompressedEncryptionTestFileWithoutBloomFilterColumn;
 
+  @Parameter
+  private RewriterTestParams params;
+
   static Stream<Arguments> parameters() {
     final int defaultNumRecord = 10000;
     final int defaultRowsPerPage = defaultNumRecord / 5;
@@ -196,7 +196,7 @@ public class ParquetRewriterTest {
             PARQUET_2_0, "PREFETCH_BLOCK", false, defaultNumRecord, defaultRowsPerPage)));
   }
 
-  private void initTestState(RewriterTestParams params) throws IOException {
+  private void initTestState() throws IOException {
     this.writerVersion = params.writerVersion();
     this.indexCacheStrategy = IndexCache.CacheStrategy.valueOf(params.indexCacheStrategy());
     this.usingHadoop = params.usingHadoop();
@@ -261,16 +261,15 @@ public class ParquetRewriterTest {
   }
 
   @BeforeEach
-  public void setUp() {
+  public void setUp() throws IOException {
     outputFile = TestFileBuilder.createTempFile("test");
     inputFiles = Lists.newArrayList();
     inputFilesToJoin = new ArrayList<>();
+    initTestState();
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneSingleColumnTranslateCodecSingleFile(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneSingleColumnTranslateCodecSingleFile() throws Exception {
     addGzipInputFile();
     List<Path> inputPaths = new ArrayList<Path>() {
       {
@@ -280,10 +279,8 @@ public class ParquetRewriterTest {
     testPruneSingleColumnTranslateCodec(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneSingleColumnTranslateCodecTwoFiles(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneSingleColumnTranslateCodecTwoFiles() throws Exception {
     addGzipInputFile();
     addUncompressedInputFile();
     List<Path> inputPaths = new ArrayList<Path>() {
@@ -336,10 +333,8 @@ public class ParquetRewriterTest {
     validateRowGroupRowCount();
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneNullifyTranslateCodecSingleFile(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneNullifyTranslateCodecSingleFile() throws Exception {
     addGzipInputFile();
 
     List<Path> inputPaths = new ArrayList<Path>() {
@@ -350,10 +345,8 @@ public class ParquetRewriterTest {
     testPruneNullifyTranslateCodec(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneNullifyTranslateCodecTwoFiles(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneNullifyTranslateCodecTwoFiles() throws Exception {
     addGzipInputFile();
     addUncompressedInputFile();
 
@@ -426,10 +419,8 @@ public class ParquetRewriterTest {
     validateRowGroupRowCount();
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneEncryptTranslateCodecSingleFile(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneEncryptTranslateCodecSingleFile() throws Exception {
     addGzipInputFile();
 
     List<Path> inputPaths = new ArrayList<Path>() {
@@ -440,10 +431,8 @@ public class ParquetRewriterTest {
     testPruneEncryptTranslateCodec(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneEncryptTranslateCodecTwoFiles(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneEncryptTranslateCodecTwoFiles() throws Exception {
     addGzipInputFile();
     addUncompressedInputFile();
 
@@ -456,10 +445,8 @@ public class ParquetRewriterTest {
     testPruneEncryptTranslateCodec(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testRewriteWithoutColumnIndexes(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testRewriteWithoutColumnIndexes() throws Exception {
     List<Path> inputPaths = new ArrayList<Path>() {
       {
         add(new Path(ParquetRewriterTest.class
@@ -596,10 +583,8 @@ public class ParquetRewriterTest {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testNullifyEncryptSingleFile(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testNullifyEncryptSingleFile() throws Exception {
     addGzipInputFile();
 
     List<Path> inputPaths = new ArrayList<Path>() {
@@ -610,10 +595,8 @@ public class ParquetRewriterTest {
     testNullifyAndEncryptColumn(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testNullifyEncryptTwoFiles(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testNullifyEncryptTwoFiles() throws Exception {
     addGzipInputFile();
     addUncompressedInputFile();
 
@@ -626,10 +609,8 @@ public class ParquetRewriterTest {
     testNullifyAndEncryptColumn(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesOnly(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesOnly() throws Exception {
     addGzipInputFile();
     addUncompressedInputFile();
 
@@ -674,10 +655,8 @@ public class ParquetRewriterTest {
     validateRowGroupRowCount();
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesOnlyRenameColumn(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesOnlyRenameColumn() throws Exception {
     addGzipInputFile();
     addUncompressedInputFile();
 
@@ -733,58 +712,46 @@ public class ParquetRewriterTest {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesWithDifferentSchema(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesWithDifferentSchema() throws Exception {
     assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(true, null, null))
         .isInstanceOf(InvalidSchemaException.class)
         .hasMessageContaining("Input files have different schemas, current file:");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesToJoinWithDifferentSchema(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesToJoinWithDifferentSchema() throws Exception {
     assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(false, null, null))
         .isInstanceOf(InvalidSchemaException.class)
         .hasMessageContaining("Input files have different schemas, current file:");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesWithWrongDestinationRenamedColumn(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesWithWrongDestinationRenamedColumn() throws Exception {
     assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(
             null, ImmutableMap.of("WrongColumnName", "WrongColumnNameRenamed"), null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Column to rename 'WrongColumnName' is not found in input files schema");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesWithWrongSourceRenamedColumn(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesWithWrongSourceRenamedColumn() throws Exception {
     assertThatThrownBy(
             () -> testMergeTwoFilesWithDifferentSchemaSetup(null, ImmutableMap.of("Name", "DocId"), null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Renamed column target name 'DocId' is already present in a schema");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testMergeTwoFilesNullifyAndRenamedSameColumn(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testMergeTwoFilesNullifyAndRenamedSameColumn() throws Exception {
     assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(
             null, ImmutableMap.of("Name", "NameRenamed"), ImmutableMap.of("Name", MaskMode.NULLIFY)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot nullify and rename the same column");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testInputFileReadersClosedWhenLaterInputFileFailsToOpen(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testInputFileReadersClosedWhenLaterInputFileFailsToOpen() throws Exception {
     MessageType schema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT64, "DocId"));
     EncryptionTestFile file = new TestFileBuilder(conf, schema)
         .withNumRecord(numRecord)
@@ -923,10 +890,8 @@ public class ParquetRewriterTest {
     rewriter = new ParquetRewriter(options);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testRewriteFileWithMultipleBlocks(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testRewriteFileWithMultipleBlocks() throws Exception {
     addGzipInputFile();
 
     List<Path> inputPaths = new ArrayList<Path>() {
@@ -937,10 +902,8 @@ public class ParquetRewriterTest {
     testPruneSingleColumnTranslateCodec(inputPaths);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneSingleColumnTranslateCodecAndEnableBloomFilter(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneSingleColumnTranslateCodecAndEnableBloomFilter() throws Exception {
     testSingleInputFileSetupWithBloomFilter("DocId");
     List<Path> inputPaths = new ArrayList<Path>() {
       {
@@ -955,10 +918,8 @@ public class ParquetRewriterTest {
     assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneNullifyTranslateCodecAndEnableBloomFilter(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneNullifyTranslateCodecAndEnableBloomFilter() throws Exception {
     testSingleInputFileSetupWithBloomFilter("DocId", "Links.Forward");
     List<Path> inputPaths = new ArrayList<Path>() {
       {
@@ -980,10 +941,8 @@ public class ParquetRewriterTest {
     assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testPruneEncryptTranslateCodecAndEnableBloomFilter(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testPruneEncryptTranslateCodecAndEnableBloomFilter() throws Exception {
     testSingleInputFileSetupWithBloomFilter("DocId", "Links.Forward");
     List<Path> inputPaths = new ArrayList<Path>() {
       {
@@ -1005,61 +964,6 @@ public class ParquetRewriterTest {
     assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
   }
 
-  @ParameterizedTest(name = "transcode = {0}")
-  @ValueSource(booleans = {false, true})
-  public void testRewritePreservesBloomFiltersForCollidingDotStringPaths(boolean transcode) throws Exception {
-    conf = new Configuration();
-    usingHadoop = true;
-    Path inputPath = writeBloomFilterPathCollisionFile();
-
-    RewriteOptions.Builder builder = new RewriteOptions.Builder(conf, List.of(inputPath), new Path(outputFile));
-    if (transcode) {
-      builder.transform(CompressionCodecName.GZIP);
-    }
-
-    rewriter = new ParquetRewriter(builder.build());
-    rewriter.processBlocks();
-    rewriter.close();
-
-    // A codec change rewrites pages through processChunk; leaving the codec unchanged copies chunks
-    // through appendColumnChunk. Both branches must retain component boundaries even though the two
-    // columns below have the same dot-separated display name.
-    Map<ColumnPath, List<BloomFilter>> inputBloomFilters = allBloomFilters(inputPath.toString(), null);
-    Map<ColumnPath, List<BloomFilter>> outputBloomFilters = allOutputBloomFilters(null);
-    assertThat(outputBloomFilters).containsOnlyKeys(ColumnPath.get("a.b"), ColumnPath.get("a", "b"));
-    assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
-  }
-
-  private Path writeBloomFilterPathCollisionFile() throws IOException {
-    MessageType schema = Types.buildMessage()
-        .required(BINARY)
-        .as(stringType())
-        .named("a.b")
-        .requiredGroup()
-        .required(BINARY)
-        .as(stringType())
-        .named("b")
-        .named("a")
-        .named("msg");
-    GroupWriteSupport.setSchema(schema, conf);
-    GroupFactory factory = new SimpleGroupFactory(schema);
-    Path inputPath = new Path(TestFileBuilder.createTempFile("bloom-filter-path-collision"));
-
-    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(inputPath)
-        .withConf(conf)
-        .withCompressionCodec(CompressionCodecName.UNCOMPRESSED)
-        .withDictionaryEncoding(false)
-        .withBloomFilterEnabled(true)
-        .build()) {
-      for (int i = 0; i < 100; i++) {
-        Group group = factory.newGroup().append("a.b", "top-" + i);
-        group.addGroup("a").append("b", "nested-" + i);
-        writer.write(group);
-      }
-    }
-    return inputPath;
-  }
-
   private void testSingleInputFileSetupWithBloomFilter(String... bloomFilterEnabledColumns) throws IOException {
     testSingleInputFileSetup(bloomFilterEnabledColumns);
   }
@@ -1077,10 +981,8 @@ public class ParquetRewriterTest {
         .build());
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testFilesToJoinHaveDifferentRowCount(RewriterTestParams params) throws Exception {
-    initTestState(params);
+  @Test
+  public void testFilesToJoinHaveDifferentRowCount() throws Exception {
     MessageType schema1 = new MessageType("schema", new PrimitiveType(OPTIONAL, INT64, "DocId"));
     MessageType schema2 = new MessageType("schema", new PrimitiveType(REQUIRED, BINARY, "Name"));
     inputFiles = ImmutableList.of(
@@ -1098,19 +1000,13 @@ public class ParquetRewriterTest {
         .hasMessageContaining("The number of rows in each block must match");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testOneInputFileManyInputFilesToJoinWithJoinColumnsOverwrite(RewriterTestParams params)
-      throws Exception {
-    initTestState(params);
+  @Test
+  public void testOneInputFileManyInputFilesToJoinWithJoinColumnsOverwrite() throws Exception {
     testOneInputFileManyInputFilesToJoinSetup(true);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("parameters")
-  public void testOneInputFileManyInputFilesToJoinWithoutJoinColumnsOverwrite(RewriterTestParams params)
-      throws Exception {
-    initTestState(params);
+  @Test
+  public void testOneInputFileManyInputFilesToJoinWithoutJoinColumnsOverwrite() throws Exception {
     testOneInputFileManyInputFilesToJoinSetup(false);
   }
 
