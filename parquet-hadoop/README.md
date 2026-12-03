@@ -145,6 +145,25 @@ conf.setBoolean("parquet.enable.pfor.delta#column.path", false);
 
 ---
 
+**Property:** `parquet.enable.pfor.fastlanes.delta`  
+**Description:** Whether PFOR stores each delta vector of a full block of 1024 INT32 values in FastLanes' FL_ORDER,
+which splits the vector's running sum into 32 lane sums that a reader can compute independently. Each such vector
+stores 31 32-bit lane bases after its start value, 124 bytes per 1024 values or about 1 bit per value, which is a
+large share of a page whose differences pack to a few bits. Non-delta vectors, partial vectors and INT64 columns stay
+sequential, and the option has no effect with the delta mode off. With the delta mode on, every INT32 page declares
+packing mode 1, including a page that holds no FL_ORDER vector, and a reader that predates packing mode 1 rejects it.
+It can be set per column like `parquet.enable.pfor`.  
+**Default value:** `false`  
+**Example:**
+```java
+// Enable PFOR for all INT32 and INT64 columns
+conf.setBoolean("parquet.enable.pfor", true);
+// Store the delta vectors of 'column.path' in FL_ORDER
+conf.setBoolean("parquet.enable.pfor.fastlanes.delta#column.path", true);
+```
+
+---
+
 **Property:** `parquet.dictionary.page.size`  
 **Description:** The dictionary page size works like the page size but for dictionary.  
 There is one dictionary page per column per row group when dictionary encoding is used.  
