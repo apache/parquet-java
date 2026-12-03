@@ -76,8 +76,9 @@ public abstract class PforValuesWriter extends ValuesWriter {
   }
 
   /**
-   * Takes the delta mode for every vector, whatever it costs. The vectors are delta vectors in the
-   * page's packing mode. For tests and benchmarks; no writer option sets it. It is public because the golden-page test in parquet-hadoop calls it.
+   * Takes the delta mode for every vector whatever it costs. For tests and benchmarks; no writer
+   * option sets it. It is public because the golden-page test in parquet-hadoop and the FastLanes
+   * benchmark in parquet-benchmarks call it.
    */
   public void setForceDelta(boolean forceDelta) {
     this.forceDelta = forceDelta;
