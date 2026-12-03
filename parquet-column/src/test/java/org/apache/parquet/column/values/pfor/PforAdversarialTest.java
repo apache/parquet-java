@@ -18,28 +18,35 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import static org.apache.parquet.column.values.pfor.PforTestPages.intPage;
+import static org.apache.parquet.column.values.pfor.PforTestPages.intReader;
+import static org.apache.parquet.column.values.pfor.PforTestPages.longPage;
+import static org.apache.parquet.column.values.pfor.PforTestPages.longReader;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.fail;
 
 import java.nio.ByteBuffer;
 import org.apache.parquet.bytes.ByteBufferInputStream;
-import org.apache.parquet.bytes.BytesInput;
-import org.apache.parquet.bytes.DirectByteBufferAllocator;
 import org.apache.parquet.io.ParquetDecodingException;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Adversarial tests for PFOR readers: feed malformed page bytes and assert the reader
- * fails cleanly rather than crashing, producing silent garbage, or hanging.
- *
- * <p>Covers both explicitly-validated cases (ParquetDecodingException with message)
- * and currently-unvalidated cases (IndexOutOfBoundsException or BufferUnderflowException
- * from the underlying ByteBuffer).
+ * Feeds the PFOR readers malformed pages and checks that each one fails with a
+ * ParquetDecodingException naming the problem, rather than crashing or returning garbage.
  */
 public class PforAdversarialTest {
 
   private static final int VECTOR_SIZE = PforConstants.DEFAULT_VECTOR_SIZE;
+
+  // Header field offsets.
+  private static final int PACKING_MODE_AT = 0;
+  private static final int LOG_VECTOR_SIZE_AT = 1;
+  private static final int VALUE_BYTE_WIDTH_AT = 2;
+  private static final int NUM_ELEMENTS_AT = 3;
+  private static final int OFFSETS_AT = PforConstants.PFOR_HEADER_SIZE;
 
   // The five-element pages below hold one vector, so the page is a 7-byte header,
   // a single 4-byte offset, and then that vector's info.
@@ -47,49 +54,22 @@ public class PforAdversarialTest {
   private static final int OUTLIER_VECTOR_LEN = 5;
 
   private static byte[] validIntPage(int valueCount, int vectorSize) throws Exception {
-    PforValuesWriter.IntPforValuesWriter writer = null;
-    try {
-      int cap = Math.max(512, valueCount * 8);
-      writer = new PforValuesWriter.IntPforValuesWriter(cap, cap, new DirectByteBufferAllocator(), vectorSize);
-      for (int i = 0; i < valueCount; i++) {
-        writer.writeInteger(i * 7 + 3);
-      }
-      BytesInput bi = writer.getBytes();
-      ByteBuffer bb = bi.toByteBuffer();
-      byte[] out = new byte[bb.remaining()];
-      bb.duplicate().get(out);
-      return out;
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
+    int[] values = new int[valueCount];
+    for (int i = 0; i < valueCount; i++) {
+      values[i] = i * 7 + 3;
     }
+    return intPage(vectorSize, values);
   }
 
   private static byte[] validLongPage(int valueCount, int vectorSize) throws Exception {
-    PforValuesWriter.LongPforValuesWriter writer = null;
-    try {
-      int cap = Math.max(512, valueCount * 16);
-      writer = new PforValuesWriter.LongPforValuesWriter(cap, cap, new DirectByteBufferAllocator(), vectorSize);
-      for (int i = 0; i < valueCount; i++) {
-        writer.writeLong((long) i * 13 + 5);
-      }
-      BytesInput bi = writer.getBytes();
-      ByteBuffer bb = bi.toByteBuffer();
-      byte[] out = new byte[bb.remaining()];
-      bb.duplicate().get(out);
-      return out;
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
+    long[] values = new long[valueCount];
+    for (int i = 0; i < valueCount; i++) {
+      values[i] = (long) i * 13 + 5;
     }
+    return longPage(vectorSize, values);
   }
 
-  // One value far above the cluster, which is the shape the cost model stores as an
-  // exception; a low outlier would become the frame of reference instead.
+  // One value far above the cluster, which the cost model stores as an exception.
   private static final int[] OUTLIER_INTS = {100, 101, 102, 103, 50000};
 
   // An INT64 exception costs 80 bits, so the outlier has to sit further out still:
@@ -97,42 +77,11 @@ public class PforAdversarialTest {
   private static final long[] OUTLIER_LONGS = {100L, 101L, 102L, 103L, 100L + (1L << 40)};
 
   private static byte[] outlierIntPage() throws Exception {
-    PforValuesWriter.IntPforValuesWriter writer = null;
-    try {
-      writer = new PforValuesWriter.IntPforValuesWriter(512, 512, new DirectByteBufferAllocator(), 8);
-      for (int value : OUTLIER_INTS) {
-        writer.writeInteger(value);
-      }
-      return toBytes(writer.getBytes());
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
-    }
+    return intPage(8, OUTLIER_INTS);
   }
 
   private static byte[] outlierLongPage() throws Exception {
-    PforValuesWriter.LongPforValuesWriter writer = null;
-    try {
-      writer = new PforValuesWriter.LongPforValuesWriter(512, 512, new DirectByteBufferAllocator(), 8);
-      for (long value : OUTLIER_LONGS) {
-        writer.writeLong(value);
-      }
-      return toBytes(writer.getBytes());
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
-    }
-  }
-
-  private static byte[] toBytes(BytesInput bytes) throws Exception {
-    ByteBuffer bb = bytes.toByteBuffer();
-    byte[] out = new byte[bb.remaining()];
-    bb.duplicate().get(out);
-    return out;
+    return longPage(8, OUTLIER_LONGS);
   }
 
   private static int bitWidthOffset(int vectorInfoSize) {
@@ -144,7 +93,7 @@ public class PforAdversarialTest {
   }
 
   // Offset of the first stored exception position: past the vector info and the
-  // packed deltas, whose length depends on the width the writer chose.
+  // packed residuals, whose length depends on the width the writer chose.
   private static int exceptionPositionOffset(byte[] page, int vectorInfoSize) {
     int bitWidth = page[bitWidthOffset(vectorInfoSize)] & 0xFF;
     int packedBytes = (OUTLIER_VECTOR_LEN * bitWidth + 7) / 8;
@@ -174,23 +123,30 @@ public class PforAdversarialTest {
     return copy;
   }
 
+  private static byte[] putIntLE(byte[] original, int pos, int value) {
+    byte[] copy = original.clone();
+    copy[pos] = (byte) value;
+    copy[pos + 1] = (byte) (value >>> 8);
+    copy[pos + 2] = (byte) (value >>> 16);
+    copy[pos + 3] = (byte) (value >>> 24);
+    return copy;
+  }
+
   private static void initIntReader(byte[] page, int valuesCount) throws Exception {
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(valuesCount, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    reader.readInteger();
+    intReader(page, valuesCount).readInteger();
   }
 
   private static void initLongReader(byte[] page, int valuesCount) throws Exception {
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(valuesCount, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    reader.readLong();
+    longReader(page, valuesCount).readLong();
+  }
+
+  private static void assertRejected(ThrowingCallable read, String message) {
+    assertThatThrownBy(read).isInstanceOf(ParquetDecodingException.class).hasMessageContaining(message);
   }
 
   @Test
   public void sanityBaselineDecodesClean() throws Exception {
-    byte[] page = validIntPage(2048, VECTOR_SIZE);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForInt reader = intReader(validIntPage(2048, VECTOR_SIZE), 2048);
     for (int i = 0; i < 2048; i++) {
       reader.readInteger();
     }
@@ -198,9 +154,7 @@ public class PforAdversarialTest {
 
   @Test
   public void sanityBaselineLongDecodesClean() throws Exception {
-    byte[] page = validLongPage(2048, VECTOR_SIZE);
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForLong reader = longReader(validLongPage(2048, VECTOR_SIZE), 2048);
     for (int i = 0; i < 2048; i++) {
       reader.readLong();
     }
@@ -211,29 +165,24 @@ public class PforAdversarialTest {
   @Test
   public void rejectsBadPackingMode() throws Exception {
     byte[] page = validIntPage(1024, VECTOR_SIZE);
-    byte[] bad = mutate(page, 0, (byte) 99);
-    assertThatThrownBy(() -> initIntReader(bad, 1024)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = mutate(page, PACKING_MODE_AT, (byte) 99);
+    assertRejected(() -> initIntReader(bad, 1024), "Unsupported PFOR packing mode");
   }
 
-  @Test
-  public void rejectsLogVectorSizeTooLarge() throws Exception {
+  // MIN_LOG_VECTOR_SIZE is 3 and MAX_LOG_VECTOR_SIZE is 15.
+  @ParameterizedTest
+  @ValueSource(ints = {2, 16})
+  public void rejectsLogVectorSizeOutOfRange(int logVectorSize) throws Exception {
     byte[] page = validIntPage(1024, VECTOR_SIZE);
-    byte[] bad = mutate(page, 1, (byte) 16); // MAX_LOG_VECTOR_SIZE is 15
-    assertThatThrownBy(() -> initIntReader(bad, 1024)).isInstanceOf(ParquetDecodingException.class);
-  }
-
-  @Test
-  public void rejectsLogVectorSizeTooSmall() throws Exception {
-    byte[] page = validIntPage(1024, VECTOR_SIZE);
-    byte[] bad = mutate(page, 1, (byte) 2); // MIN_LOG_VECTOR_SIZE is 3
-    assertThatThrownBy(() -> initIntReader(bad, 1024)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = mutate(page, LOG_VECTOR_SIZE_AT, (byte) logVectorSize);
+    assertRejected(() -> initIntReader(bad, 1024), "Invalid PFOR log vector size");
   }
 
   @Test
   public void rejectsBadValueByteWidth() throws Exception {
     byte[] page = validIntPage(1024, VECTOR_SIZE);
-    byte[] bad = mutate(page, 2, (byte) 3); // must be 4 or 8
-    assertThatThrownBy(() -> initIntReader(bad, 1024)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = mutate(page, VALUE_BYTE_WIDTH_AT, (byte) 3); // must be 4 or 8
+    assertRejected(() -> initIntReader(bad, 1024), "Invalid PFOR value byte width");
   }
 
   // The width bounds the bit width and sizes each vector info, so a page of the other integer type
@@ -241,77 +190,91 @@ public class PforAdversarialTest {
   @Test
   public void rejectsLongPageInIntReader() throws Exception {
     byte[] page = validLongPage(1024, VECTOR_SIZE);
-    assertThatThrownBy(() -> initIntReader(page, 1024))
-        .isInstanceOf(ParquetDecodingException.class)
-        .hasMessageContaining("Invalid PFOR value byte width");
+    assertRejected(() -> initIntReader(page, 1024), "Invalid PFOR value byte width");
   }
 
   @Test
   public void rejectsIntPageInLongReader() throws Exception {
     byte[] page = validIntPage(1, VECTOR_SIZE);
-    assertThatThrownBy(() -> initLongReader(page, 1))
-        .isInstanceOf(ParquetDecodingException.class)
-        .hasMessageContaining("Invalid PFOR value byte width");
+    assertRejected(() -> initLongReader(page, 1), "Invalid PFOR value byte width");
   }
 
   @Test
   public void rejectsNegativeNumElements() throws Exception {
     byte[] page = validIntPage(1024, VECTOR_SIZE);
-    // Overwrite num_elements (bytes 3-6) with -1 (0xFFFFFFFF)
-    byte[] bad = page.clone();
-    bad[3] = (byte) 0xFF;
-    bad[4] = (byte) 0xFF;
-    bad[5] = (byte) 0xFF;
-    bad[6] = (byte) 0xFF;
-    assertThatThrownBy(() -> initIntReader(bad, 1024)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = putIntLE(page, NUM_ELEMENTS_AT, -1);
+    assertRejected(() -> initIntReader(bad, 1024), "Invalid PFOR element count");
   }
 
   @Test
   public void rejectsNumElementsGreaterThanValuesCount() throws Exception {
     byte[] page = validIntPage(1024, VECTOR_SIZE);
     // The page header says 1024 elements; the reader is given valuesCount 500.
-    assertThatThrownBy(() -> initIntReader(page, 500)).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initIntReader(page, 500), "exceeds page valuesCount");
   }
 
   // Offset array validation. A two-vector page has its offsets at bytes 7..14: the first must equal
   // the 8-byte array, the second must follow the first, and both must point inside the page body.
 
-  private static byte[] putIntLE(byte[] original, int pos, int value) {
-    byte[] copy = original.clone();
-    copy[pos] = (byte) value;
-    copy[pos + 1] = (byte) (value >>> 8);
-    copy[pos + 2] = (byte) (value >>> 16);
-    copy[pos + 3] = (byte) (value >>> 24);
-    return copy;
-  }
-
   @Test
   public void rejectsFirstOffsetNotFollowingOffsetArray() throws Exception {
     byte[] page = validIntPage(2048, VECTOR_SIZE);
-    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE, 12);
-    assertThatThrownBy(() -> initIntReader(bad, 2048)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = putIntLE(page, OFFSETS_AT, 12);
+    assertRejected(() -> initIntReader(bad, 2048), "does not follow the");
   }
 
   @Test
   public void rejectsOffsetsOutOfOrder() throws Exception {
     byte[] page = validIntPage(2048, VECTOR_SIZE);
-    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, 8);
-    assertThatThrownBy(() -> initIntReader(bad, 2048)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = putIntLE(page, OFFSETS_AT + Integer.BYTES, 8);
+    assertRejected(() -> initIntReader(bad, 2048), "of the vector before it");
   }
 
   @Test
   public void rejectsOffsetPastEndOfPage() throws Exception {
     byte[] page = validIntPage(2048, VECTOR_SIZE);
-    byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, page.length);
-    assertThatThrownBy(() -> initIntReader(bad, 2048)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = putIntLE(page, OFFSETS_AT + Integer.BYTES, page.length);
+    assertRejected(() -> initIntReader(bad, 2048), "is past the end of the");
   }
 
   @Test
   public void rejectsOffsetArrayLargerThanPage() throws Exception {
     byte[] page = validIntPage(1024, VECTOR_SIZE);
     // Claim a million elements in a page that holds one vector, with a value count to match.
-    byte[] bad = putIntLE(page, 3, 1_000_000);
-    assertThatThrownBy(() -> initIntReader(bad, 1_000_000)).isInstanceOf(ParquetDecodingException.class);
+    byte[] bad = putIntLE(page, NUM_ELEMENTS_AT, 1_000_000);
+    assertRejected(() -> initIntReader(bad, 1_000_000), "does not fit in a page body");
+  }
+
+  @Test
+  public void rejectsAPageShorterThanItsHeader() throws Exception {
+    byte[] page = validIntPage(8, 8);
+    assertRejected(() -> initIntReader(truncate(page, PforConstants.PFOR_HEADER_SIZE - 1), 8), "shorter than");
+  }
+
+  // Writers store positions in increasing order. This reader also accepts a decreasing or repeated
+  // pair and patches in stored order, so a repeated position takes the last value.
+  @Test
+  public void exceptionPositionsApplyInStoredOrder() throws Exception {
+    int[] values = {100, 101, 102, 50000, 104, 105, 106, 107, 108, 60000, 110, 111};
+    byte[] page = intPage(16, values);
+    assertThat(shortLE(page, numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)))
+        .as("exceptions")
+        .isEqualTo(2);
+    int width = page[bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE)] & 0xFF;
+    int at = VECTOR_START + PforConstants.INT32_VECTOR_INFO_SIZE + (values.length * width + 7) / 8;
+
+    byte[] decreasing = putShortLE(putShortLE(page, at, 9), at + 2, 3);
+    decreasing = putIntLE(putIntLE(decreasing, at + 4, 60000), at + 8, 50000);
+    PforValuesReaderForInt reader = intReader(decreasing, values.length);
+    for (int value : values) {
+      assertThat(reader.readInteger()).isEqualTo(value);
+    }
+
+    // Both exceptions patch slot 3, so it holds the second value.
+    byte[] repeated = putShortLE(page, at + 2, 3);
+    reader = intReader(repeated, values.length);
+    reader.skip(3);
+    assertThat(reader.readInteger()).isEqualTo(60000);
   }
 
   // Rounding the count up to whole vectors overflows an int near Integer.MAX_VALUE.
@@ -319,9 +282,7 @@ public class PforAdversarialTest {
   public void rejectsElementCountThatOverflowsTheVectorCount() throws Exception {
     byte[] page = validIntPage(8, 8);
     byte[] bad = putIntLE(page, 3, Integer.MAX_VALUE);
-    assertThatThrownBy(() -> initIntReader(bad, Integer.MAX_VALUE))
-        .isInstanceOf(ParquetDecodingException.class)
-        .hasMessageContaining("does not fit in a page body");
+    assertRejected(() -> initIntReader(bad, Integer.MAX_VALUE), "does not fit in a page body");
   }
 
   @Test
@@ -338,8 +299,7 @@ public class PforAdversarialTest {
   public void aRejectedPageLeavesTheEarlierPageReadable() throws Exception {
     byte[] page = validIntPage(2048, VECTOR_SIZE);
     byte[] bad = putIntLE(page, PforConstants.PFOR_HEADER_SIZE + Integer.BYTES, page.length);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForInt reader = intReader(page, 2048);
     assertThat(reader.readInteger()).isEqualTo(3);
     assertThatThrownBy(() -> reader.initFromPage(2048, ByteBufferInputStream.wrap(ByteBuffer.wrap(bad))))
         .isInstanceOf(ParquetDecodingException.class);
@@ -350,113 +310,70 @@ public class PforAdversarialTest {
   // Truncation / corruption
 
   @Test
-  public void rejectsHeaderOnlyPage() {
-    byte[] page = new byte[PforConstants.PFOR_HEADER_SIZE];
-    page[0] = (byte) PforConstants.PFOR_PACKING_MODE_FOR_BIT_PACK;
-    page[1] = (byte) PforConstants.DEFAULT_VECTOR_SIZE_LOG;
-    page[2] = (byte) PforConstants.INT32_VALUE_BYTE_WIDTH;
-    // num_elements = 100 in LE
-    page[3] = 100;
-    page[4] = 0;
-    page[5] = 0;
-    page[6] = 0;
-
-    try {
-      initIntReader(page, 100);
-      fail("Expected exception for header-only page");
-    } catch (Throwable t) {
-      assertThat(t).isNotNull();
-    }
+  public void rejectsHeaderOnlyPage() throws Exception {
+    byte[] page = truncate(validIntPage(100, VECTOR_SIZE), PforConstants.PFOR_HEADER_SIZE);
+    assertRejected(() -> initIntReader(page, 100), "does not fit in a page body");
   }
 
   @Test
   public void rejectsPageTruncatedMidOffsetArray() throws Exception {
     byte[] page = validIntPage(2048, VECTOR_SIZE);
-    // Truncate inside the offset array (header=7 + partial offsets)
-    byte[] bad = truncate(page, PforConstants.PFOR_HEADER_SIZE + 2);
-    try {
-      initIntReader(bad, 2048);
-      fail("Expected exception for page truncated mid offset array");
-    } catch (Throwable t) {
-      assertThat(t).isNotNull();
-    }
+    byte[] bad = truncate(page, OFFSETS_AT + 2);
+    assertRejected(() -> initIntReader(bad, 2048), "does not fit in a page body");
   }
 
   @Test
   public void rejectsPageTruncatedMidVectorData() throws Exception {
     byte[] page = validIntPage(2048, VECTOR_SIZE);
-    // Keep header + offset array but truncate vector data
-    int offsetArrayEnd = PforConstants.PFOR_HEADER_SIZE + 2 * Integer.BYTES;
+    // Keep the header and offset array, and cut into the vector data.
+    int offsetArrayEnd = OFFSETS_AT + 2 * Integer.BYTES;
     byte[] bad = truncate(page, offsetArrayEnd + 3);
-    try {
-      initIntReader(bad, 2048);
-      fail("Expected exception for page truncated mid vector data");
-    } catch (Throwable t) {
-      assertThat(t).isNotNull();
-    }
-  }
-
-  @Test
-  public void rejectsCorruptedOffsetPointingPastEnd() throws Exception {
-    byte[] page = validIntPage(1024, VECTOR_SIZE);
-    // The offset array starts at byte 7. Overwrite first offset to point past buffer end.
-    byte[] bad = page.clone();
-    int hugeOffset = page.length * 2;
-    bad[7] = (byte) (hugeOffset & 0xFF);
-    bad[8] = (byte) ((hugeOffset >>> 8) & 0xFF);
-    bad[9] = (byte) ((hugeOffset >>> 16) & 0xFF);
-    bad[10] = (byte) ((hugeOffset >>> 24) & 0xFF);
-    try {
-      initIntReader(bad, 1024);
-      fail("Expected exception for corrupted offset");
-    } catch (Throwable t) {
-      assertThat(t).isNotNull();
-    }
+    assertRejected(() -> initIntReader(bad, 2048), "is past the end of the");
   }
 
   @Test
   public void outlierPagesCarryAnException() throws Exception {
-    assertThat(shortLE(outlierIntPage(), numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)) > 0)
+    assertThat(shortLE(outlierIntPage(), numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)))
         .as("int outlier exceptions")
-        .isTrue();
-    assertThat(shortLE(outlierLongPage(), numExceptionsOffset(PforConstants.INT64_VECTOR_INFO_SIZE)) > 0)
+        .isPositive();
+    assertThat(shortLE(outlierLongPage(), numExceptionsOffset(PforConstants.INT64_VECTOR_INFO_SIZE)))
         .as("long outlier exceptions")
-        .isTrue();
+        .isPositive();
   }
 
   @Test
   public void rejectsExceptionCountAboveVectorLength() throws Exception {
     byte[] page = outlierIntPage();
     byte[] bad = putShortLE(page, numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE), 6);
-    assertThatThrownBy(() -> initIntReader(bad, OUTLIER_VECTOR_LEN)).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initIntReader(bad, OUTLIER_VECTOR_LEN), "exceptions but only");
   }
 
   @Test
   public void rejectsExceptionPositionPastEndOfVector() throws Exception {
     byte[] page = outlierIntPage();
     byte[] bad = putShortLE(page, exceptionPositionOffset(page, PforConstants.INT32_VECTOR_INFO_SIZE), 100);
-    assertThatThrownBy(() -> initIntReader(bad, OUTLIER_VECTOR_LEN)).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initIntReader(bad, OUTLIER_VECTOR_LEN), "is outside a vector of");
   }
 
   @Test
   public void rejectsExceptionPositionPastEndOfVectorLong() throws Exception {
     byte[] page = outlierLongPage();
     byte[] bad = putShortLE(page, exceptionPositionOffset(page, PforConstants.INT64_VECTOR_INFO_SIZE), 100);
-    assertThatThrownBy(() -> initLongReader(bad, OUTLIER_VECTOR_LEN)).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initLongReader(bad, OUTLIER_VECTOR_LEN), "is outside a vector of");
   }
 
   @Test
   public void rejectsBitWidthAboveValueWidth() throws Exception {
     byte[] page = outlierIntPage();
     byte[] bad = mutate(page, bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE), (byte) 33);
-    assertThatThrownBy(() -> initIntReader(bad, OUTLIER_VECTOR_LEN)).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initIntReader(bad, OUTLIER_VECTOR_LEN), "exceeds 32");
   }
 
   @Test
   public void rejectsExceptionValuesTruncated() throws Exception {
     byte[] page = outlierIntPage();
     byte[] bad = truncate(page, page.length - Integer.BYTES);
-    assertThatThrownBy(() -> initIntReader(bad, OUTLIER_VECTOR_LEN)).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initIntReader(bad, OUTLIER_VECTOR_LEN), "bytes but only");
   }
 
   // Bit 7 of the bit width byte is reserved, so a reader rejects a vector that sets it rather
@@ -466,8 +383,7 @@ public class PforAdversarialTest {
     byte[] page = outlierIntPage();
     int at = bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE);
     byte[] withReservedBit = mutate(page, at, (byte) (page[at] | 0x80));
-    assertThatThrownBy(() -> initIntReader(withReservedBit, OUTLIER_VECTOR_LEN))
-        .isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initIntReader(withReservedBit, OUTLIER_VECTOR_LEN), "reserved bit");
   }
 
   @Test
@@ -475,33 +391,23 @@ public class PforAdversarialTest {
     byte[] page = outlierLongPage();
     int at = bitWidthOffset(PforConstants.INT64_VECTOR_INFO_SIZE);
     byte[] withReservedBit = mutate(page, at, (byte) (page[at] | 0x80));
-    assertThatThrownBy(() -> initLongReader(withReservedBit, OUTLIER_VECTOR_LEN))
-        .isInstanceOf(ParquetDecodingException.class);
+    assertRejected(() -> initLongReader(withReservedBit, OUTLIER_VECTOR_LEN), "reserved bit");
   }
 
   // Skip/read bounds
 
-  @Test
-  public void rejectsSkipPastEnd() throws Exception {
+  @ParameterizedTest
+  @ValueSource(ints = {101, -1})
+  public void rejectsSkipOutOfRange(int skip) throws Exception {
     byte[] page = validIntPage(100, 8);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(100, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    assertThatThrownBy(() -> reader.skip(101)).isInstanceOf(ParquetDecodingException.class);
-  }
-
-  @Test
-  public void rejectsNegativeSkip() throws Exception {
-    byte[] page = validIntPage(100, 8);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(100, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    assertThatThrownBy(() -> reader.skip(-1)).isInstanceOf(ParquetDecodingException.class);
+    PforValuesReaderForInt reader = intReader(page, 100);
+    assertRejected(() -> reader.skip(skip), "Cannot skip");
   }
 
   @Test
   public void rejectsSkipThatOverflowsTheIndex() throws Exception {
     byte[] page = validIntPage(16, 8);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(16, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForInt reader = intReader(page, 16);
     reader.readInteger();
     assertThatThrownBy(() -> reader.skip(Integer.MAX_VALUE)).isInstanceOf(ParquetDecodingException.class);
     // The rejected skip leaves the index on the second value, 1 * 7 + 3.
@@ -511,23 +417,21 @@ public class PforAdversarialTest {
   @Test
   public void rejectsReadPastEnd() throws Exception {
     byte[] page = validIntPage(10, 8);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(10, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForInt reader = intReader(page, 10);
     for (int i = 0; i < 10; i++) {
       reader.readInteger();
     }
-    assertThatThrownBy(reader::readInteger).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(reader::readInteger, "already exhausted");
   }
 
   @Test
   public void rejectsLongReadPastEnd() throws Exception {
     byte[] page = validLongPage(10, 8);
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(10, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForLong reader = longReader(page, 10);
     for (int i = 0; i < 10; i++) {
       reader.readLong();
     }
-    assertThatThrownBy(reader::readLong).isInstanceOf(ParquetDecodingException.class);
+    assertRejected(reader::readLong, "already exhausted");
   }
 
   @Test
@@ -535,13 +439,10 @@ public class PforAdversarialTest {
     int vectorSize = 8;
     int count = 30;
     byte[] page = validIntPage(count, vectorSize);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(count, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForInt reader = intReader(page, count);
 
     reader.skip(16);
-    int val = reader.readInteger();
-    // Expected: 16 * 7 + 3 = 115
-    assertThat(val == 115).as("Value after skip should be 115, got: " + val).isTrue();
+    assertThat(reader.readInteger()).isEqualTo(16 * 7 + 3);
   }
 
   @Test
@@ -549,14 +450,9 @@ public class PforAdversarialTest {
     int vectorSize = 8;
     int count = 30;
     byte[] page = validLongPage(count, vectorSize);
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(count, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForLong reader = longReader(page, count);
 
     reader.skip(16);
-    long val = reader.readLong();
-    // Expected: 16 * 13 + 5 = 213
-    assertThat(val == 213L)
-        .as("Value after skip should be 213, got: " + val)
-        .isTrue();
+    assertThat(reader.readLong()).isEqualTo(16 * 13 + 5L);
   }
 }

@@ -18,237 +18,173 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import static org.apache.parquet.column.values.pfor.PforConstants.DEFAULT_VECTOR_SIZE;
+import static org.apache.parquet.column.values.pfor.PforConstants.INT32_VECTOR_INFO_SIZE;
+import static org.apache.parquet.column.values.pfor.PforConstants.INT64_VECTOR_INFO_SIZE;
+import static org.apache.parquet.column.values.pfor.PforConstants.PFOR_HEADER_SIZE;
+import static org.apache.parquet.column.values.pfor.PforTestPages.intPage;
+import static org.apache.parquet.column.values.pfor.PforTestPages.intReader;
+import static org.apache.parquet.column.values.pfor.PforTestPages.longPage;
+import static org.apache.parquet.column.values.pfor.PforTestPages.longReader;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import org.apache.parquet.bytes.ByteBufferInputStream;
-import org.apache.parquet.bytes.BytesInput;
-import org.apache.parquet.bytes.DirectByteBufferAllocator;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
- * Tests focused on PFOR bit-packing correctness across different bit widths
- * and vector sizes.
+ * PFOR round trips at the bit widths and group boundaries of the bit packing. Each page holds one
+ * vector, and each test checks the width and exception count the writer stored.
  */
 public class PforBitPackingTest {
 
-  // Round-trip helper that verifies bit-packing for int values in a given range
-  private void verifyIntRoundTrip(int[] values) throws Exception {
-    int capacity = Math.max(256, values.length * 8);
-    PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(capacity, capacity, new DirectByteBufferAllocator());
+  // One vector follows the header and its one-entry offset array. The vector info ends with the
+  // bit width byte and the 2-byte exception count.
+  private static final int VECTOR_START = PFOR_HEADER_SIZE + Integer.BYTES;
 
-    for (int v : values) {
-      writer.writeInteger(v);
+  private static int widthByte(byte[] page, int vectorInfoSize) {
+    return page[VECTOR_START + vectorInfoSize - 3] & 0xFF;
+  }
+
+  private static int exceptionCount(byte[] page, int vectorInfoSize) {
+    int at = VECTOR_START + vectorInfoSize - 2;
+    return (page[at] & 0xFF) | ((page[at + 1] & 0xFF) << 8);
+  }
+
+  // Values from base to base + 2^width - 1 in shuffled order, with both ends present so the span
+  // needs exactly width bits.
+  private static int[] intsSpanning(int count, int base, int width, long seed) {
+    Random random = new Random(seed);
+    int[] values = new int[count];
+    for (int i = 0; i < count; i++) {
+      values[i] = base + (int) (random.nextLong() & ((1L << width) - 1));
     }
+    values[count / 3] = base;
+    values[2 * count / 3] = base + (int) ((1L << width) - 1);
+    return values;
+  }
 
-    BytesInput bytes = writer.getBytes();
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(values.length, ByteBufferInputStream.wrap(bytes.toByteBuffer()));
+  private static long[] longsSpanning(int count, long base, int width, long seed) {
+    Random random = new Random(seed);
+    long mask = width == 64 ? -1L : (1L << width) - 1;
+    long[] values = new long[count];
+    for (int i = 0; i < count; i++) {
+      values[i] = base + (random.nextLong() & mask);
+    }
+    values[count / 3] = base;
+    values[2 * count / 3] = base + mask;
+    return values;
+  }
 
+  private static void assertIntPacking(int[] values, int width, int exceptions) throws Exception {
+    byte[] page = intPage(DEFAULT_VECTOR_SIZE, values);
+    assertThat(widthByte(page, INT32_VECTOR_INFO_SIZE)).as("bit width").isEqualTo(width);
+    assertThat(exceptionCount(page, INT32_VECTOR_INFO_SIZE))
+        .as("exceptions")
+        .isEqualTo(exceptions);
+    PforValuesReaderForInt reader = intReader(page, values.length);
     for (int i = 0; i < values.length; i++) {
-      assertThat(reader.readInteger()).as("Mismatch at index " + i).isEqualTo(values[i]);
+      assertThat(reader.readInteger()).as("value at " + i).isEqualTo(values[i]);
     }
-
-    writer.close();
   }
 
-  private void verifyLongRoundTrip(long[] values) throws Exception {
-    int capacity = Math.max(512, values.length * 16);
-    PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(capacity, capacity, new DirectByteBufferAllocator());
-
-    for (long v : values) {
-      writer.writeLong(v);
-    }
-
-    BytesInput bytes = writer.getBytes();
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(values.length, ByteBufferInputStream.wrap(bytes.toByteBuffer()));
-
+  private static void assertLongPacking(long[] values, int width, int exceptions) throws Exception {
+    byte[] page = longPage(DEFAULT_VECTOR_SIZE, values);
+    assertThat(widthByte(page, INT64_VECTOR_INFO_SIZE)).as("bit width").isEqualTo(width);
+    assertThat(exceptionCount(page, INT64_VECTOR_INFO_SIZE))
+        .as("exceptions")
+        .isEqualTo(exceptions);
+    PforValuesReaderForLong reader = longReader(page, values.length);
     for (int i = 0; i < values.length; i++) {
-      assertThat(reader.readLong()).as("Mismatch at index " + i).isEqualTo(values[i]);
+      assertThat(reader.readLong()).as("value at " + i).isEqualTo(values[i]);
     }
+  }
 
-    writer.close();
+  // Columns: value count, base, bit width, seed. 13 values at width 8 fill one group of 8 and leave a
+  // partial group of 5; 8 values are exactly one group; 7 values are less than one group.
+  @ParameterizedTest
+  @CsvSource({
+    "100, 1000, 1, 1",
+    "1024, 5000, 8, 8",
+    "1024, -30000, 16, 16",
+    "64, -2147483648, 32, 32",
+    "13, 700, 8, 13",
+    "8, 10, 7, 7",
+    "7, 1, 3, 3"
+  })
+  public void testIntBitWidth(int count, int base, int width, long seed) throws Exception {
+    assertIntPacking(intsSpanning(count, base, width, seed), width, 0);
+  }
+
+  // Columns: value count, base, bit width, seed.
+  @ParameterizedTest
+  @CsvSource({
+    "100, 1000000, 1, 1",
+    "1024, 1099511627776, 32, 32",
+    "16, -9223372036854775808, 64, 64",
+    "13, 100000, 20, 20"
+  })
+  public void testLongBitWidth(int count, long base, int width, long seed) throws Exception {
+    assertLongPacking(longsSpanning(count, base, width, seed), width, 0);
   }
 
   @Test
-  public void testIntBitWidth0() throws Exception {
-    // All same value -> bitWidth=0, no packed bytes
-    int[] values = new int[100];
-    java.util.Arrays.fill(values, 777);
-    verifyIntRoundTrip(values);
-  }
-
-  @Test
-  public void testIntBitWidth1() throws Exception {
-    int[] values = new int[100];
+  public void testPageHeaderFormat() throws Exception {
+    int[] ints = new int[100];
+    long[] longs = new long[100];
     for (int i = 0; i < 100; i++) {
-      values[i] = 1000 + (i % 2);
+      ints[i] = i;
+      longs[i] = i;
     }
-    verifyIntRoundTrip(values);
+    assertPageHeader(intPage(DEFAULT_VECTOR_SIZE, ints), Integer.BYTES);
+    assertPageHeader(longPage(DEFAULT_VECTOR_SIZE, longs), Long.BYTES);
   }
 
-  @Test
-  public void testIntBitWidth8() throws Exception {
-    int[] values = new int[1024];
-    for (int i = 0; i < 1024; i++) {
-      values[i] = 5000 + (i % 256);
-    }
-    verifyIntRoundTrip(values);
-  }
+  private static void assertPageHeader(byte[] page, int valueByteWidth) {
+    ByteBuffer buf = ByteBuffer.wrap(page).order(ByteOrder.LITTLE_ENDIAN);
 
-  @Test
-  public void testIntBitWidth16() throws Exception {
-    int[] values = new int[1024];
-    for (int i = 0; i < 1024; i++) {
-      values[i] = i;
-    }
-    verifyIntRoundTrip(values);
-  }
-
-  @Test
-  public void testIntBitWidth32() throws Exception {
-    int[] values = {Integer.MIN_VALUE, -1, 0, 1, Integer.MAX_VALUE, 0x7FFFFFFF, 0x40000000, -2147483648};
-    verifyIntRoundTrip(values);
-  }
-
-  @Test
-  public void testIntPartialGroup() throws Exception {
-    // One full group of 8 and a partial group of 5.
-    int[] values = new int[13];
-    for (int i = 0; i < 13; i++) {
-      values[i] = i * 100;
-    }
-    verifyIntRoundTrip(values);
-  }
-
-  @Test
-  public void testIntExactlyOneGroup() throws Exception {
-    int[] values = {10, 20, 30, 40, 50, 60, 70, 80};
-    verifyIntRoundTrip(values);
-  }
-
-  @Test
-  public void testIntSevenValues() throws Exception {
-    int[] values = {1, 2, 3, 4, 5, 6, 7};
-    verifyIntRoundTrip(values);
-  }
-
-  @Test
-  public void testLongBitWidth0() throws Exception {
-    long[] values = new long[100];
-    java.util.Arrays.fill(values, 123456789L);
-    verifyLongRoundTrip(values);
-  }
-
-  @Test
-  public void testLongBitWidth1() throws Exception {
-    long[] values = new long[100];
-    for (int i = 0; i < 100; i++) {
-      values[i] = 1_000_000L + (i % 2);
-    }
-    verifyLongRoundTrip(values);
-  }
-
-  @Test
-  public void testLongBitWidth32() throws Exception {
-    long[] values = new long[1024];
-    for (int i = 0; i < 1024; i++) {
-      values[i] = (long) i * 1_000_000L;
-    }
-    verifyLongRoundTrip(values);
-  }
-
-  @Test
-  public void testLongBitWidth64() throws Exception {
-    long[] values = {Long.MIN_VALUE, Long.MAX_VALUE, 0L, -1L, 1L};
-    verifyLongRoundTrip(values);
-  }
-
-  @Test
-  public void testLongPartialGroup() throws Exception {
-    long[] values = new long[13];
-    for (int i = 0; i < 13; i++) {
-      values[i] = i * 100_000L;
-    }
-    verifyLongRoundTrip(values);
-  }
-
-  @Test
-  public void testIntPageHeaderFormat() throws Exception {
-    int[] values = new int[100];
-    for (int i = 0; i < 100; i++) {
-      values[i] = i;
-    }
-
-    PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1024, new DirectByteBufferAllocator());
-    for (int v : values) {
-      writer.writeInteger(v);
-    }
-
-    ByteBuffer buf = writer.getBytes().toByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-
-    assertThat(buf.get(0) & 0xFF).as("packing_mode").isEqualTo(0);
+    assertThat(buf.get(0) & 0xFF).as("packing_mode").isZero();
     assertThat(buf.get(1) & 0xFF).as("log_vector_size").isEqualTo(10);
-    assertThat(buf.get(2) & 0xFF).as("value_byte_width").isEqualTo(4);
+    assertThat(buf.get(2) & 0xFF).as("value_byte_width").isEqualTo(valueByteWidth);
 
     buf.position(3);
     assertThat(buf.getInt()).as("num_elements").isEqualTo(100);
-
-    writer.close();
   }
 
-  @Test
-  public void testLongPageHeaderFormat() throws Exception {
-    long[] values = new long[100];
-    for (int i = 0; i < 100; i++) {
-      values[i] = i;
-    }
-
-    PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(1024, 1024, new DirectByteBufferAllocator());
-    for (long v : values) {
-      writer.writeLong(v);
-    }
-
-    ByteBuffer buf = writer.getBytes().toByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-
-    assertThat(buf.get(0) & 0xFF).as("packing_mode").isEqualTo(0);
-    assertThat(buf.get(1) & 0xFF).as("log_vector_size").isEqualTo(10);
-    assertThat(buf.get(2) & 0xFF).as("value_byte_width").isEqualTo(8);
-
-    buf.position(3);
-    assertThat(buf.getInt()).as("num_elements").isEqualTo(100);
-
-    writer.close();
-  }
-
+  // Half the values sit near 1,000,000, so patching them costs more than packing every value at
+  // the width that reaches them.
   @Test
   public void testIntManyExceptions() throws Exception {
-    // More than half are outliers, so the planner widens the bit width.
     int[] values = new int[100];
     for (int i = 0; i < 100; i++) {
       values[i] = (i % 2 == 0) ? i : 1_000_000 + i;
     }
-    verifyIntRoundTrip(values);
+    assertIntPacking(values, 20, 0);
+  }
+
+  // A patch costs more bits than a value packed at full width, so a vector is never all exceptions.
+  // The nearest is width 0 with every value but the frame patched.
+  @Test
+  public void testIntAllButTheFrameAreExceptions() throws Exception {
+    assertIntPacking(new int[] {Integer.MIN_VALUE, 0}, 0, 1);
   }
 
   @Test
-  public void testIntAllExceptionsScenario() throws Exception {
-    int[] values = {0, Integer.MAX_VALUE, Integer.MIN_VALUE, 42, -42};
-    verifyIntRoundTrip(values);
+  public void testLongAllButTheFrameAreExceptions() throws Exception {
+    assertLongPacking(new long[] {Long.MIN_VALUE, 0L}, 0, 1);
   }
 
+  // Here patching the 50 far values at 80 bits each costs less than widening all 100 values from 7
+  // to 63 bits.
   @Test
   public void testLongManyExceptions() throws Exception {
     long[] values = new long[100];
     for (int i = 0; i < 100; i++) {
       values[i] = (i % 2 == 0) ? i : Long.MAX_VALUE - i;
     }
-    verifyLongRoundTrip(values);
+    assertLongPacking(values, 7, 50);
   }
 }
