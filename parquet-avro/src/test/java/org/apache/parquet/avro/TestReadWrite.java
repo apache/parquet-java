@@ -80,11 +80,16 @@ import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.PrimitiveType;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass
+@MethodSource("data")
 public class TestReadWrite {
 
   enum Converters {
@@ -190,20 +195,24 @@ public class TestReadWrite {
             CodecFactory.EXPLICIT));
   }
 
+  @Parameter(0)
   private Converters converter;
+
+  @Parameter(1)
   private FileLocation fileLocation;
+
+  @Parameter(2)
   private ConfigurationType conf;
+
+  @Parameter(3)
   private CodecFactory codecType;
 
   private final Configuration testConf = new Configuration();
   private final ParquetConfiguration hadoopConfWithInterface = new HadoopParquetConfiguration();
   private final ParquetConfiguration plainParquetConf = new PlainParquetConfiguration();
 
-  private void init(Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs) {
-    this.converter = converter;
-    this.fileLocation = fileLocation;
-    this.conf = conf;
-    this.codecType = codecs;
+  @BeforeEach
+  public void setUpConfigurations() {
     this.testConf.setBoolean(AvroReadSupport.AVRO_COMPATIBILITY, converter.isCompatible());
     this.testConf.setBoolean("parquet.avro.add-list-element-records", false);
     this.testConf.setBoolean("parquet.avro.write-old-list-structure", false);
@@ -215,12 +224,8 @@ public class TestReadWrite {
     this.plainParquetConf.setBoolean("parquet.avro.write-old-list-structure", false);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testEmptyArray(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testEmptyArray() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("array.avsc").openStream());
 
@@ -243,12 +248,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testEmptyMap(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testEmptyMap() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("map.avsc").openStream());
 
@@ -271,12 +272,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testMapWithNulls(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testMapWithNulls() throws Exception {
     Schema schema = new Schema.Parser()
         .parse(Resources.getResource("map_with_nulls.avsc").openStream());
 
@@ -306,12 +303,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testMapWithoutValue(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testMapWithoutValue() throws Exception {
     for (String repetition : Arrays.asList("required", "optional")) {
       MessageType schema = MessageTypeParser.parseMessageType("message map_test { "
           + repetition + " group m (MAP) { repeated group key_value { "
@@ -356,12 +349,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testMapRequiredValueWithNull(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testMapRequiredValueWithNull() throws Exception {
     Schema schema = Schema.createRecord("record1", null, null, false);
     schema.setFields(Lists.newArrayList(
         new Schema.Field("mymap", Schema.createMap(Schema.create(Schema.Type.INT)), null, null)));
@@ -387,12 +376,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testMapWithUtf8Key(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testMapWithUtf8Key() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("map.avsc").openStream());
 
@@ -418,12 +403,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testDecimalValues(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testDecimalValues() throws Exception {
     Schema decimalSchema = Schema.createRecord("myrecord", null, null, false);
     Schema decimal = LogicalTypes.decimal(9, 2).addToSchema(Schema.create(Schema.Type.BYTES));
     decimalSchema.setFields(Collections.singletonList(new Schema.Field("dec", decimal, null, null)));
@@ -470,12 +451,8 @@ public class TestReadWrite {
     assertThat(records).as("Content should match").containsExactlyElementsOf(expected);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testFixedDecimalValues(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testFixedDecimalValues() throws Exception {
     Schema decimalSchema = Schema.createRecord("myrecord", null, null, false);
     Schema decimal = LogicalTypes.decimal(9, 2).addToSchema(Schema.createFixed("dec", null, null, 4));
     decimalSchema.setFields(Collections.singletonList(new Schema.Field("dec", decimal, null, null)));
@@ -522,12 +499,8 @@ public class TestReadWrite {
     assertThat(records).as("Content should match").containsExactlyElementsOf(expected);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testDecimalIntegerValues(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testDecimalIntegerValues() throws Exception {
     Path path =
         new Path(tempDir.resolve("test_decimal_integer_values.parquet").toUri());
 
@@ -590,11 +563,8 @@ public class TestReadWrite {
     assertThat(secondSalary).as("Should be 120.3, but is " + secondSalary).isEqualTo(new BigDecimal("120.3"));
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testAll(Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testAll() throws Exception {
     Schema schema =
         new Schema.Parser().parse(Resources.getResource("all.avsc").openStream());
 
@@ -672,12 +642,8 @@ public class TestReadWrite {
     assertThat(nextRecord.get("myfixed")).isEqualTo(genericFixed);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testAllUsingDefaultAvroSchema(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testAllUsingDefaultAvroSchema() throws Exception {
     Path file = createTempFile();
 
     // write file using Parquet APIs
@@ -897,12 +863,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testUnionWithSingleNonNullType(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testUnionWithSingleNonNullType() throws Exception {
     Schema avroSchema = Schema.createRecord("SingleStringUnionRecord", null, null, false);
     avroSchema.setFields(Collections.singletonList(
         new Schema.Field("value", Schema.createUnion(Schema.create(Schema.Type.STRING)), null, null)));
@@ -930,12 +892,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testDuplicatedValuesWithDictionary(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testDuplicatedValuesWithDictionary() throws Exception {
     Schema schema = SchemaBuilder.record("spark_schema")
         .fields()
         .optionalBytes("value")
@@ -969,12 +927,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testNestedLists(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testNestedLists() throws Exception {
     Schema schema = new Schema.Parser()
         .parse(Resources.getResource("nested_array.avsc").openStream());
     String file = createTempFile().toUri().getPath();
@@ -1016,12 +970,8 @@ public class TestReadWrite {
    * A test demonstrating the most simple way to write and read Parquet files
    * using Avro {@link GenericRecord}.
    */
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testSimpleGeneric(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws IOException {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testSimpleGeneric() throws IOException {
     final Schema schema = Schema.createRecord("Person", null, "org.apache.parquet", false);
     schema.setFields(Arrays.asList(
         new Schema.Field("name", Schema.create(Schema.Type.STRING), null, null),
@@ -1088,12 +1038,8 @@ public class TestReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testParsesDataModelFromConf(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws Exception {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testParsesDataModelFromConf() throws Exception {
     Schema datetimeSchema = Schema.createRecord("myrecord", null, null, false);
     Schema date = LogicalTypes.date().addToSchema(Schema.create(Schema.Type.INT));
     datetimeSchema.setFields(Collections.singletonList(new Schema.Field("date", date, null, null)));
@@ -1139,12 +1085,8 @@ public class TestReadWrite {
     assertThat(records).as("Content should match").containsExactlyElementsOf(expected);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testConstructor(
-      Converters converter, FileLocation fileLocation, ConfigurationType conf, CodecFactory codecs)
-      throws IOException {
-    init(converter, fileLocation, conf, codecs);
+  @Test
+  public void testConstructor() throws IOException {
     String testFile =
         URI.create(Resources.getResource("strings-2.parquet").getFile()).getRawPath();
     InputFile inputFile = new LocalInputFile(Paths.get(testFile));

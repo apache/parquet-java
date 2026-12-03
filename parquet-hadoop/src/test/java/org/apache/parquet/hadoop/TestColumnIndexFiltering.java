@@ -89,7 +89,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.Logger;
@@ -98,6 +100,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Unit tests for high level column index based filtering.
  */
+@ParameterizedClass
+@MethodSource("fileAndEncryption")
 public class TestColumnIndexFiltering {
   private static final Logger LOGGER = LoggerFactory.getLogger(TestColumnIndexFiltering.class);
   private static final Random RANDOM = new Random(42);
@@ -136,6 +140,12 @@ public class TestColumnIndexFiltering {
         Arguments.of(FILE_V1_E, true),
         Arguments.of(FILE_V2_E, true));
   }
+
+  @Parameter(0)
+  private Path file;
+
+  @Parameter(1)
+  private boolean isEncrypted;
 
   private TrackingByteBufferAllocator allocator;
 
@@ -402,9 +412,8 @@ public class TestColumnIndexFiltering {
     deleteFile(FILE_V2_E);
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testSimpleFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testSimpleFiltering() throws IOException {
     assertCorrectFiltering(file, isEncrypted, record -> record.getId() == 1234, eq(longColumn("id"), 1234l));
 
     Set<Long> idSet = new HashSet<>();
@@ -458,9 +467,8 @@ public class TestColumnIndexFiltering {
         file, isEncrypted, record -> record.getName() == null, in(binaryColumn("name"), nullSet));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testNoFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testNoFiltering() throws IOException {
     // Column index filtering with no-op filter
     assertThat(readUsers(file, isEncrypted, FilterCompat.NOOP, false)).isEqualTo(DATA);
     assertThat(readUsers(file, isEncrypted, FilterCompat.NOOP, true)).isEqualTo(DATA);
@@ -488,9 +496,8 @@ public class TestColumnIndexFiltering {
         .isEqualTo(DATA);
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testComplexFiltering(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testComplexFiltering() throws IOException {
     assertCorrectFiltering(
         file,
         isEncrypted,
@@ -611,9 +618,8 @@ public class TestColumnIndexFiltering {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testUDF(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testUDF() throws IOException {
     assertCorrectFiltering(
         file,
         isEncrypted,
@@ -630,9 +636,8 @@ public class TestColumnIndexFiltering {
             userDefined(longColumn("id"), new IsDivisibleBy(234)))));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testFilteringWithMissingColumns(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testFilteringWithMissingColumns() throws IOException {
     // Missing column filter is always true
     assertThat(readUsers(file, isEncrypted, notEq(binaryColumn("not-existing-binary"), Binary.EMPTY), true))
         .isEqualTo(DATA);
@@ -666,9 +671,8 @@ public class TestColumnIndexFiltering {
         or(eq(longColumn("id"), 1234l), userDefined(longColumn("not-existing-long"), new IsDivisibleBy(1))));
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testFilteringWithProjection(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void testFilteringWithProjection() throws IOException {
     // All rows shall be retrieved because all values in column 'name' shall be handled as null values
     assertThat(readUsersWithProjection(
             file,
