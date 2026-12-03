@@ -104,4 +104,29 @@ public class TestFastLanesKernels {
     FastLanesKernels.prefixSumAndUntranspose(deltas.clone(), bases, out);
     assertThat(out).isEqualTo(expected);
   }
+
+  @Test
+  public void fusedDecodeMatchesTheUnfusedDecodeAtEveryWidth() {
+    Random random = new Random(9);
+    int[] residuals = new int[1024];
+    int[] packed = new int[1024];
+    int[] bases = new int[32];
+    int[] grid = new int[1024];
+    int[] expected = new int[1024];
+    int[] fused = new int[1024];
+    for (int w = 1; w <= 32; w++) {
+      long mask = (1L << w) - 1;
+      for (int i = 0; i < 1024; i++) {
+        residuals[i] = (int) (random.nextInt() & mask);
+      }
+      for (int l = 0; l < 32; l++) {
+        bases[l] = random.nextInt();
+      }
+      FastLanesKernels.packBlock(w, residuals, packed);
+      FastLanesKernels.unpackBlock(w, packed, grid, -77);
+      FastLanesKernels.prefixSumAndUntranspose(grid, bases, expected);
+      FastLanesKernels.fusedDecode(w, packed, -77, bases, fused);
+      assertThat(fused).as("width " + w).isEqualTo(expected);
+    }
+  }
 }
