@@ -19,19 +19,11 @@
 package org.apache.parquet.column.values.pfor;
 
 /**
- * Chooses how a PFOR vector is encoded. A residual is a value minus the vector's frame of
- * reference, read as unsigned. At width {@code b} the residuals that need more than {@code b} bits
- * become exceptions, each costing a 16-bit position plus the value at full width, so the cost is
- * {@code numElements * b + exceptions(b) * (16 + valueBits)} and the planner keeps the cheapest
- * {@code b}.
- *
- * <p>The frame is any lower bound on the vector, not necessarily its minimum: a value below the
- * frame wraps to a huge residual and becomes an exception like a value above the packed window, so
- * the window can sit where the values cluster. See {@link #searchForInt}.
- *
- * <p>The same model decides the delta mode: a vector is costed as it stands and again as the
- * differences between successive values, and the cheaper one wins. See
- * {@link #chooseVectorPlanForInt}.
+ * Chooses the frame of reference, bit width, exceptions and delta mode of a PFOR vector. A residual
+ * is a value minus the frame, read as unsigned. A residual wider than the bit width {@code b} is an
+ * exception, which costs a 16-bit position and the value at full width, so a vector costs
+ * {@code numElements * b + exceptions(b) * (16 + valueBits)} bits. The frame need not be the
+ * minimum: a value below it wraps to a large residual and becomes an exception.
  */
 final class PforPlanner {
 
