@@ -23,20 +23,23 @@ import org.apache.parquet.Preconditions;
 /**
  * Constants and layout of PFOR pages. All integers are little-endian.
  *
- * <p>PFOR encoding compresses integer columns (INT32/INT64) by:
- * <ol>
- *   <li>Subtracting a frame of reference: any lower bound on the vector, chosen so the
- *       residuals pack narrowly, and not necessarily the minimum</li>
- *   <li>Choosing a bit width with a cost model</li>
- *   <li>Bit-packing the residuals at that width</li>
- *   <li>Storing the values that do not fit, the exceptions, with their positions</li>
- * </ol>
+ * <pre>
+ * page:   header (7 bytes) | offset array (4 bytes per vector) | vectors
+ * header: packing_mode (1) | log_vector_size (1) | value_byte_width (1) | num_elements (4)
+ * vector: frame_of_reference (4 or 8) | bit_width (1) | num_exceptions (2)
+ *         | start value (4 or 8; only if bit 7 of bit_width is set)
+ *         | packed residuals | exception positions (2 each) | exception values (4 or 8 each)
+ * </pre>
  *
- * <p>A writer may first replace the values of a vector with the differences
- * between successive values -- the delta mode -- and run all of the above on
- * those instead. The choice is recorded per vector in bit 7 of the bit width
- * byte, and such a vector carries its own first value so that it still decodes
- * without the vector before it.
+ * <p>Every multi-byte field is read least significant byte first, byte by byte or through a ByteBuffer
+ * ordered LITTLE_ENDIAN, so decoding does not depend on the host's byte order or on alignment. Reads
+ * go through bounds-checked ByteBuffer accessors and never extend past the page, so the caller does
+ * not pad it.
+ *
+ * <p>A residual is a value minus the frame of reference. Bits 0..6 of the bit-width byte are the
+ * width; bit 7 marks a delta vector, whose values are the differences between successive values
+ * and whose first value is the start value. Offsets count from the start of the offset array.
+ * Packed residuals take {@code ceil(n * bit_width / 8)} bytes.
  */
 final class PforConstants {
 

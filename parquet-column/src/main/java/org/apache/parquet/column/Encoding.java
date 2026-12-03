@@ -174,9 +174,10 @@ public enum Encoding {
 
   /**
    * PFOR (Patched Frame of Reference) encoding for INT32 and INT64 types. Each vector of values
-   * is stored as its minimum value, the frame of reference, and the residuals left after
-   * subtracting it, bit-packed at the width a cost model chooses; values whose residuals do not
-   * fit that width are stored separately as exceptions.
+   * is stored as a frame of reference and the residuals left after subtracting it, bit-packed at
+   * the width a cost model chooses; values whose residuals do not fit that width, above or below
+   * the frame, are stored separately as exceptions. A vector may instead store the differences
+   * between successive values in the same way, together with its first value.
    */
   PFOR {
     @Override
