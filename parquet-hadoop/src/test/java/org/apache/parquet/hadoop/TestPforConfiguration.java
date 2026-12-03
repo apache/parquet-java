@@ -104,6 +104,19 @@ public class TestPforConfiguration {
   }
 
   @Test
+  public void testTheFastLanesDeltaKeyIsOffByDefaultAndReachesTheWriterProperties() throws Exception {
+    Configuration conf = new Configuration();
+    assertThat(ParquetOutputFormat.ENABLE_PFOR_FASTLANES_DELTA).isEqualTo("parquet.enable.pfor.fastlanes.delta");
+    assertThat(ParquetOutputFormat.getPforFastLanesDeltaEnabled(conf)).isFalse();
+
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_FASTLANES_DELTA, true);
+    ParquetProperties props = ParquetProperties.builder()
+        .withPforFastLanesDeltaEncoding(ParquetOutputFormat.getPforFastLanesDeltaEnabled(conf))
+        .build();
+    assertThat(props.isPforFastLanesDeltaEnabled(intColumn())).isTrue();
+  }
+
+  @Test
   public void testTheKeysReachTheWriterProperties() throws Exception {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);

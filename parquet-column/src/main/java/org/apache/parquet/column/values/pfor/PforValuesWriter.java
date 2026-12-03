@@ -213,11 +213,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private final int[] laneBases;
     private final int[] packedWords;
 
-    public IntPforValuesWriter(
-        int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled, false);
-    }
-
     /**
      * @param deltaEnabled whether a vector may be encoded as the differences between its values
      * @param fastLanesDeltaEnabled store each delta vector of one full block in FL_ORDER, which adds
@@ -226,6 +221,15 @@ public abstract class PforValuesWriter extends ValuesWriter {
      *     FL_ORDER vector, so a reader that predates packing mode 1 rejects every page this writer
      *     produces.
      */
+    public IntPforValuesWriter(
+        int initialCapacity,
+        int pageSize,
+        ByteBufferAllocator allocator,
+        boolean deltaEnabled,
+        boolean fastLanesDeltaEnabled) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled, fastLanesDeltaEnabled);
+    }
+
     IntPforValuesWriter(
         int initialCapacity,
         int pageSize,

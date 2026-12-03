@@ -110,7 +110,8 @@ public class DefaultV1ValuesWriterFactory implements ValuesWriterFactory {
           parquetProperties.getInitialSlabSize(),
           parquetProperties.getPageSizeThreshold(),
           parquetProperties.getAllocator(),
-          parquetProperties.isPforDeltaEnabled(path));
+          parquetProperties.isPforDeltaEnabled(path),
+          parquetProperties.isPforFastLanesDeltaEnabled(path));
     } else if (parquetProperties.isByteStreamSplitEnabled(path)) {
       fallbackWriter = new ByteStreamSplitValuesWriter.IntegerByteStreamSplitValuesWriter(
           parquetProperties.getInitialSlabSize(),

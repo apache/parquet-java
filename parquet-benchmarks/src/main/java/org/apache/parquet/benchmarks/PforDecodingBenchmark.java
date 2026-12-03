@@ -78,7 +78,7 @@ public class PforDecodingBenchmark {
     long[] longs = PforEncodingBenchmark.longs(data, VALUE_COUNT);
     pforIntPage = page(
         new PforValuesWriter.IntPforValuesWriter(
-            INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true),
+            INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true, false),
         ints);
     plainIntPage = page(new PlainValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()), ints);
     pforLongPage = page(

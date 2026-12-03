@@ -91,6 +91,10 @@ import org.slf4j.LoggerFactory;
  * # Only consulted where PFOR itself is enabled
  * parquet.enable.pfor.delta=true # false to keep every PFOR vector on absolute values
  *
+ * # To store PFOR's delta vectors in FastLanes' FL_ORDER
+ * # Only consulted where PFOR and its delta mode are enabled
+ * parquet.enable.pfor.fastlanes.delta=false # true to store them in FL_ORDER
+ *
  * # To enable/disable summary metadata aggregation at the end of a MR job
  * # The default is true (enabled)
  * parquet.enable.summary-metadata=true # false to disable summary aggregation
@@ -151,6 +155,7 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
   public static final String ENABLE_BYTE_STREAM_SPLIT = "parquet.enable.bytestreamsplit";
   public static final String ENABLE_PFOR = "parquet.enable.pfor";
   public static final String ENABLE_PFOR_DELTA = "parquet.enable.pfor.delta";
+  public static final String ENABLE_PFOR_FASTLANES_DELTA = "parquet.enable.pfor.fastlanes.delta";
   public static final String VALIDATION = "parquet.validation";
   public static final String WRITER_VERSION = "parquet.writer.version";
   public static final String MEMORY_POOL_RATIO = "parquet.memory.pool.ratio";
@@ -308,6 +313,11 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
 
   public static boolean getPforDeltaEnabled(Configuration configuration) {
     return configuration.getBoolean(ENABLE_PFOR_DELTA, ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED);
+  }
+
+  public static boolean getPforFastLanesDeltaEnabled(Configuration configuration) {
+    return configuration.getBoolean(
+        ENABLE_PFOR_FASTLANES_DELTA, ParquetProperties.DEFAULT_IS_PFOR_FASTLANES_DELTA_ENABLED);
   }
 
   public static int getMinRowCountForPageSizeCheck(Configuration configuration) {
@@ -546,6 +556,7 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
         .withByteStreamSplitEncoding(getByteStreamSplitEnabled(conf))
         .withPforEncoding(getPforEnabled(conf))
         .withPforDeltaEncoding(getPforDeltaEnabled(conf))
+        .withPforFastLanesDeltaEncoding(getPforFastLanesDeltaEnabled(conf))
         .withWriterVersion(getWriterVersion(conf))
         .estimateRowCountForPageSizeCheck(getEstimatePageSizeCheck(conf))
         .withMinRowCountForPageSizeCheck(getMinRowCountForPageSizeCheck(conf))
@@ -578,6 +589,10 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
             ENABLE_PFOR_DELTA,
             key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED),
             propsBuilder::withPforDeltaEncoding)
+        .withColumnConfig(
+            ENABLE_PFOR_FASTLANES_DELTA,
+            key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_FASTLANES_DELTA_ENABLED),
+            propsBuilder::withPforFastLanesDeltaEncoding)
         .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(

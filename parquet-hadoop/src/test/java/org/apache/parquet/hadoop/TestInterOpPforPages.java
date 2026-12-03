@@ -118,7 +118,7 @@ public class TestInterOpPforPages {
       return;
     }
     PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
+        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled, false);
     writer.setForceDelta(family.forceDelta);
     for (int value : values) {
       writer.writeInteger(value);

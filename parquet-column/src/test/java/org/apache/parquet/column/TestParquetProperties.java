@@ -304,6 +304,42 @@ public class TestParquetProperties {
   }
 
   @Test
+  public void pforFastLanesDelta_isOffByDefault() {
+    assertThat(ParquetProperties.DEFAULT_IS_PFOR_FASTLANES_DELTA_ENABLED).isFalse();
+    assertThat(ParquetProperties.builder().build().isPforFastLanesDeltaEnabled(colB))
+        .isFalse();
+  }
+
+  @Test
+  public void pforFastLanesDelta_isSetGloballyAndOverriddenPerColumn() {
+    assertThat(ParquetProperties.builder()
+            .withPforFastLanesDeltaEncoding(true)
+            .build()
+            .isPforFastLanesDeltaEnabled(colB))
+        .isTrue();
+    assertThat(ParquetProperties.builder()
+            .withPforFastLanesDeltaEncoding("col_b", true)
+            .build()
+            .isPforFastLanesDeltaEnabled(colB))
+        .isTrue();
+    assertThat(ParquetProperties.builder()
+            .withPforFastLanesDeltaEncoding(true)
+            .withPforFastLanesDeltaEncoding("col_b", false)
+            .build()
+            .isPforFastLanesDeltaEnabled(colB))
+        .isFalse();
+  }
+
+  @Test
+  public void copyBuilder_preservesPforFastLanesDelta() {
+    ParquetProperties original =
+        ParquetProperties.builder().withPforFastLanesDeltaEncoding(true).build();
+
+    assertThat(ParquetProperties.copy(original).build().isPforFastLanesDeltaEnabled(colB))
+        .isTrue();
+  }
+
+  @Test
   public void copyBuilder_preservesAlp() {
     ParquetProperties original = ParquetProperties.builder()
         .withAlp("col_c", new AlpConfig(2048))
@@ -455,5 +491,19 @@ public class TestParquetProperties {
     assertThat(options.getMinChunkSize()).isEqualTo(256 * 1024);
     assertThat(options.getMaxChunkSize()).isEqualTo(1024 * 1024);
     assertThat(options.getNormLevel()).isZero();
+  }
+
+  @Test
+  public void toString_showsThePforSettings() {
+    String text = ParquetProperties.builder()
+        .withPforEncoding(true)
+        .withPforDeltaEncoding("a", false)
+        .withPforFastLanesDeltaEncoding(true)
+        .build()
+        .toString();
+    assertThat(text)
+        .contains("PFOR enabled: true")
+        .contains("PFOR delta enabled: true {[a]=false}")
+        .contains("PFOR FastLanes delta enabled: true");
   }
 }

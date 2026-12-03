@@ -841,6 +841,31 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * Enable or disable FastLanes' FL_ORDER for PFOR delta vectors of full 1024-value INT32 blocks.
+     * Each such vector stores 31 32-bit lane bases (124 bytes) after its start value. Off by
+     * default, and consulted only where PFOR and its delta mode are enabled.
+     *
+     * @param enableFastLanes whether delta vectors are stored in FL_ORDER
+     * @return this builder for method chaining.
+     */
+    public SELF withPforFastLanesDeltaEncoding(boolean enableFastLanes) {
+      encodingPropsBuilder.withPforFastLanesDeltaEncoding(enableFastLanes);
+      return self();
+    }
+
+    /**
+     * Enable or disable FastLanes' FL_ORDER for the PFOR delta vectors of the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enableFastLanes whether delta vectors of the column are stored in FL_ORDER
+     * @return this builder for method chaining.
+     */
+    public SELF withPforFastLanesDeltaEncoding(String columnPath, boolean enableFastLanes) {
+      encodingPropsBuilder.withPforFastLanesDeltaEncoding(columnPath, enableFastLanes);
+      return self();
+    }
+
+    /**
      * Enable or disable dictionary encoding of the specified column for the constructed writer.
      *
      * @param columnPath       the path of the column (dot-string)

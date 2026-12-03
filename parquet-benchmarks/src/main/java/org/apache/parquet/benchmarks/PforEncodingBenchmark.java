@@ -101,7 +101,7 @@ public class PforEncodingBenchmark {
   @OperationsPerInvocation(VALUE_COUNT)
   public byte[] encodeInt() throws IOException {
     return encodeInts(new PforValuesWriter.IntPforValuesWriter(
-        INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true));
+        INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true, false));
   }
 
   @Benchmark
