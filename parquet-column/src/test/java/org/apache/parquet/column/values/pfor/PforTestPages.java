@@ -36,8 +36,14 @@ final class PforTestPages {
 
   static byte[] intPage(int vectorSize, boolean deltaEnabled, int... values) throws IOException {
     int capacity = Math.max(512, values.length * 16);
-    PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        capacity, capacity, new HeapByteBufferAllocator(), vectorSize, deltaEnabled);
+    return intPage(
+        new PforValuesWriter.IntPforValuesWriter(
+            capacity, capacity, new HeapByteBufferAllocator(), vectorSize, deltaEnabled, false),
+        values);
+  }
+
+  /** Writes the values with {@code writer} and closes it. */
+  static byte[] intPage(PforValuesWriter.IntPforValuesWriter writer, int... values) throws IOException {
     try {
       for (int value : values) {
         writer.writeInteger(value);

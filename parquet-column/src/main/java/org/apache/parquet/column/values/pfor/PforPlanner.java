@@ -74,9 +74,9 @@ final class PforPlanner {
 
   private static final int FRAME_SEARCH_BUCKETS = 1 << FRAME_SEARCH_BITS;
 
-  /** See {@link #chooseVectorPlanForInt(int[], int, int[], boolean, boolean)}. */
+  /** See {@link #chooseVectorPlanForInt(int[], int, int[], boolean, boolean, long)}. */
   static VectorPlan chooseVectorPlanForInt(int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled) {
-    return chooseVectorPlanForInt(values, numElements, deltaScratch, deltaEnabled, false);
+    return chooseVectorPlanForInt(values, numElements, deltaScratch, deltaEnabled, false, 0);
   }
 
   /**
@@ -88,27 +88,34 @@ final class PforPlanner {
    *     plan chose the delta mode, and is clobbered either way
    * @param deltaEnabled whether the delta mode may be chosen at all
    * @param forceDelta take the delta mode whatever it costs
+   * @param extraDeltaBits side data a delta vector carries beyond its start value, charged to the
+   *     delta mode: the 31 lane bases of a vector stored in FL_ORDER
    */
   static VectorPlan chooseVectorPlanForInt(
-      int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {
+      int[] values,
+      int numElements,
+      int[] deltaScratch,
+      boolean deltaEnabled,
+      boolean forceDelta,
+      long extraDeltaBits) {
     VectorPlan raw = searchForInt(values, numElements);
     // One element has no difference to take, and a zero-cost plan cannot be improved on.
     if (!deltaEnabled || (!forceDelta && (numElements < 2 || raw.costBits == 0))) {
       return raw;
     }
 
-    // A delta vector also stores its first value at full width.
-    final long startValueBits = 32;
+    // A delta vector also stores its start value at full width, plus any side data.
+    final long deltaOverheadBits = 32 + extraDeltaBits;
 
     // A sampled estimate skips computing the differences when the estimate is not below the plain
     // cost. It can err in either direction near the boundary.
-    if (!forceDelta && estimateDeltaCostBitsForInt(values, numElements) + startValueBits >= raw.costBits) {
+    if (!forceDelta && estimateDeltaCostBitsForInt(values, numElements) + deltaOverheadBits >= raw.costBits) {
       return raw;
     }
 
     computeDeltasForInt(values, numElements, deltaScratch);
     VectorPlan delta = searchForInt(deltaScratch, numElements);
-    long deltaCost = delta.costBits + startValueBits;
+    long deltaCost = delta.costBits + deltaOverheadBits;
     if (!forceDelta && deltaCost >= raw.costBits) {
       return raw;
     }

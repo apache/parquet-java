@@ -18,13 +18,13 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import static org.apache.parquet.column.values.pfor.PforTestPages.intReader;
+import static org.apache.parquet.column.values.pfor.PforTestPages.longReader;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import org.apache.parquet.bytes.ByteBufferInputStream;
 import org.apache.parquet.bytes.HeapByteBufferAllocator;
 import org.apache.parquet.io.ParquetDecodingException;
 import org.junit.jupiter.api.Test;
@@ -54,22 +54,12 @@ public class PforMalformedPageTest {
     }
   }
 
-  private static byte[] ints(PforValuesWriter.IntPforValuesWriter writer, int[] values) throws Exception {
-    for (int value : values) {
-      writer.writeInteger(value);
-    }
-    byte[] page = writer.getBytes().toByteArray();
-    writer.close();
-    return page;
-  }
-
-  private static byte[] longs(PforValuesWriter.LongPforValuesWriter writer, long[] values) throws Exception {
-    for (long value : values) {
-      writer.writeLong(value);
-    }
-    byte[] page = writer.getBytes().toByteArray();
-    writer.close();
-    return page;
+  private static byte[] writeInts(int[] values, boolean deltaEnabled, boolean fastLanesDeltaEnabled, boolean force)
+      throws Exception {
+    PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
+        1 << 16, 1 << 20, new HeapByteBufferAllocator(), 1024, deltaEnabled, fastLanesDeltaEnabled);
+    writer.setForceDelta(force);
+    return PforTestPages.intPage(writer, values);
   }
 
   private static List<Page> pages() throws Exception {
@@ -95,45 +85,14 @@ public class PforMalformedPageTest {
       longOutliers[i] = i % 89 == 0 ? random.nextLong() : 7 + random.nextInt(8);
     }
     List<Page> pages = new ArrayList<>();
-    pages.add(new Page(
-        "int sequential",
-        ints(
-            new PforValuesWriter.IntPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
-            noisy),
-        n,
-        false));
-    pages.add(new Page(
-        "int exceptions",
-        ints(
-            new PforValuesWriter.IntPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
-            outliers),
-        n,
-        false));
-    pages.add(new Page(
-        "int delta",
-        ints(
-            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), true),
-            sorted),
-        n,
-        false));
-    pages.add(new Page(
-        "long sequential",
-        longs(
-            new PforValuesWriter.LongPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
-            longOutliers),
-        n,
-        true));
-    pages.add(new Page(
-        "long delta",
-        longs(
-            new PforValuesWriter.LongPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), true),
-            longSorted),
-        n,
-        true));
+    pages.add(new Page("int sequential", writeInts(noisy, false, false, false), n, false));
+    pages.add(new Page("int exceptions", writeInts(outliers, false, false, false), n, false));
+    pages.add(new Page("int delta", writeInts(sorted, true, false, true), n, false));
+    pages.add(new Page("int FL_ORDER", writeInts(sorted, true, true, true), n, false));
+    pages.add(new Page("int FL_ORDER exceptions", writeInts(outliers, true, true, true), n, false));
+    pages.add(new Page("int small vectors", PforTestPages.intPage(64, sorted), n, false));
+    pages.add(new Page("long sequential", PforTestPages.longPage(1024, false, longOutliers), n, true));
+    pages.add(new Page("long delta", PforTestPages.longPage(1024, true, longSorted), n, true));
     return pages;
   }
 
@@ -167,14 +126,12 @@ public class PforMalformedPageTest {
 
   private static void readAll(Page page, byte[] bytes, int valuesCount) throws Exception {
     if (page.longs) {
-      PforValuesReaderForLong reader = new PforValuesReaderForLong();
-      reader.initFromPage(valuesCount, ByteBufferInputStream.wrap(ByteBuffer.wrap(bytes)));
+      PforValuesReaderForLong reader = longReader(bytes, valuesCount);
       for (int i = 0; i < valuesCount; i++) {
         reader.readLong();
       }
     } else {
-      PforValuesReaderForInt reader = new PforValuesReaderForInt();
-      reader.initFromPage(valuesCount, ByteBufferInputStream.wrap(ByteBuffer.wrap(bytes)));
+      PforValuesReaderForInt reader = intReader(bytes, valuesCount);
       for (int i = 0; i < valuesCount; i++) {
         reader.readInteger();
       }

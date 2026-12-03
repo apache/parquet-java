@@ -40,6 +40,7 @@ abstract class PforValuesReader extends ValuesReader {
   protected int currentVectorIndex;
   protected int valueByteWidth;
   protected int vectorInfoSize;
+  protected int packingMode;
 
   protected int[] vectorOffsets;
   protected ByteBuffer vectorsData;
@@ -66,7 +67,7 @@ abstract class PforValuesReader extends ValuesReader {
     int headerValueByteWidth = headerBuf.get() & 0xFF;
     int numElements = headerBuf.getInt();
 
-    if (packingMode != PFOR_PACKING_MODE_FOR_BIT_PACK) {
+    if (!isSupportedPackingMode(packingMode)) {
       throw new ParquetDecodingException("Unsupported PFOR packing mode: " + packingMode);
     }
     if (logVectorSize < MIN_LOG_VECTOR_SIZE || logVectorSize > MAX_LOG_VECTOR_SIZE) {
@@ -83,6 +84,15 @@ abstract class PforValuesReader extends ValuesReader {
     if (numElements > valuesCount) {
       throw new ParquetDecodingException(
           "PFOR header element count " + numElements + " exceeds page valuesCount " + valuesCount);
+    }
+
+    // Packing mode 1 is defined for INT32 pages whose vectors are one block each.
+    if (packingMode == PFOR_PACKING_MODE_FASTLANES_DELTA
+        && (headerValueByteWidth != INT32_VALUE_BYTE_WIDTH
+            || !PforFastLanes.pageCanUseFastLanes(1 << logVectorSize))) {
+      throw new ParquetDecodingException(
+          "PFOR FastLanes delta mode needs 1024-value int vectors, got value width " + headerValueByteWidth
+              + " and log vector size " + logVectorSize);
     }
 
     // The page is checked in locals and the fields are set only once it passes, so a rejected page
@@ -107,6 +117,7 @@ abstract class PforValuesReader extends ValuesReader {
     int remainingBytes = (int) stream.available();
     ByteBuffer rawSlice = stream.slice(remainingBytes);
 
+    this.packingMode = packingMode;
     this.vectorSize = pageVectorSize;
     this.totalCount = numElements;
     this.valueByteWidth = headerValueByteWidth;
@@ -120,6 +131,11 @@ abstract class PforValuesReader extends ValuesReader {
     this.vectorsData = rawSlice.slice().order(ByteOrder.LITTLE_ENDIAN);
 
     allocateDecodedBuffer(vectorSize);
+  }
+
+  /** Packing modes 0 and 1 are defined, and a page that names any other is rejected. */
+  private static boolean isSupportedPackingMode(int packingMode) {
+    return packingMode == PFOR_PACKING_MODE_FOR_BIT_PACK || packingMode == PFOR_PACKING_MODE_FASTLANES_DELTA;
   }
 
   /**
@@ -201,6 +217,15 @@ abstract class PforValuesReader extends ValuesReader {
     if (pos + valueByteWidth > vectorsData.limit()) {
       throw new ParquetDecodingException("PFOR delta vector needs " + valueByteWidth
           + " bytes for its start value but only " + (vectorsData.limit() - pos) + " remain");
+    }
+  }
+
+  /** Checks that the 31 lane bases of a vector stored in FL_ORDER are inside the page. */
+  protected void checkLaneBasesRoom(int pos) {
+    int needed = PforFastLanes.STORED_LANE_BASES * valueByteWidth;
+    if (pos + needed > vectorsData.limit()) {
+      throw new ParquetDecodingException("PFOR FL_ORDER vector needs " + needed
+          + " bytes for its lane bases but only " + (vectorsData.limit() - pos) + " remain");
     }
   }
 

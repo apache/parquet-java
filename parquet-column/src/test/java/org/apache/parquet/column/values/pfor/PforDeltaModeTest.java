@@ -225,7 +225,7 @@ public class PforDeltaModeTest {
   @Test
   public void differencesAreTakenUnsigned() throws Exception {
     int[] deltas = new int[2];
-    PforPlanner.chooseVectorPlanForInt(new int[] {Integer.MIN_VALUE, Integer.MAX_VALUE}, 2, deltas, true, true);
+    PforPlanner.chooseVectorPlanForInt(new int[] {Integer.MIN_VALUE, Integer.MAX_VALUE}, 2, deltas, true, true, 0);
     assertThat(deltas).containsExactly(0, -1);
 
     long[] longDeltas = new long[2];

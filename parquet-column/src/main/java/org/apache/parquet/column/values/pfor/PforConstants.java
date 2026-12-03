@@ -28,6 +28,7 @@ import org.apache.parquet.Preconditions;
  * header: packing_mode (1) | log_vector_size (1) | value_byte_width (1) | num_elements (4)
  * vector: frame_of_reference (4 or 8) | bit_width (1) | num_exceptions (2)
  *         | start value (4 or 8; only if bit 7 of bit_width is set)
+ *         | lane bases (31 * 4; only in an FL_ORDER vector)
  *         | packed residuals | exception positions (2 each) | exception values (4 or 8 each)
  * </pre>
  *
@@ -39,7 +40,8 @@ import org.apache.parquet.Preconditions;
  * <p>A residual is a value minus the frame of reference. Bits 0..6 of the bit-width byte are the
  * width; bit 7 marks a delta vector, whose values are the differences between successive values
  * and whose first value is the start value. Offsets count from the start of the offset array.
- * Packed residuals take {@code ceil(n * bit_width / 8)} bytes.
+ * Packed residuals take {@code ceil(n * bit_width / 8)} bytes, or {@code 128 * bit_width} bytes in
+ * the FastLanes container of an FL_ORDER vector (packing mode 1; see {@link PforFastLanes}).
  */
 public final class PforConstants {
 
@@ -48,6 +50,9 @@ public final class PforConstants {
   }
 
   public static final int PFOR_PACKING_MODE_FOR_BIT_PACK = 0;
+  /** Packing mode 1: delta vectors of one full INT32 block are stored in FL_ORDER. */
+  public static final int PFOR_PACKING_MODE_FASTLANES_DELTA = 1;
+
   public static final int PFOR_HEADER_SIZE = 7;
 
   public static final int DEFAULT_VECTOR_SIZE = 1024;

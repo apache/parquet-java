@@ -31,33 +31,15 @@ import org.apache.parquet.column.values.ValuesWriter;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
 import org.apache.parquet.column.values.bitpacking.Packer;
+import org.apache.parquet.column.values.fastlanes.FastLanes;
+import org.apache.parquet.column.values.fastlanes.FastLanesKernels;
 
 /**
- * PFOR (Patched Frame of Reference) values writer for INT32 and INT64 columns.
- *
- * <p>PFOR compresses integer columns by subtracting a frame of reference from each vector,
- * choosing a bit width with {@link PforPlanner}, bit-packing the residuals, and storing the values
- * that do not fit as exceptions. The frame is searched for rather than taken to be the vector
- * minimum, so a value below it is an exception just as a value above the packed window is.
- *
- * <p>Per vector, the writer costs the values as they stand and again as the differences between
- * successive values, and keeps the cheaper of the two: the delta mode. A vector in that mode sets
- * bit 7 of its bit width byte and stores its own first value, so it still decodes without the
- * vector before it.
- *
- * <p>Values are buffered one vector at a time, and each full vector is encoded as soon as it fills.
- * {@link #getBytes()} encodes the last, partial vector and assembles the page:
- * <pre>
- * ┌─────────┬──────────────────────┬──────────────┬──────────────┬─────┐
- * │ Header  │ Offset Array         │ Vector 0     │ Vector 1     │ ... │
- * │ 7 bytes │ 4B x numVectors      │ info + data  │ info + data  │     │
- * └─────────┴──────────────────────┴──────────────┴──────────────┴─────┘
- * </pre>
- *
- * <p>A vector carries its own info ahead of its data, so it can be decoded without reading any
- * other vector: the frame of reference, the bit width and the exception count (7 bytes for INT32,
- * 11 for INT64), then in a delta vector its start value, then the packed residuals, then the
- * exception positions, then the exception values.
+ * Writes PFOR pages for INT32 and INT64 columns; the layout is described in {@link PforConstants}.
+ * Values are buffered one vector at a time and each full vector is encoded as it fills;
+ * {@link #getBytes()} encodes the last, partial vector and assembles the page. {@link PforPlanner}
+ * chooses each vector's frame, width and delta mode. In packing mode 1, which only the INT32 writer
+ * uses, delta vectors of full blocks are stored as described in {@link PforFastLanes}.
  */
 public abstract class PforValuesWriter extends ValuesWriter {
 
@@ -89,9 +71,13 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
   abstract long vectorBufferBytes();
 
+  int packingMode() {
+    return PFOR_PACKING_MODE_FOR_BIT_PACK;
+  }
+
   /**
-   * Takes the delta mode for every vector, whatever it costs. For tests and benchmarks; no writer
-   * option sets it. It is public because the golden-page test in parquet-hadoop calls it.
+   * Takes the delta mode for every vector, whatever it costs. The vectors are delta vectors in the
+   * page's packing mode. For tests and benchmarks; no writer option sets it. It is public because the golden-page test in parquet-hadoop calls it.
    */
   public void setForceDelta(boolean forceDelta) {
     this.forceDelta = forceDelta;
@@ -168,7 +154,7 @@ public abstract class PforValuesWriter extends ValuesWriter {
     }
 
     ByteBuffer header = ByteBuffer.allocate(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    header.put((byte) PFOR_PACKING_MODE_FOR_BIT_PACK);
+    header.put((byte) packingMode());
     header.put((byte) logVectorSize);
     header.put((byte) valueByteWidth());
     header.putInt(totalCount);
@@ -221,23 +207,44 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private final byte[] packedGroup = new byte[Integer.SIZE];
     private final int[] paddedGroup = new int[8];
 
+    private final int packingMode;
+    // Allocated only when the page's packing mode is 1.
+    private final int[] fastLanesGrid;
+    private final int[] laneBases;
+    private final int[] packedWords;
+
     public IntPforValuesWriter(
         int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled, false);
     }
 
+    /**
+     * @param deltaEnabled whether a vector may be encoded as the differences between its values
+     * @param fastLanesDeltaEnabled store each delta vector of one full block in FL_ORDER, which adds
+     *     31 32-bit lane bases (124 bytes) after its start value. With the delta mode enabled too
+     *     and 1024-value vectors, every page declares packing mode 1, including a page that holds no
+     *     FL_ORDER vector, so a reader that predates packing mode 1 rejects every page this writer
+     *     produces.
+     */
     IntPforValuesWriter(
         int initialCapacity,
         int pageSize,
         ByteBufferAllocator allocator,
         int vectorSize,
-        boolean deltaEnabled) {
+        boolean deltaEnabled,
+        boolean fastLanesDeltaEnabled) {
       super(initialCapacity, pageSize, allocator, vectorSize, deltaEnabled);
       this.vectorBuffer = new int[vectorSize];
       this.residualsBuffer = new int[vectorSize];
       this.deltaScratch = new int[vectorSize];
       this.exceptionPositions = new short[vectorSize];
       this.exceptionValues = new int[vectorSize];
+      boolean fastLanesPage =
+          fastLanesDeltaEnabled && deltaEnabled && PforFastLanes.pageCanUseFastLanes(vectorSize);
+      this.packingMode = fastLanesPage ? PFOR_PACKING_MODE_FASTLANES_DELTA : PFOR_PACKING_MODE_FOR_BIT_PACK;
+      this.fastLanesGrid = fastLanesPage ? new int[FastLanes.BLOCK_SIZE] : null;
+      this.laneBases = fastLanesPage ? new int[FastLanes.LANES] : null;
+      this.packedWords = fastLanesPage ? new int[FastLanes.BLOCK_SIZE] : null;
     }
 
     @Override
@@ -248,12 +255,22 @@ public abstract class PforValuesWriter extends ValuesWriter {
 
     @Override
     void encodeVector(int vectorLen) {
-      PforPlanner.VectorPlan plan =
-          PforPlanner.chooseVectorPlanForInt(vectorBuffer, vectorLen, deltaScratch, deltaEnabled, forceDelta);
+      // The lane bases are charged to the delta mode.
+      long laneBaseBits = PforFastLanes.fastLanesApplies(packingMode, true, vectorLen)
+          ? (long) PforFastLanes.STORED_LANE_BASES * Integer.SIZE
+          : 0;
+      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForInt(
+          vectorBuffer, vectorLen, deltaScratch, deltaEnabled, forceDelta, laneBaseBits);
+      boolean useFlOrder = PforFastLanes.fastLanesApplies(packingMode, plan.delta, vectorLen);
 
       // A delta vector works on the differences the plan left in deltaScratch; its first value is
-      // the start value.
+      // the start value. In FL_ORDER the differences are transposed first, so exception positions
+      // are FL_ORDER positions.
       int[] source = plan.delta ? deltaScratch : vectorBuffer;
+      if (useFlOrder) {
+        PforFastLanes.encodeDelta(vectorBuffer, deltaScratch, fastLanesGrid, laneBases);
+        source = fastLanesGrid;
+      }
       int frameOfReference = (int) plan.frameOfReference;
       int bitWidth = plan.bitWidth;
       int numExceptions = plan.numExceptions;
@@ -288,14 +305,30 @@ public abstract class PforValuesWriter extends ValuesWriter {
       if (plan.delta) {
         putIntLE((int) plan.startValue);
       }
+      if (useFlOrder) {
+        for (int l = 1; l < FastLanes.LANES; l++) {
+          putIntLE(laneBases[l]);
+        }
+      }
       if (bitWidth > 0) {
-        packResiduals(vectorLen, bitWidth);
+        if (useFlOrder) {
+          packFastLanesBlock(bitWidth);
+        } else {
+          packResiduals(vectorLen, bitWidth);
+        }
       }
       for (int e = 0; e < numExceptions; e++) {
         putShortLE(exceptionPositions[e]);
       }
       for (int e = 0; e < numExceptions; e++) {
         putIntLE(exceptionValues[e]);
+      }
+    }
+
+    private void packFastLanesBlock(int bitWidth) {
+      FastLanesKernels.packBlock(bitWidth, residualsBuffer, packedWords);
+      for (int i = 0; i < bitWidth * FastLanes.LANES; i++) {
+        putIntLE(packedWords[i]);
       }
     }
 
@@ -321,10 +354,20 @@ public abstract class PforValuesWriter extends ValuesWriter {
     }
 
     @Override
+    int packingMode() {
+      return packingMode;
+    }
+
+    @Override
     long vectorBufferBytes() {
-      return (long) (vectorBuffer.length + residualsBuffer.length + deltaScratch.length + exceptionValues.length)
-              * Integer.BYTES
-          + (long) exceptionPositions.length * Short.BYTES;
+      long bytes =
+          (long) (vectorBuffer.length + residualsBuffer.length + deltaScratch.length + exceptionValues.length)
+                  * Integer.BYTES
+              + (long) exceptionPositions.length * Short.BYTES;
+      if (fastLanesGrid != null) {
+        bytes += (long) (fastLanesGrid.length + laneBases.length + packedWords.length) * Integer.BYTES;
+      }
+      return bytes;
     }
   }
 

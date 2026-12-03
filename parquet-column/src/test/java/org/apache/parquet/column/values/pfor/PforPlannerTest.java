@@ -20,6 +20,7 @@ package org.apache.parquet.column.values.pfor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /** Tests for the PFOR planner's choice of frame, width and exceptions, with the delta mode off. */
@@ -152,5 +153,31 @@ public class PforPlannerTest {
     PforPlanner.VectorPlan plan = plan(values);
     assertThat(plan.bitWidth).isEqualTo(8);
     assertThat(plan.numExceptions).isEqualTo(1);
+  }
+
+  // A writer in packing mode 1 passes the 31 lane bases of an FL_ORDER vector as extra delta bits,
+  // so the delta mode has to save more than they cost.
+  @Test
+  public void plannerChargesTheLaneBases() {
+    int[] values = new int[1024];
+    Random random = new Random(41);
+    for (int i = 1; i < values.length; i++) {
+      values[i] = values[i - 1] + random.nextInt(16) - 8;
+    }
+    int[] scratch = new int[values.length];
+    PforPlanner.VectorPlan raw = PforPlanner.chooseVectorPlanForInt(values, values.length, scratch, false);
+    PforPlanner.VectorPlan delta =
+        PforPlanner.chooseVectorPlanForInt(values, values.length, scratch, true, true, 0);
+    long saving = raw.costBits - delta.costBits;
+    assertThat(saving).isPositive();
+
+    long laneBaseBits = (long) PforFastLanes.STORED_LANE_BASES * Integer.SIZE;
+    assertThat(PforPlanner.chooseVectorPlanForInt(values, values.length, scratch, true, true, laneBaseBits)
+            .costBits)
+        .isEqualTo(delta.costBits + laneBaseBits);
+    assertThat(PforPlanner.chooseVectorPlanForInt(values, values.length, scratch, true, false, saving / 2).delta)
+        .isTrue();
+    assertThat(PforPlanner.chooseVectorPlanForInt(values, values.length, scratch, true, false, saving).delta)
+        .isFalse();
   }
 }
