@@ -141,10 +141,8 @@ public final class PforValuesReaderForInt extends PforValuesReader {
   }
 
   /**
-   * Decodes a delta vector stored in FL_ORDER: unpack the FastLanes container into the grid with
-   * the frame added, patch the exceptions at their FL_ORDER positions, then run the prefix sum and
-   * untranspose to file order. The patch comes before the sum for the same reason as in the
-   * sequential path.
+   * Decodes an FL_ORDER delta vector: unpack with the frame, patch the exceptions at their FL_ORDER
+   * positions, then prefix-sum and untranspose to file order.
    */
   private void decodeFastLanesDelta(int pos, int frameOfReference, int bitWidth, int numExceptions) {
     if (bitWidth > 0) {
@@ -153,6 +151,11 @@ public final class PforValuesReaderForInt extends PforValuesReader {
       // per word here would slow the FL_ORDER decode.
       for (int i = 0; i < numWords; i++) {
         packedWords[i] = vectorsData.getInt(pos + i * Integer.BYTES);
+      }
+      if (numExceptions == 0) {
+        // With no exception to patch between the steps, one pass skips the grid.
+        FastLanesKernels.fusedDecode(bitWidth, packedWords, frameOfReference, laneBases, decodedValues);
+        return;
       }
       FastLanesKernels.unpackBlock(bitWidth, packedWords, fastLanesGrid, frameOfReference);
       pos += numWords * Integer.BYTES;
