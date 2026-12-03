@@ -22,10 +22,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 
-/**
- * Tests for the PFOR planner.
- */
+/** Tests for the PFOR planner's choice of frame, width and exceptions, with the delta mode off. */
 public class PforPlannerTest {
+
+  private static PforPlanner.VectorPlan plan(int... values) {
+    return PforPlanner.chooseVectorPlanForInt(values, values.length, new int[values.length], false);
+  }
+
+  private static PforPlanner.VectorPlan plan(long... values) {
+    return PforPlanner.chooseVectorPlanForLong(values, values.length, new long[values.length], false);
+  }
 
   @Test
   public void testBitWidthForInt() {
@@ -59,139 +65,92 @@ public class PforPlannerTest {
   }
 
   @Test
-  public void testBitWidthAllIdentical() {
-    // All residuals are 0 -> bit_width=0, no exceptions
-    int[] residuals = new int[1024];
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 1024);
-    assertThat(result.bitWidth).isEqualTo(0);
-    assertThat(result.numExceptions).isEqualTo(0);
+  public void singleElementPacksAtWidthZero() {
+    PforPlanner.VectorPlan plan = plan(42);
+    assertThat(plan.frameOfReference).isEqualTo(42);
+    assertThat(plan.bitWidth).isEqualTo(0);
+    assertThat(plan.numExceptions).isEqualTo(0);
   }
 
   @Test
-  public void testBitWidthNoOutliers() {
-    // Residuals 0..255 -> all fit in 8 bits, no exceptions
-    int[] residuals = new int[256];
+  public void narrowRangePacksWithoutExceptions() {
+    int[] values = new int[256];
     for (int i = 0; i < 256; i++) {
-      residuals[i] = i;
+      values[i] = 1000 + i;
     }
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 256);
-    assertThat(result.bitWidth).isEqualTo(8);
-    assertThat(result.numExceptions).isEqualTo(0);
+    PforPlanner.VectorPlan plan = plan(values);
+    assertThat(plan.frameOfReference).isEqualTo(1000);
+    assertThat(plan.bitWidth).isEqualTo(8);
+    assertThat(plan.numExceptions).isEqualTo(0);
   }
 
+  // At width 8 the vector costs 1024 * 8 + 48 bits; packing the outlier needs 17 bits per value.
   @Test
-  public void testBitWidthSingleOutlier() {
-    // 1023 values fit in 8 bits (0..255), 1 outlier at 100000
-    // Cost at bw=8: 1024*8 + 1*48 = 8240
-    // Cost at bw=17: 1024*17 + 0 = 17408
-    // Cost at bw=0: 1020 nonzero residuals * 48 = 48960
-    int[] residuals = new int[1024];
+  public void oneHighOutlierBecomesAnException() {
+    int[] values = new int[1024];
     for (int i = 0; i < 1023; i++) {
-      residuals[i] = i % 256;
+      values[i] = i % 256;
     }
-    residuals[1023] = 100000;
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 1024);
-    assertThat(result.bitWidth).isEqualTo(8);
-    assertThat(result.numExceptions).isEqualTo(1);
+    values[1023] = 100000;
+    PforPlanner.VectorPlan plan = plan(values);
+    assertThat(plan.bitWidth).isEqualTo(8);
+    assertThat(plan.numExceptions).isEqualTo(1);
   }
 
   @Test
-  public void testBitWidthManyOutliers() {
-    // All values need 32 bits -> bit_width=32, no exceptions
-    int[] residuals = new int[100];
+  public void frameIsSubtractedBeforeTheWidthIsChosen() {
+    int[] values = new int[100];
     for (int i = 0; i < 100; i++) {
-      residuals[i] = Integer.MAX_VALUE - i;
+      values[i] = Integer.MAX_VALUE - i;
     }
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 100);
-    assertThat(result.bitWidth).isEqualTo(31);
-    assertThat(result.numExceptions).isEqualTo(0);
+    PforPlanner.VectorPlan plan = plan(values);
+    assertThat(plan.frameOfReference).isEqualTo(Integer.MAX_VALUE - 99);
+    assertThat(plan.bitWidth).isEqualTo(7);
+    assertThat(plan.numExceptions).isEqualTo(0);
   }
 
+  // Half the values above 1000: packing them all at 11 bits beats storing 50 exceptions.
   @Test
-  public void testBitWidthSingleElement() {
-    int[] residuals = {42};
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 1);
-    assertThat(result.numExceptions).isEqualTo(0);
-    assertThat(result.bitWidth >= 6).isTrue(); // 42 needs 6 bits
-  }
-
-  @Test
-  public void testBitWidthAllZeros() {
-    int[] residuals = new int[512];
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 512);
-    assertThat(result.bitWidth).isEqualTo(0);
-    assertThat(result.numExceptions).isEqualTo(0);
-  }
-
-  @Test
-  public void testBitWidthLongAllIdentical() {
-    long[] residuals = new long[1024];
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForLong(residuals, 1024);
-    assertThat(result.bitWidth).isEqualTo(0);
-    assertThat(result.numExceptions).isEqualTo(0);
-  }
-
-  @Test
-  public void testBitWidthLongNoOutliers() {
-    long[] residuals = new long[256];
-    for (int i = 0; i < 256; i++) {
-      residuals[i] = i;
-    }
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForLong(residuals, 256);
-    assertThat(result.bitWidth).isEqualTo(8);
-    assertThat(result.numExceptions).isEqualTo(0);
-  }
-
-  @Test
-  public void testBitWidthLongSingleOutlier() {
-    long[] residuals = new long[1024];
-    for (int i = 0; i < 1023; i++) {
-      residuals[i] = i % 256;
-    }
-    residuals[1023] = 10_000_000_000L;
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForLong(residuals, 1024);
-    assertThat(result.bitWidth).isEqualTo(8);
-    assertThat(result.numExceptions).isEqualTo(1);
-  }
-
-  @Test
-  public void testBitWidthLongLargeValues() {
-    long[] residuals = new long[100];
-    for (int i = 0; i < 100; i++) {
-      residuals[i] = Long.MAX_VALUE - i;
-    }
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForLong(residuals, 100);
-    assertThat(result.bitWidth).isEqualTo(63);
-    assertThat(result.numExceptions).isEqualTo(0);
-  }
-
-  @Test
-  public void testCostModelPrefersFewerExceptions() {
-    // With 50% outliers, the cost model should widen bit width rather than
-    // storing half the values as exceptions
-    int[] residuals = new int[100];
+  public void manyOutliersWidenTheWidthInstead() {
+    int[] values = new int[100];
     for (int i = 0; i < 50; i++) {
-      residuals[i] = i; // 0..49 fit in 6 bits
+      values[i] = i;
     }
     for (int i = 50; i < 100; i++) {
-      residuals[i] = 1000 + i; // need ~10 bits
+      values[i] = 1000 + i;
     }
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 100);
-    // Should choose to pack everything (10-11 bits) rather than 50 exceptions
-    assertThat(result.numExceptions).isEqualTo(0);
+    assertThat(plan(values).numExceptions).isEqualTo(0);
   }
 
   @Test
-  public void testCostModelNeverExceedsMaxBitWidth() {
-    int[] residuals = {-1}; // 0xFFFFFFFF, needs 32 bits unsigned
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForInt(residuals, 1);
-    assertThat(result.bitWidth <= 32).isTrue();
+  public void widthNeverExceedsTheValueWidth() {
+    assertThat(plan(0, -1).bitWidth).isLessThanOrEqualTo(32);
+    assertThat(plan(Integer.MIN_VALUE, Integer.MAX_VALUE).bitWidth).isLessThanOrEqualTo(32);
+    assertThat(plan(0L, -1L).bitWidth).isLessThanOrEqualTo(64);
+    assertThat(plan(Long.MIN_VALUE, Long.MAX_VALUE).bitWidth).isLessThanOrEqualTo(64);
   }
 
   @Test
-  public void testCostModelLongNeverExceedsMaxBitWidth() {
-    long[] residuals = {-1L}; // 0xFFFFFFFFFFFFFFFF, needs 64 bits unsigned
-    PforPlanner.BitWidthResult result = PforPlanner.findBitWidthForLong(residuals, 1);
-    assertThat(result.bitWidth <= 64).isTrue();
+  public void longNarrowRangePacksWithoutExceptions() {
+    long[] values = new long[256];
+    for (int i = 0; i < 256; i++) {
+      values[i] = 1_700_000_000_000L + i;
+    }
+    PforPlanner.VectorPlan plan = plan(values);
+    assertThat(plan.frameOfReference).isEqualTo(1_700_000_000_000L);
+    assertThat(plan.bitWidth).isEqualTo(8);
+    assertThat(plan.numExceptions).isEqualTo(0);
+  }
+
+  @Test
+  public void longHighOutlierBecomesAnException() {
+    long[] values = new long[1024];
+    for (int i = 0; i < 1023; i++) {
+      values[i] = i % 256;
+    }
+    values[1023] = 10_000_000_000L;
+    PforPlanner.VectorPlan plan = plan(values);
+    assertThat(plan.bitWidth).isEqualTo(8);
+    assertThat(plan.numExceptions).isEqualTo(1);
   }
 }

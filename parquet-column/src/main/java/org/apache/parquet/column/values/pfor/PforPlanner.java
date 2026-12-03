@@ -21,23 +21,19 @@ package org.apache.parquet.column.values.pfor;
 import org.apache.parquet.bytes.BytesUtils;
 
 /**
- * Core PFOR encoding/decoding logic with histogram-based cost model.
+ * Chooses how a PFOR vector is encoded. A residual is a value minus the vector's frame of
+ * reference, read as unsigned. At width {@code b} the residuals that need more than {@code b} bits
+ * become exceptions, each costing a 16-bit position plus the value at full width, so the cost is
+ * {@code numElements * b + exceptions(b) * (16 + valueBits)} and the planner keeps the cheapest
+ * {@code b}.
  *
- * <p>The cost model selects the optimal bit width by evaluating:
- * <pre>
- * total_cost(b) = num_elements * b + num_exceptions(b) * (16 + value_bits)
- * </pre>
- * where {@code value_bits} is 32 for INT32 and 64 for INT64, and
- * {@code num_exceptions(b)} is the count of residuals requiring more than {@code b} bits.
+ * <p>The frame is any lower bound on the vector, not necessarily its minimum: a value below the
+ * frame wraps to a huge residual and becomes an exception like a value above the packed window, so
+ * the window can sit where the values cluster. See {@link #searchForInt}.
  *
- * <p>The same model decides the delta mode: a vector is costed as it stands and
- * again as the differences between its successive values, and the cheaper of the
- * two wins. See {@link #chooseVectorPlanForInt}.
- *
- * <p>It also decides the frame of reference, which is any lower bound on the vector
- * rather than its minimum: a window placed where the values cluster can be narrower
- * than one anchored at an outlier below them, and the values it leaves out are patched
- * like any other exception. See {@link #searchForInt}.
+ * <p>The same model decides the delta mode: a vector is costed as it stands and again as the
+ * differences between successive values, and the cheaper one wins. See
+ * {@link #chooseVectorPlanForInt}.
  */
 final class PforPlanner {
 
@@ -45,36 +41,16 @@ final class PforPlanner {
     // Utility class
   }
 
-  /** Result of the optimal bit width search. */
-  public static final class BitWidthResult {
-    public final int bitWidth;
-    public final int numExceptions;
-    /** What the winning width costs, in bits, under the cost model above. */
-    public final long costBits;
-
-    BitWidthResult(int bitWidth, int numExceptions, long costBits) {
-      this.bitWidth = bitWidth;
-      this.numExceptions = numExceptions;
-      this.costBits = costBits;
-    }
-  }
-
-  /**
-   * How one vector is to be encoded: whether to difference it first, and the frame,
-   * width and exception count that follow from that choice.
-   *
-   * <p>The frame and start value are held as longs for both physical types; an INT32
-   * writer narrows them back to int, which is lossless because they came from ints.
-   */
-  public static final class VectorPlan {
-    public final boolean delta;
-    public final long frameOfReference;
+  /** The encoding of one vector. An INT32 writer narrows the long fields back to int losslessly. */
+  static final class VectorPlan {
+    final boolean delta;
+    final long frameOfReference;
     /** The vector's first value, meaningful only when {@link #delta} is set. */
-    public final long startValue;
+    final long startValue;
 
-    public final int bitWidth;
-    public final int numExceptions;
-    public final long costBits;
+    final int bitWidth;
+    final int numExceptions;
+    final long costBits;
 
     VectorPlan(
         boolean delta, long frameOfReference, long startValue, int bitWidth, int numExceptions, long costBits) {
@@ -87,114 +63,55 @@ final class PforPlanner {
     }
   }
 
-  // Exception cost: position(16 bits) + one full-width value.
+  private static final class BitWidthResult {
+    final int bitWidth;
+    final int numExceptions;
+    final long costBits;
+
+    BitWidthResult(int bitWidth, int numExceptions, long costBits) {
+      this.bitWidth = bitWidth;
+      this.numExceptions = numExceptions;
+      this.costBits = costBits;
+    }
+  }
+
   private static final long INT32_EXCEPTION_BITS = 16 + 32;
   private static final long INT64_EXCEPTION_BITS = 16 + 64;
 
-  /**
-   * Enough of a sample to place a distribution across the width bins, and few enough
-   * that the pass is a fraction of the one it is deciding against.
-   */
   private static final int DELTA_SAMPLE_TARGET = 128;
 
-  /** The cheapest bit width for INT32 residuals. */
-  static BitWidthResult findBitWidthForInt(int[] residuals, int numElements) {
-    int[] bitsHist = new int[33]; // 0..32
-    for (int i = 0; i < numElements; i++) {
-      bitsHist[bitWidthForInt(residuals[i])]++;
-    }
+  private static final int FRAME_SEARCH_BITS = 8;
 
-    return bestFromHistogram(bitsHist, 32, numElements, INT32_EXCEPTION_BITS);
-  }
+  private static final int FRAME_SEARCH_BUCKETS = 1 << FRAME_SEARCH_BITS;
 
-  /** The cheapest bit width for INT64 residuals. */
-  static BitWidthResult findBitWidthForLong(long[] residuals, int numElements) {
-    int[] bitsHist = new int[65]; // 0..64
-    for (int i = 0; i < numElements; i++) {
-      bitsHist[bitWidthForLong(residuals[i])]++;
-    }
-
-    return bestFromHistogram(bitsHist, 64, numElements, INT64_EXCEPTION_BITS);
-  }
-
-  /**
-   * Walk the candidate widths over a histogram of required widths and return the
-   * cheapest.
-   *
-   * <p>{@code bitsHist[b]} counts the residuals needing exactly {@code b} bits, so
-   * the residuals needing more than {@code b} -- the exceptions at that candidate --
-   * are what remains above it, and one subtraction per step keeps that count. Ties
-   * keep the narrower width, since the first candidate to reach a cost wins.
-   *
-   * @param maxBits the physical type's width, the widest candidate
-   * @param exceptionBitsPerValue what one exception costs: its position and its value
-   */
-  private static BitWidthResult bestFromHistogram(
-      int[] bitsHist, int maxBits, int numElements, long exceptionBitsPerValue) {
-    long bestCost = Long.MAX_VALUE;
-    int bestBitWidth = 0;
-    int bestExceptions = 0;
-
-    // At candidate width b, residuals needing more than b bits are exceptions.
-    // bitsRequired(0) is 0, so at b = 0 that is everything except the zeros.
-    int exceptionsAbove = numElements - bitsHist[0];
-
-    for (int b = 0; b <= maxBits; b++) {
-      long totalCost = (long) numElements * b + (long) exceptionsAbove * exceptionBitsPerValue;
-      if (totalCost < bestCost) {
-        bestCost = totalCost;
-        bestBitWidth = b;
-        bestExceptions = exceptionsAbove;
-      }
-      if (b < maxBits) {
-        exceptionsAbove -= bitsHist[b + 1];
-      }
-    }
-
-    return new BitWidthResult(bestBitWidth, bestExceptions, bestCost);
-  }
-
-  /**
-   * Decide how to encode one INT32 vector: as it stands, or as its differences.
-   *
-   * <p>Both transforms are costed with the same model and the cheaper one wins, so the
-   * mode is a per-vector decision rather than a per-column one. It has to be: a column
-   * is rarely all one shape, and differencing costs bits on any stretch whose successive
-   * values are not close.
-   *
-   * @param values the vector
-   * @param numElements element count, greater than 0
-   * @param deltaScratch scratch for numElements differences. On return it holds the
-   *     differences if the plan chose the delta mode, and is clobbered either way.
-   * @param deltaEnabled whether the delta mode may be chosen at all
-   */
-  public static VectorPlan chooseVectorPlanForInt(
-      int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled) {
+  /** See {@link #chooseVectorPlanForInt(int[], int, int[], boolean, boolean)}. */
+  static VectorPlan chooseVectorPlanForInt(int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled) {
     return chooseVectorPlanForInt(values, numElements, deltaScratch, deltaEnabled, false);
   }
 
   /**
-   * As above, and with {@code forceDelta} the delta mode is taken whatever it costs. That writes
-   * an ordinary delta vector any reader decodes; it exists to exercise and measure the mode.
+   * Decides how to encode one INT32 vector: as it stands, or as its differences.
+   *
+   * @param values the vector
+   * @param numElements element count, greater than 0
+   * @param deltaScratch scratch for {@code numElements} differences; holds them on return if the
+   *     plan chose the delta mode, and is clobbered either way
+   * @param deltaEnabled whether the delta mode may be chosen at all
+   * @param forceDelta take the delta mode whatever it costs
    */
   static VectorPlan chooseVectorPlanForInt(
       int[] values, int numElements, int[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {
     VectorPlan raw = searchForInt(values, numElements);
-
-    // One element has no difference to take, and a vector that costs nothing cannot be improved
-    // on. Width 0 alone is not enough: its exceptions can cost more than a delta vector.
+    // One element has no difference to take, and a zero-cost plan cannot be improved on.
     if (!deltaEnabled || (!forceDelta && (numElements < 2 || raw.costBits == 0))) {
       return raw;
     }
 
-    // A delta vector carries its own first value, so it starts one full-width value
-    // behind whatever its differences pack to.
+    // A delta vector also stores its first value at full width.
     final long startValueBits = 32;
 
-    // Decline the mode early when a sampled estimate cannot beat the plain plan. That
-    // skips the pass that writes the differences out and the search over them. The
-    // estimate is loose, so it declines only where the two modes are more than a
-    // sampling error apart, which is where the choice matters least.
+    // A sampled estimate skips computing the differences when the estimate is not below the plain
+    // cost. It can err in either direction near the boundary.
     if (!forceDelta && estimateDeltaCostBitsForInt(values, numElements) + startValueBits >= raw.costBits) {
       return raw;
     }
@@ -208,17 +125,16 @@ final class PforPlanner {
     return new VectorPlan(true, delta.frameOfReference, values[0], delta.bitWidth, delta.numExceptions, deltaCost);
   }
 
-  /** Decide how to encode one INT64 vector. See {@link #chooseVectorPlanForInt}. */
-  public static VectorPlan chooseVectorPlanForLong(
+  /** See {@link #chooseVectorPlanForLong(long[], int, long[], boolean, boolean)}. */
+  static VectorPlan chooseVectorPlanForLong(
       long[] values, int numElements, long[] deltaScratch, boolean deltaEnabled) {
     return chooseVectorPlanForLong(values, numElements, deltaScratch, deltaEnabled, false);
   }
 
-  /** As above, with {@code forceDelta} as in {@link #chooseVectorPlanForInt}. */
+  /** Decides how to encode one INT64 vector. See {@link #chooseVectorPlanForInt}. */
   static VectorPlan chooseVectorPlanForLong(
       long[] values, int numElements, long[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {
     VectorPlan raw = searchForLong(values, numElements);
-
     if (!deltaEnabled || (!forceDelta && (numElements < 2 || raw.costBits == 0))) {
       return raw;
     }
@@ -238,45 +154,10 @@ final class PforPlanner {
   }
 
   /**
-   * Bucket count the frame search works at, as a shift and as a count. 256 buckets keep
-   * the window scan in {@link #scanFrameWindow} at about two passes' worth of work over a
-   * 1024-value vector.
-   */
-  private static final int FRAME_SEARCH_BITS = 8;
-
-  private static final int FRAME_SEARCH_BUCKETS = 1 << FRAME_SEARCH_BITS;
-
-  /** A run of frame search buckets: the offsets in {@code [start << shift, end << shift)}. */
-  private static final class FrameWindow {
-    final int start;
-    final int end;
-
-    FrameWindow(int start, int end) {
-      this.start = start;
-      this.end = end;
-    }
-  }
-
-  /**
-   * Choose a frame of reference for an INT32 vector and the width that suits it.
-   *
-   * <p>With the minimum as the frame every exception is an overshoot: one value far below
-   * the cluster drags the packed window down with it and nothing can patch it back. Any
-   * lower bound is a valid frame, so the window can sit where the values are and patch on
-   * both sides. A value below the frame wraps, in the modular subtraction the writer
-   * already does, to a huge offset that fails the same unsigned width test as a value
-   * above the window, so it becomes an exception and is patched back with its unreduced
-   * value. There is no sign or direction to track.
-   *
-   * <p>The wire format does not change: the frame field holds a full-width value and a
-   * reader only adds it, so any PFOR reader reads these pages.
-   *
-   * <p>The search is approximate. An exact answer needs the values sorted; instead the
-   * range is bucketed with a shift and for each candidate width a window is slid over
-   * the bucket counts. Only whole buckets count as covered, so the exception estimate is
-   * an upper bound, never optimistic. The minimum as a frame is always among the
-   * candidates and it alone is costed from a real histogram, so the search can never do
-   * worse than the width search alone would have.
+   * Chooses a frame and width for an INT32 vector. The range is bucketed and, for each candidate
+   * width, a window slides over the bucket counts. Only whole buckets count as covered, so a
+   * window's exception count is an upper bound. The window's frame is costed exactly and competes
+   * with the minimum, so the result never costs more than the minimum frame.
    */
   private static VectorPlan searchForInt(int[] source, int numElements) {
     int min = source[0];
@@ -289,22 +170,15 @@ final class PforPlanner {
       }
     }
 
-    // The range is an unsigned quantity even though its ends are signed: it spans the
-    // whole type when they sit at the extremes, and the subtraction wraps to say so.
+    // Unsigned: the range spans the whole type when the ends sit at the extremes.
     int range = max - min;
     if (range == 0) {
-      // A constant vector needs no search. The early exit also avoids the histogram
-      // pass, where a run of equal values sends every element to one bin and the
-      // read-modify-write serializes.
       return new VectorPlan(false, min, 0, 0, 0, 0);
     }
 
     int rangeBits = bitWidthForInt(range);
     int shift = rangeBits > FRAME_SEARCH_BITS ? rangeBits - FRAME_SEARCH_BITS : 0;
 
-    // One walk serves both halves of the search: the width histogram costs the minimum
-    // as a frame, the bucket counts cost every other frame. They are gathered together
-    // because each needs the same offset.
     int[] bitsHist = new int[33];
     int[] counts = new int[FRAME_SEARCH_BUCKETS + 1];
     for (int i = 0; i < numElements; i++) {
@@ -313,9 +187,7 @@ final class PforPlanner {
       counts[offset >>> shift]++;
     }
 
-    // Candidate 0 is the minimum, costed from an exact histogram, so the search never
-    // does worse than taking the minimum.
-    BitWidthResult best = bestFromHistogram(bitsHist, 32, numElements, INT32_EXCEPTION_BITS);
+    BitWidthResult best = cheapestWidth(bitsHist, 32, numElements, INT32_EXCEPTION_BITS);
     VectorPlan minPlan = new VectorPlan(false, min, 0, best.bitWidth, best.numExceptions, best.costBits);
 
     int numBuckets = (range >>> shift) + 1;
@@ -325,19 +197,10 @@ final class PforPlanner {
       return minPlan;
     }
 
-    // Lower the frame from the boundary of the winning window onto the smallest value the
-    // window covers. Bucket boundaries stand 2^shift apart, which on a wide column is
-    // thousands, and a cluster sitting just above one would otherwise pay those bits for
-    // nothing.
-    //
-    // A walk of its own, rather than per-bucket minima kept by the pass above: tracking
-    // them there costs every vector a compare and a store per element, including the
-    // vectors where the scan finds nothing and the minima are thrown away. Here only a
-    // vector whose search has already won pays, and it pays one traversal.
+    // Lower the frame from the window's bucket boundary onto the smallest value the window covers.
+    // A window that reaches the last bucket has no upper edge: that edge would be one past the
+    // range whenever the offsets span the whole type.
     int windowLo = window.start << shift;
-    // A window reaching the last bucket has no upper edge to test against: that edge
-    // would be numBuckets << shift, one past the range whenever the offsets span the
-    // whole type.
     boolean boundedAbove = window.end < numBuckets;
     int windowHi = boundedAbove ? window.end << shift : 0;
 
@@ -358,17 +221,14 @@ final class PforPlanner {
       return minPlan;
     }
 
-    // Cost the winning frame exactly; this pass decides the width and the exception
-    // count. The scan works at bucket granularity and so cannot see a window narrower
-    // than one bucket, which is often where the best answer is: a sawtooth spanning 12
-    // bits has buckets 16 wide, and no scan over them resolves the 0-bit window its few
-    // patches leave behind.
+    // The scan cannot see a window narrower than one bucket, so the width and exception count
+    // come from an exact histogram at the frame it found.
     int scanFrame = min + frameOffset;
     int[] exactHist = new int[33];
     for (int i = 0; i < numElements; i++) {
       exactHist[bitWidthForInt(source[i] - scanFrame)]++;
     }
-    BitWidthResult exact = bestFromHistogram(exactHist, 32, numElements, INT32_EXCEPTION_BITS);
+    BitWidthResult exact = cheapestWidth(exactHist, 32, numElements, INT32_EXCEPTION_BITS);
     if (exact.costBits >= best.costBits) {
       return minPlan;
     }
@@ -403,7 +263,7 @@ final class PforPlanner {
       counts[(int) (offset >>> shift)]++;
     }
 
-    BitWidthResult best = bestFromHistogram(bitsHist, 64, numElements, INT64_EXCEPTION_BITS);
+    BitWidthResult best = cheapestWidth(bitsHist, 64, numElements, INT64_EXCEPTION_BITS);
     VectorPlan minPlan = new VectorPlan(false, min, 0, best.bitWidth, best.numExceptions, best.costBits);
     int numBuckets = (int) (range >>> shift) + 1;
     FrameWindow window =
@@ -438,33 +298,29 @@ final class PforPlanner {
     for (int i = 0; i < numElements; i++) {
       exactHist[bitWidthForLong(source[i] - scanFrame)]++;
     }
-    BitWidthResult exact = bestFromHistogram(exactHist, 64, numElements, INT64_EXCEPTION_BITS);
+    BitWidthResult exact = cheapestWidth(exactHist, 64, numElements, INT64_EXCEPTION_BITS);
     if (exact.costBits >= best.costBits) {
       return minPlan;
     }
     return new VectorPlan(false, scanFrame, 0, exact.bitWidth, exact.numExceptions, exact.costBits);
   }
 
+  /** A run of frame search buckets: the offsets in {@code [start << shift, end << shift)}. */
+  private static final class FrameWindow {
+    final int start;
+    final int end;
+
+    FrameWindow(int start, int end) {
+      this.start = start;
+      this.end = end;
+    }
+  }
+
   /**
-   * Slide a window of {@code 2^w} offsets over the bucket counts, for each candidate
-   * width in turn, and return where it costs least.
-   *
-   * <p>Widths below the bucket size cannot be resolved at this granularity, and once one
-   * window spans every bucket there are no exceptions left to remove, so only the
-   * {@link #FRAME_SEARCH_BITS} or so widths in between are scanned: fixed work, and none
-   * of it touching the data again.
-   *
-   * <p>What comes out is a frame, not a width. Only whole buckets count as covered, so
-   * {@code w} here is an upper bound on the width the frame really needs and the
-   * exception count an upper bound too; the caller's exact pass is what turns the frame
-   * into a plan.
-   *
-   * @param incumbentCost the cost to beat, so a window only registers if it beats the
-   *     minimum as a frame. That skips the rest of the search entirely on a column the
-   *     frame cannot help, which is most of them, and it errs in the conservative
-   *     direction: the scan over-counts exceptions, so it can decline a frame whose exact
-   *     cost would have won, but it cannot accept one that loses.
-   * @return the winning window, or null if none beat {@code incumbentCost}
+   * Slides a window of {@code 2^w} offsets over the bucket counts for each width {@code w} from the
+   * bucket size up. Returns the cheapest window costing less than {@code costToBeat}, or null.
+   * Covered counts are whole buckets, so the window's cost is an upper bound: the scan can miss a
+   * cheaper frame but never returns a costlier one.
    */
   private static FrameWindow scanFrameWindow(
       int[] counts,
@@ -483,10 +339,7 @@ final class PforPlanner {
     int bestEnd = 0;
     long bestCost = costToBeat;
     for (int w = shift; w <= maxBits; w++) {
-      // Buckets that fit under a width of w. The exponent stays small -- there are at
-      // most FRAME_SEARCH_BUCKETS buckets, so the loop leaves as soon as w - shift
-      // reaches FRAME_SEARCH_BITS -- but it is clamped rather than shifted, because a
-      // shift count of 64 or more is not a shift at all in Java.
+      // Buckets under a width of w, clamped because a shift by 64 or more is not a shift in Java.
       int k = (w - shift) >= FRAME_SEARCH_BITS ? numBuckets : (int) Math.min(1L << (w - shift), numBuckets);
       for (int s = 0; s < numBuckets; s++) {
         int end = Math.min(s + k, numBuckets);
@@ -507,20 +360,35 @@ final class PforPlanner {
   }
 
   /**
-   * Fill {@code deltas} with the backward differences of {@code values}.
-   *
-   * <p>{@code deltas[0]} is 0: the first value travels in the plan's start value, and
-   * giving slot 0 a real difference would mean either a shorter packed run or a value
-   * that is not a difference sitting in the width histogram. Zero costs the bit width
-   * and distorts nothing.
-   *
-   * <p>The subtraction wraps, which is what makes the round trip exact for a column
-   * that spans the type's range; the reader's prefix sum wraps the same way. A vector
-   * with negative differences needs nothing special: the frame is a lower bound on the
-   * differences, so subtracting it leaves residuals the packed width can hold, the same
-   * mechanism a plain vector uses for negative values.
+   * Returns the cheapest width for a histogram in which {@code bitsHist[b]} counts the residuals
+   * that need exactly {@code b} bits. Ties keep the narrower width.
    */
-  public static void computeDeltasForInt(int[] values, int numElements, int[] deltas) {
+  private static BitWidthResult cheapestWidth(
+      int[] bitsHist, int maxBits, int numElements, long exceptionBitsPerValue) {
+    long bestCost = Long.MAX_VALUE;
+    int bestBitWidth = 0;
+    int bestExceptions = 0;
+    int exceptionsAbove = numElements - bitsHist[0];
+    for (int b = 0; b <= maxBits; b++) {
+      long cost = (long) numElements * b + (long) exceptionsAbove * exceptionBitsPerValue;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestBitWidth = b;
+        bestExceptions = exceptionsAbove;
+      }
+      if (b < maxBits) {
+        exceptionsAbove -= bitsHist[b + 1];
+      }
+    }
+    return new BitWidthResult(bestBitWidth, bestExceptions, bestCost);
+  }
+
+  /**
+   * Fills {@code deltas} with the differences between successive values. {@code deltas[0]} is 0,
+   * because the first value travels in the plan's start value. The subtraction wraps, and the
+   * reader's prefix sum wraps the same way, so the round trip is exact across the type's range.
+   */
+  private static void computeDeltasForInt(int[] values, int numElements, int[] deltas) {
     deltas[0] = 0;
     for (int i = 1; i < numElements; i++) {
       deltas[i] = values[i] - values[i - 1];
@@ -528,7 +396,7 @@ final class PforPlanner {
   }
 
   /** See {@link #computeDeltasForInt}. */
-  public static void computeDeltasForLong(long[] values, int numElements, long[] deltas) {
+  private static void computeDeltasForLong(long[] values, int numElements, long[] deltas) {
     deltas[0] = 0;
     for (int i = 1; i < numElements; i++) {
       deltas[i] = values[i] - values[i - 1];
@@ -536,25 +404,12 @@ final class PforPlanner {
   }
 
   /**
-   * Estimate what packing the differences of an INT32 vector would cost, in bits.
-   *
-   * <p>The full decision needs the differences written out and searched, which is most
-   * of what encoding a vector costs. This reaches an answer good enough to decline the
-   * mode from a strided sample, without writing anything.
-   *
-   * <p>The sample is of widths, not of a span. A gate on the span of the differences
-   * would decline a sawtooth, which is a tight cluster of small positive differences
-   * with a handful of large negative ones: its span is as wide as its raw span while
-   * its cost is a fraction of it. Feeding widths to the same cost model the search
-   * uses keeps that shape, because the model can trade a wide bin against a patch.
-   *
-   * <p>Zigzagging is what lets a histogram stand in for a frame search that has not
-   * run. Differences in [-k, k] zigzag into [0, 2k], and a frame at -k maps them onto
-   * the same [0, 2k], so for a range that straddles zero evenly the estimated width is
-   * the width the search would find. Where the range leans one way the estimate runs a
-   * bit or two wide.
+   * Estimates what packing the differences of an INT32 vector would cost, in bits, from a strided
+   * sample of their widths. The differences are zigzagged, which for a range that straddles zero
+   * evenly gives the width a frame at its lower end would. For a range that does not contain zero
+   * the estimate overstates the width, for example a constant step.
    */
-  static long estimateDeltaCostBitsForInt(int[] values, int numElements) {
+  private static long estimateDeltaCostBitsForInt(int[] values, int numElements) {
     int stride = Math.max(1, numElements / DELTA_SAMPLE_TARGET);
     int[] bitsHist = new int[33];
     int sampled = 0;
@@ -565,16 +420,13 @@ final class PforPlanner {
     if (sampled == 0) {
       return 0;
     }
-
-    long sampleCost = bestFromHistogram(bitsHist, 32, sampled, INT32_EXCEPTION_BITS).costBits;
-    // Scale to the whole vector. Both terms of the model are per element -- a width
-    // costs its bits every element, an exception costs its slot every time it occurs --
-    // so the sample cost scales with the count.
+    // Both terms of the model are per element, so the sample cost scales with the count.
+    long sampleCost = cheapestWidth(bitsHist, 32, sampled, INT32_EXCEPTION_BITS).costBits;
     return sampleCost * numElements / sampled;
   }
 
   /** See {@link #estimateDeltaCostBitsForInt}. */
-  static long estimateDeltaCostBitsForLong(long[] values, int numElements) {
+  private static long estimateDeltaCostBitsForLong(long[] values, int numElements) {
     int stride = Math.max(1, numElements / DELTA_SAMPLE_TARGET);
     int[] bitsHist = new int[65];
     int sampled = 0;
@@ -585,28 +437,27 @@ final class PforPlanner {
     if (sampled == 0) {
       return 0;
     }
-
-    long sampleCost = bestFromHistogram(bitsHist, 64, sampled, INT64_EXCEPTION_BITS).costBits;
+    long sampleCost = cheapestWidth(bitsHist, 64, sampled, INT64_EXCEPTION_BITS).costBits;
     return sampleCost * numElements / sampled;
   }
 
   /** Maps a signed value onto an unsigned one of about the same magnitude. */
-  static int zigZagInt(int value) {
+  private static int zigZagInt(int value) {
     return (value << 1) ^ (value >> 31);
   }
 
   /** See {@link #zigZagInt}. */
-  static long zigZagLong(long value) {
+  private static long zigZagLong(long value) {
     return (value << 1) ^ (value >> 63);
   }
 
   /** The number of bits an unsigned int needs; 0 for 0. */
-  public static int bitWidthForInt(int value) {
+  static int bitWidthForInt(int value) {
     return BytesUtils.getWidthFromMaxInt(value);
   }
 
   /** The number of bits an unsigned long needs; 0 for 0. */
-  public static int bitWidthForLong(long value) {
+  static int bitWidthForLong(long value) {
     return BytesUtils.getWidthFromMaxLong(value);
   }
 }
