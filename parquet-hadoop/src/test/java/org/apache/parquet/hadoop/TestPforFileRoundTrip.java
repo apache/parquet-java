@@ -28,7 +28,11 @@ import java.util.Random;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.page.DataPage;
+import org.apache.parquet.column.page.DataPageV1;
+import org.apache.parquet.column.page.DataPageV2;
 import org.apache.parquet.column.page.PageReadStore;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroup;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
@@ -68,19 +72,25 @@ public class TestPforFileRoundTrip {
 
   @Test
   public void roundTripsThroughV1Pages() throws IOException {
-    writeAndCheck(WriterVersion.PARQUET_1_0);
+    writeAndCheck(WriterVersion.PARQUET_1_0, PforConfig.DeltaMode.SEQUENTIAL);
   }
 
   @Test
   public void roundTripsThroughV2Pages() throws IOException {
-    writeAndCheck(WriterVersion.PARQUET_2_0);
+    writeAndCheck(WriterVersion.PARQUET_2_0, PforConfig.DeltaMode.SEQUENTIAL);
+  }
+
+  @Test
+  public void fastLanesDeltaReachesTheBytes() throws IOException {
+    writeAndCheck(WriterVersion.PARQUET_1_0, PforConfig.DeltaMode.FASTLANES);
+    writeAndCheck(WriterVersion.PARQUET_2_0, PforConfig.DeltaMode.FASTLANES);
   }
 
   private static boolean isNull(int row) {
     return row % 7 == 3;
   }
 
-  private void writeAndCheck(WriterVersion version) throws IOException {
+  private void writeAndCheck(WriterVersion version, PforConfig.DeltaMode deltaMode) throws IOException {
     Random random = new Random(42);
     int[] ints = new int[ROWS];
     long[] longs = new long[ROWS];
@@ -96,13 +106,15 @@ public class TestPforFileRoundTrip {
       nullableLongs[i] = i % 197 == 0 ? Long.MIN_VALUE + i : random.nextInt(100);
     }
 
-    Path file = temp.resolve("pfor_" + version.name().toLowerCase() + ".parquet");
+    boolean fastLanes = deltaMode == PforConfig.DeltaMode.FASTLANES;
+    Path file = temp.resolve(
+        "pfor_" + version.name().toLowerCase() + (fastLanes ? "_fastlanes" : "") + ".parquet");
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
         .withType(SCHEMA)
         .withCompressionCodec(CompressionCodecName.UNCOMPRESSED)
         .withWriterVersion(version)
         .withDictionaryEncoding(false)
-        .withPfor()
+        .withPfor(new PforConfig(deltaMode))
         .withConf(new Configuration())
         .build()) {
       for (int i = 0; i < ROWS; i++) {
@@ -136,6 +148,20 @@ public class TestPforFileRoundTrip {
           rows.add(recordReader.read());
         }
       }
+    }
+
+    // The required column carries no levels, so its first data page starts with the PFOR header,
+    // whose first byte is the packing mode (0 = sequential, 1 = FastLanes).
+    try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(file))) {
+      DataPage page = reader.readNextRowGroup()
+          .getPageReader(SCHEMA.getColumns().get(0))
+          .readPage();
+      byte[] data = page instanceof DataPageV2
+          ? ((DataPageV2) page).getData().toByteArray()
+          : ((DataPageV1) page).getBytes().toByteArray();
+      assertThat((int) data[0])
+          .as("packing mode at " + version)
+          .isEqualTo(fastLanes ? 1 : 0);
     }
 
     assertThat(rows).hasSize(ROWS);

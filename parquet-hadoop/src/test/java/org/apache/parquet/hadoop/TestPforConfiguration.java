@@ -90,6 +90,9 @@ public class TestPforConfiguration {
     conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "DISABLED");
     assertThat(ParquetOutputFormat.getPforDeltaMode(conf)).isEqualTo(PforConfig.DeltaMode.DISABLED);
 
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "fastlanes");
+    assertThat(ParquetOutputFormat.getPforDeltaMode(conf)).isEqualTo(PforConfig.DeltaMode.FASTLANES);
+
     conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "bogus");
     assertThatThrownBy(() -> ParquetOutputFormat.getPforDeltaMode(conf))
         .isInstanceOf(IllegalArgumentException.class)
