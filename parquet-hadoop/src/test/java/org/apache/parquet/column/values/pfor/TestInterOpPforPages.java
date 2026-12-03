@@ -40,7 +40,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 public class TestInterOpPforPages {
 
-  private static final String CHANGESET = "e1aa31c";
+  private static final String CHANGESET = "e9a5acd";
   private static final String SUBDIR = "data/pfor";
 
   private static final String[] COLUMNS = {
@@ -89,7 +89,10 @@ public class TestInterOpPforPages {
     RAW("raw", PforConfig.DeltaMode.DISABLED, false),
     AUTO("auto", PforConfig.DeltaMode.SEQUENTIAL, false),
     // Every vector a delta vector, whatever it costs, so the delta path runs on every column.
-    SEQ("seq", PforConfig.DeltaMode.SEQUENTIAL, true);
+    SEQ("seq", PforConfig.DeltaMode.SEQUENTIAL, true),
+    // Packing mode 1 is defined for INT32 only, so these families have no INT64 pages.
+    FL("fl", PforConfig.DeltaMode.FASTLANES, true),
+    FL_AUTO("flauto", PforConfig.DeltaMode.FASTLANES, false);
 
     final String suffix;
     final PforConfig config;
@@ -153,7 +156,9 @@ public class TestInterOpPforPages {
   public void goldenPagesRoundTripByteForByte(PageFamily family) throws IOException {
     for (String column : COLUMNS) {
       checkInt32(column, family, true);
-      checkInt64(column, family, true);
+      if (family.config.getDeltaMode() != PforConfig.DeltaMode.FASTLANES) {
+        checkInt64(column, family, true);
+      }
     }
   }
 
