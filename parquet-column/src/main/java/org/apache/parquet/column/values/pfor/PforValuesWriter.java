@@ -205,10 +205,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
       this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
     }
 
-    IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
-      this(initialCapacity, pageSize, allocator, vectorSize, true);
-    }
-
     IntPforValuesWriter(
         int initialCapacity,
         int pageSize,
@@ -323,10 +319,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
     public LongPforValuesWriter(
         int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
       this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
-    }
-
-    LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
-      this(initialCapacity, pageSize, allocator, vectorSize, true);
     }
 
     LongPforValuesWriter(

@@ -18,10 +18,12 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import static org.apache.parquet.column.values.pfor.PforTestPages.bitWidthByte;
 import static org.apache.parquet.column.values.pfor.PforTestPages.intPage;
 import static org.apache.parquet.column.values.pfor.PforTestPages.intReader;
 import static org.apache.parquet.column.values.pfor.PforTestPages.longPage;
 import static org.apache.parquet.column.values.pfor.PforTestPages.longReader;
+import static org.apache.parquet.column.values.pfor.PforTestPages.numExceptions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -95,13 +97,9 @@ public class PforAdversarialTest {
   // Offset of the first stored exception position: past the vector info and the
   // packed residuals, whose length depends on the width the writer chose.
   private static int exceptionPositionOffset(byte[] page, int vectorInfoSize) {
-    int bitWidth = page[bitWidthOffset(vectorInfoSize)] & 0xFF;
+    int bitWidth = bitWidthByte(page, 0, vectorInfoSize);
     int packedBytes = (OUTLIER_VECTOR_LEN * bitWidth + 7) / 8;
     return VECTOR_START + vectorInfoSize + packedBytes;
-  }
-
-  private static int shortLE(byte[] page, int pos) {
-    return (page[pos] & 0xFF) | ((page[pos + 1] & 0xFF) << 8);
   }
 
   private static byte[] putShortLE(byte[] original, int pos, int value) {
@@ -257,10 +255,10 @@ public class PforAdversarialTest {
   public void exceptionPositionsApplyInStoredOrder() throws Exception {
     int[] values = {100, 101, 102, 50000, 104, 105, 106, 107, 108, 60000, 110, 111};
     byte[] page = intPage(16, values);
-    assertThat(shortLE(page, numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)))
+    assertThat(numExceptions(page, 0, PforConstants.INT32_VECTOR_INFO_SIZE))
         .as("exceptions")
         .isEqualTo(2);
-    int width = page[bitWidthOffset(PforConstants.INT32_VECTOR_INFO_SIZE)] & 0xFF;
+    int width = bitWidthByte(page, 0, PforConstants.INT32_VECTOR_INFO_SIZE);
     int at = VECTOR_START + PforConstants.INT32_VECTOR_INFO_SIZE + (values.length * width + 7) / 8;
 
     byte[] decreasing = putShortLE(putShortLE(page, at, 9), at + 2, 3);
@@ -333,10 +331,10 @@ public class PforAdversarialTest {
 
   @Test
   public void outlierPagesCarryAnException() throws Exception {
-    assertThat(shortLE(outlierIntPage(), numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)))
+    assertThat(numExceptions(outlierIntPage(), 0, PforConstants.INT32_VECTOR_INFO_SIZE))
         .as("int outlier exceptions")
         .isPositive();
-    assertThat(shortLE(outlierLongPage(), numExceptionsOffset(PforConstants.INT64_VECTOR_INFO_SIZE)))
+    assertThat(numExceptions(outlierLongPage(), 0, PforConstants.INT64_VECTOR_INFO_SIZE))
         .as("long outlier exceptions")
         .isPositive();
   }
@@ -409,7 +407,7 @@ public class PforAdversarialTest {
   // The tests that corrupt a delta vector only mean something if the writer chose the
   // mode in the first place.
   private static byte[] requireDeltaVector(byte[] page, int vectorInfoSize) {
-    assertThat(page[bitWidthOffset(vectorInfoSize)] & PforConstants.DELTA_FLAG)
+    assertThat(bitWidthByte(page, 0, vectorInfoSize) & PforConstants.DELTA_FLAG)
         .as("delta flag")
         .isNotZero();
     return page;
@@ -417,7 +415,7 @@ public class PforAdversarialTest {
 
   // Past the vector info, the start value, and the packed residuals.
   private static int deltaExceptionPositionOffset(byte[] page, int vectorInfoSize) {
-    int bitWidth = page[bitWidthOffset(vectorInfoSize)] & PforConstants.BIT_WIDTH_MASK;
+    int bitWidth = bitWidthByte(page, 0, vectorInfoSize) & PforConstants.BIT_WIDTH_MASK;
     int packedBytes = (DELTA_VECTOR_LEN * bitWidth + 7) / 8;
     return VECTOR_START + vectorInfoSize + Integer.BYTES + packedBytes;
   }
@@ -462,7 +460,7 @@ public class PforAdversarialTest {
   @Test
   public void rejectsExceptionPositionPastEndOfDeltaVector() throws Exception {
     byte[] page = deltaOutlierIntPage();
-    assertThat(shortLE(page, numExceptionsOffset(PforConstants.INT32_VECTOR_INFO_SIZE)))
+    assertThat(numExceptions(page, 0, PforConstants.INT32_VECTOR_INFO_SIZE))
         .as("exceptions")
         .isPositive();
     int at = deltaExceptionPositionOffset(page, PforConstants.INT32_VECTOR_INFO_SIZE);

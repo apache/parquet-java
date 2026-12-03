@@ -265,6 +265,43 @@ public class TestParquetProperties {
   }
 
   @Test
+  public void pforDelta_isOnByDefault() {
+    // Leaving it on cannot make a page larger, because the writer keeps whichever mode costs fewer
+    // bits.
+    assertThat(ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED).isTrue();
+    assertThat(ParquetProperties.builder().build().isPforDeltaEnabled(colB)).isTrue();
+  }
+
+  @Test
+  public void pforDelta_isSetGloballyAndOverriddenPerColumn() {
+    assertThat(ParquetProperties.builder()
+            .withPforDeltaEncoding(false)
+            .build()
+            .isPforDeltaEnabled(colB))
+        .isFalse();
+    assertThat(ParquetProperties.builder()
+            .withPforDeltaEncoding("col_b", false)
+            .build()
+            .isPforDeltaEnabled(colB))
+        .isFalse();
+    assertThat(ParquetProperties.builder()
+            .withPforDeltaEncoding(false)
+            .withPforDeltaEncoding("col_b", true)
+            .build()
+            .isPforDeltaEnabled(colB))
+        .isTrue();
+  }
+
+  @Test
+  public void copyBuilder_preservesPforDelta() {
+    ParquetProperties original =
+        ParquetProperties.builder().withPforDeltaEncoding(false).build();
+
+    assertThat(ParquetProperties.copy(original).build().isPforDeltaEnabled(colB))
+        .isFalse();
+  }
+
+  @Test
   public void copyBuilder_preservesAlp() {
     ParquetProperties original = ParquetProperties.builder()
         .withAlp("col_c", new AlpConfig(2048))

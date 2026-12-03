@@ -22,7 +22,7 @@ import static org.apache.parquet.column.values.pfor.PforConstants.BIT_WIDTH_MASK
 import static org.apache.parquet.column.values.pfor.PforConstants.DELTA_FLAG;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT32_VECTOR_INFO_SIZE;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT64_VECTOR_INFO_SIZE;
-import static org.apache.parquet.column.values.pfor.PforConstants.PFOR_HEADER_SIZE;
+import static org.apache.parquet.column.values.pfor.PforTestPages.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
@@ -30,14 +30,16 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Random;
 import org.apache.parquet.bytes.ByteBufferInputStream;
-import org.apache.parquet.bytes.BytesInput;
 import org.apache.parquet.bytes.DirectByteBufferAllocator;
 import org.apache.parquet.column.ColumnDescriptor;
+import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.values.ValuesWriter;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for the PFOR delta mode: the writer's per-vector choice between packing the values and
@@ -45,107 +47,6 @@ import org.junit.jupiter.api.Test;
  * and on the start value, as well as on round trips.
  */
 public class PforDeltaModeTest {
-
-  // Page building and reading
-
-  private static byte[] intPage(int[] values, int vectorSize, boolean deltaEnabled) throws Exception {
-    PforValuesWriter.IntPforValuesWriter writer = null;
-    try {
-      int cap = Math.max(1024, values.length * 8);
-      writer = new PforValuesWriter.IntPforValuesWriter(
-          cap, cap, new DirectByteBufferAllocator(), vectorSize, deltaEnabled);
-      for (int v : values) {
-        writer.writeInteger(v);
-      }
-      return toBytes(writer.getBytes());
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
-    }
-  }
-
-  private static byte[] longPage(long[] values, int vectorSize, boolean deltaEnabled) throws Exception {
-    PforValuesWriter.LongPforValuesWriter writer = null;
-    try {
-      int cap = Math.max(1024, values.length * 16);
-      writer = new PforValuesWriter.LongPforValuesWriter(
-          cap, cap, new DirectByteBufferAllocator(), vectorSize, deltaEnabled);
-      for (long v : values) {
-        writer.writeLong(v);
-      }
-      return toBytes(writer.getBytes());
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
-    }
-  }
-
-  private static byte[] toBytes(BytesInput bytes) throws Exception {
-    ByteBuffer bb = bytes.toByteBuffer();
-    byte[] out = new byte[bb.remaining()];
-    bb.duplicate().get(out);
-    return out;
-  }
-
-  private static int[] decodeInts(byte[] page, int count) throws Exception {
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(count, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    int[] out = new int[count];
-    for (int i = 0; i < count; i++) {
-      out[i] = reader.readInteger();
-    }
-    return out;
-  }
-
-  private static long[] decodeLongs(byte[] page, int count) throws Exception {
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(count, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    long[] out = new long[count];
-    for (int i = 0; i < count; i++) {
-      out[i] = reader.readLong();
-    }
-    return out;
-  }
-
-  private static void assertIntRoundTrip(int[] values, int vectorSize, boolean deltaEnabled) throws Exception {
-    int[] decoded = decodeInts(intPage(values, vectorSize, deltaEnabled), values.length);
-    for (int i = 0; i < values.length; i++) {
-      assertThat(decoded[i]).as("value at " + i).isEqualTo(values[i]);
-    }
-  }
-
-  private static void assertLongRoundTrip(long[] values, int vectorSize, boolean deltaEnabled) throws Exception {
-    long[] decoded = decodeLongs(longPage(values, vectorSize, deltaEnabled), values.length);
-    for (int i = 0; i < values.length; i++) {
-      assertThat(decoded[i]).as("value at " + i).isEqualTo(values[i]);
-    }
-  }
-
-  // Wire inspection. Offsets in the page are relative to the start of the offset
-  // array, which begins right after the fixed header.
-
-  private static int intLE(byte[] page, int pos) {
-    return (page[pos] & 0xFF)
-        | ((page[pos + 1] & 0xFF) << 8)
-        | ((page[pos + 2] & 0xFF) << 16)
-        | ((page[pos + 3] & 0xFF) << 24);
-  }
-
-  private static long longLE(byte[] page, int pos) {
-    return (intLE(page, pos) & 0xFFFFFFFFL) | ((long) intLE(page, pos + 4) << 32);
-  }
-
-  private static int vectorPos(byte[] page, int vectorIdx) {
-    return PFOR_HEADER_SIZE + intLE(page, PFOR_HEADER_SIZE + vectorIdx * Integer.BYTES);
-  }
-
-  private static int bitWidthByte(byte[] page, int vectorIdx, int vectorInfoSize) {
-    return page[vectorPos(page, vectorIdx) + vectorInfoSize - 3] & 0xFF;
-  }
 
   private static boolean intDeltaFlag(byte[] page, int vectorIdx) {
     return (bitWidthByte(page, vectorIdx, INT32_VECTOR_INFO_SIZE) & DELTA_FLAG) != 0;
@@ -156,13 +57,11 @@ public class PforDeltaModeTest {
   }
 
   private static int intNumExceptions(byte[] page, int vectorIdx) {
-    int pos = vectorPos(page, vectorIdx) + INT32_VECTOR_INFO_SIZE - 2;
-    return (page[pos] & 0xFF) | ((page[pos + 1] & 0xFF) << 8);
+    return numExceptions(page, vectorIdx, INT32_VECTOR_INFO_SIZE);
   }
 
   private static int longNumExceptions(byte[] page, int vectorIdx) {
-    int pos = vectorPos(page, vectorIdx) + INT64_VECTOR_INFO_SIZE - 2;
-    return (page[pos] & 0xFF) | ((page[pos + 1] & 0xFF) << 8);
+    return numExceptions(page, vectorIdx, INT64_VECTOR_INFO_SIZE);
   }
 
   private static int[] monotoneInts(int count, int base, int step) {
@@ -184,7 +83,7 @@ public class PforDeltaModeTest {
   @Test
   public void monotoneIntsAreWrittenAsDifferences() throws Exception {
     int[] values = monotoneInts(1024, 1_000_000, 7);
-    byte[] page = intPage(values, 1024, true);
+    byte[] page = intPage(1024, true, values);
 
     assertThat(intDeltaFlag(page, 0)).as("delta flag").isTrue();
     // The differences are 0 then 7 repeated. A frame of 7 packs the run at width 0 and leaves the
@@ -196,41 +95,37 @@ public class PforDeltaModeTest {
     assertThat(intNumExceptions(page, 0)).isEqualTo(1);
     // The start value sits between the vector info and the packed residuals.
     assertThat(intLE(page, vectorPos(page, 0) + INT32_VECTOR_INFO_SIZE)).isEqualTo(values[0]);
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
 
-    byte[] plain = intPage(values, 1024, false);
-    assertThat(intDeltaFlag(plain, 0)).as("delta declined when disabled").isFalse();
-    assertThat(page.length < plain.length)
-        .as("differences pack smaller: " + page.length + " vs " + plain.length)
-        .isTrue();
+    byte[] plain = intPage(1024, false, values);
+    assertThat(intDeltaFlag(plain, 0)).as("vector 0 delta flag").isFalse();
+    assertThat(page.length).as("delta page bytes").isLessThan(plain.length);
   }
 
   @Test
   public void monotoneLongsAreWrittenAsDifferences() throws Exception {
     long[] values = monotoneLongs(1024, 1_700_000_000_000L, 7);
-    byte[] page = longPage(values, 1024, true);
+    byte[] page = longPage(1024, true, values);
 
     assertThat(longDeltaFlag(page, 0)).as("delta flag").isTrue();
     assertThat(bitWidthByte(page, 0, INT64_VECTOR_INFO_SIZE) & BIT_WIDTH_MASK)
         .isEqualTo(0);
     assertThat(longNumExceptions(page, 0)).isEqualTo(1);
     assertThat(longLE(page, vectorPos(page, 0) + INT64_VECTOR_INFO_SIZE)).isEqualTo(values[0]);
-    assertLongRoundTrip(values, 1024, true);
+    assertLongRoundTrip(1024, true, values);
 
-    byte[] plain = longPage(values, 1024, false);
+    byte[] plain = longPage(1024, false, values);
     assertThat(longDeltaFlag(plain, 0)).isFalse();
-    assertThat(page.length < plain.length)
-        .as("differences pack smaller: " + page.length + " vs " + plain.length)
-        .isTrue();
+    assertThat(page.length).as("delta page bytes").isLessThan(plain.length);
   }
 
   @Test
   public void descendingValuesAreWrittenAsDifferences() throws Exception {
     // Every difference is negative, so the frame is negative.
     int[] values = monotoneInts(1024, 5_000_000, -11);
-    byte[] page = intPage(values, 1024, true);
+    byte[] page = intPage(1024, true, values);
     assertThat(intDeltaFlag(page, 0)).isTrue();
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -241,7 +136,7 @@ public class PforDeltaModeTest {
     for (int i = 1; i < values.length; i++) {
       values[i] = values[i - 1] + rnd.nextInt(40) - 5;
     }
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -256,10 +151,10 @@ public class PforDeltaModeTest {
       values[i] = rnd.nextInt();
     }
 
-    byte[] page = intPage(values, 64, true);
+    byte[] page = intPage(64, true, values);
     assertThat(intDeltaFlag(page, 0)).as("vector 0 delta flag").isTrue();
     assertThat(intDeltaFlag(page, 1)).as("random vector does not").isFalse();
-    assertIntRoundTrip(values, 64, true);
+    assertIntRoundTrip(64, true, values);
   }
 
   @Test
@@ -269,21 +164,21 @@ public class PforDeltaModeTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = rnd.nextInt();
     }
-    byte[] page = intPage(values, 1024, true);
+    byte[] page = intPage(1024, true, values);
     assertThat(intDeltaFlag(page, 0)).isFalse();
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
   public void constantVectorStaysPlain() throws Exception {
     // A width-0 vector gains nothing from differences, which would only add a start value.
     int[] values = new int[1024];
-    java.util.Arrays.fill(values, -7);
-    byte[] page = intPage(values, 1024, true);
+    Arrays.fill(values, -7);
+    byte[] page = intPage(1024, true, values);
     assertThat(intDeltaFlag(page, 0)).isFalse();
     assertThat(bitWidthByte(page, 0, INT32_VECTOR_INFO_SIZE) & BIT_WIDTH_MASK)
         .isEqualTo(0);
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   // Differences and sums wrap, so values that cross the ends of the range round-trip.
@@ -295,7 +190,7 @@ public class PforDeltaModeTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = v++;
     }
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -305,7 +200,7 @@ public class PforDeltaModeTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = v++;
     }
-    assertLongRoundTrip(values, 1024, true);
+    assertLongRoundTrip(1024, true, values);
   }
 
   @Test
@@ -314,7 +209,7 @@ public class PforDeltaModeTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = (i % 2 == 0) ? Integer.MIN_VALUE : Integer.MAX_VALUE;
     }
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -323,7 +218,7 @@ public class PforDeltaModeTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = (i % 2 == 0) ? Long.MIN_VALUE : Long.MAX_VALUE;
     }
-    assertLongRoundTrip(values, 1024, true);
+    assertLongRoundTrip(1024, true, values);
   }
 
   // A forced delta plan leaves the differences in the scratch buffer, taken modulo the type.
@@ -347,12 +242,10 @@ public class PforDeltaModeTest {
       values[i] += 40_000_000; // one difference far outside the cluster
     }
 
-    byte[] page = intPage(values, 1024, true);
+    byte[] page = intPage(1024, true, values);
     assertThat(intDeltaFlag(page, 0)).as("delta flag").isTrue();
-    assertThat(intNumExceptions(page, 0) >= 1)
-        .as("the jump is stored as an exception")
-        .isTrue();
-    assertIntRoundTrip(values, 1024, true);
+    assertThat(intNumExceptions(page, 0)).as("exceptions").isGreaterThanOrEqualTo(1);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -362,12 +255,10 @@ public class PforDeltaModeTest {
       values[i] += 1L << 45;
     }
 
-    byte[] page = longPage(values, 1024, true);
+    byte[] page = longPage(1024, true, values);
     assertThat(longDeltaFlag(page, 0)).isTrue();
-    assertThat(longNumExceptions(page, 0) >= 1)
-        .as("the jump is stored as an exception")
-        .isTrue();
-    assertLongRoundTrip(values, 1024, true);
+    assertThat(longNumExceptions(page, 0)).as("exceptions").isGreaterThanOrEqualTo(1);
+    assertLongRoundTrip(1024, true, values);
   }
 
   @Test
@@ -380,47 +271,59 @@ public class PforDeltaModeTest {
       }
       values[i] += bump;
     }
-    byte[] page = intPage(values, 1024, true);
+    byte[] page = intPage(1024, true, values);
     assertThat(intDeltaFlag(page, 0)).isTrue();
-    assertThat(intNumExceptions(page, 0) >= 2).isTrue();
-    assertIntRoundTrip(values, 1024, true);
+    assertThat(intNumExceptions(page, 0)).isGreaterThanOrEqualTo(2);
+    assertIntRoundTrip(1024, true, values);
   }
 
-  @Test
-  public void allVectorSizesRoundTrip() throws Exception {
-    for (int log = 3; log <= 12; log++) {
-      int vectorSize = 1 << log;
-      int[] ints = monotoneInts(1000, 3_000_000, 9);
-      long[] longs = monotoneLongs(1000, 9_000_000_000L, 9);
-      assertIntRoundTrip(ints, vectorSize, true);
-      assertLongRoundTrip(longs, vectorSize, true);
-    }
+  @ParameterizedTest
+  @ValueSource(ints = {8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096})
+  public void allVectorSizesRoundTrip(int vectorSize) throws Exception {
+    assertIntRoundTrip(vectorSize, true, monotoneInts(1000, 3_000_000, 9));
+    assertLongRoundTrip(vectorSize, true, monotoneLongs(1000, 9_000_000_000L, 9));
   }
 
   @Test
   public void partialLastDeltaVectorRoundTrips() throws Exception {
-    // 130 values over vectors of 64 leave a last vector of 2, which has its own start value.
-    assertIntRoundTrip(monotoneInts(130, 77, 6), 64, true);
-    assertLongRoundTrip(monotoneLongs(130, 77L, 6), 64, true);
+    // 160 values over vectors of 64 leave a last vector of 32, which has its own start value.
+    int[] ints = monotoneInts(160, 77, 6);
+    byte[] intPage = intPage(64, true, ints);
+    assertThat(intDeltaFlag(intPage, 2)).as("vector 2 delta flag").isTrue();
+    assertThat(decodeInts(intPage, ints.length)).containsExactly(ints);
+
+    long[] longs = monotoneLongs(160, 77L, 6);
+    byte[] longPage = longPage(64, true, longs);
+    assertThat(longDeltaFlag(longPage, 2)).as("vector 2 delta flag").isTrue();
+    assertThat(decodeLongs(longPage, longs.length)).containsExactly(longs);
   }
 
+  // The maximum then the minimum is one step of 1 once the difference wraps, so even two values
+  // are cheaper as a start value and a 1-bit difference than as a frame and an exception.
   @Test
   public void twoValueDeltaVectorRoundTrips() throws Exception {
-    assertIntRoundTrip(new int[] {5, 9}, 8, true);
-    assertLongRoundTrip(new long[] {5L, 9L}, 8, true);
+    int[] ints = {Integer.MAX_VALUE, Integer.MIN_VALUE};
+    byte[] intPage = intPage(8, true, ints);
+    assertThat(intDeltaFlag(intPage, 0)).as("vector 0 delta flag").isTrue();
+    assertThat(decodeInts(intPage, ints.length)).containsExactly(ints);
+
+    long[] longs = {Long.MAX_VALUE, Long.MIN_VALUE};
+    byte[] longPage = longPage(8, true, longs);
+    assertThat(longDeltaFlag(longPage, 0)).as("vector 0 delta flag").isTrue();
+    assertThat(decodeLongs(longPage, longs.length)).containsExactly(longs);
   }
 
   @Test
   public void singleValueVectorHasNoDifferenceToTake() throws Exception {
-    byte[] page = intPage(new int[] {12345}, 8, true);
+    byte[] page = intPage(8, true, new int[] {12345});
     assertThat(intDeltaFlag(page, 0)).isFalse();
-    assertIntRoundTrip(new int[] {12345}, 8, true);
+    assertIntRoundTrip(8, true, new int[] {12345});
   }
 
   @Test
   public void skipInsideAndAcrossDeltaVectors() throws Exception {
     int[] values = monotoneInts(300, 1_000, 4);
-    byte[] page = intPage(values, 64, true);
+    byte[] page = intPage(64, true, values);
     assertThat(intDeltaFlag(page, 0)).isTrue();
 
     PforValuesReaderForInt reader = new PforValuesReaderForInt();
@@ -442,7 +345,7 @@ public class PforDeltaModeTest {
   @Test
   public void skipOneAtATimeThroughDeltaVectors() throws Exception {
     long[] values = monotoneLongs(200, 50L, 3);
-    byte[] page = longPage(values, 32, true);
+    byte[] page = longPage(32, true, values);
     PforValuesReaderForLong reader = new PforValuesReaderForLong();
     reader.initFromPage(values.length, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
     for (int i = 0; i < values.length; i++) {
@@ -509,7 +412,7 @@ public class PforDeltaModeTest {
     assertThat(plan.delta).isTrue();
     assertThat(plan.bitWidth).isEqualTo(0);
     assertThat(plan.numExceptions).isEqualTo(1);
-    assertIntRoundTrip(values, 1024, true);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -519,9 +422,7 @@ public class PforDeltaModeTest {
         PforPlanner.chooseVectorPlanForInt(values, values.length, new int[values.length], true);
     PforPlanner.VectorPlan plain =
         PforPlanner.chooseVectorPlanForInt(values, values.length, new int[values.length], false);
-    assertThat(delta.costBits < plain.costBits)
-        .as("delta cost " + delta.costBits + " vs plain " + plain.costBits)
-        .isTrue();
+    assertThat(delta.costBits).as("delta cost bits").isLessThan(plain.costBits);
     // The reported cost carries the start value, so it is what the two modes were
     // compared on rather than the width alone: nothing packed, one exception at 16 bits
     // of position and 32 of value, and the 32-bit start value.
@@ -545,8 +446,8 @@ public class PforDeltaModeTest {
         longs[i] = longs[i - 1] + rnd.nextInt(stepRange) - stepRange / 2;
       }
 
-      assertIntRoundTrip(ints, vectorSize, true);
-      assertLongRoundTrip(longs, vectorSize, true);
+      assertIntRoundTrip(vectorSize, true, ints);
+      assertLongRoundTrip(vectorSize, true, longs);
     }
   }
 
@@ -560,8 +461,8 @@ public class PforDeltaModeTest {
       for (int i = 1; i < count; i++) {
         values[i] = values[i - 1] + rnd.nextInt(200) - 50;
       }
-      int[] withDelta = decodeInts(intPage(values, 128, true), count);
-      int[] withoutDelta = decodeInts(intPage(values, 128, false), count);
+      int[] withDelta = decodeInts(intPage(128, true, values), count);
+      int[] withoutDelta = decodeInts(intPage(128, false, values), count);
       for (int i = 0; i < count; i++) {
         assertThat(withDelta[i]).isEqualTo(values[i]);
         assertThat(withoutDelta[i]).isEqualTo(values[i]);
@@ -569,40 +470,10 @@ public class PforDeltaModeTest {
     }
   }
 
-  // The writer-side property, and the path from it to the bytes
-
   private static final MessageType SCHEMA = MessageTypeParser.parseMessageType("message m { required int32 c; }");
 
   private static ColumnDescriptor column() {
     return SCHEMA.getColumns().get(0);
-  }
-
-  @Test
-  public void theModeIsOnByDefault() {
-    // Leaving it on cannot make a page larger, because the writer keeps whichever mode
-    // costs fewer bits.
-    assertThat(ParquetProperties.builder().build().isPforDeltaEnabled(column()))
-        .isTrue();
-    assertThat(ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED).isTrue();
-  }
-
-  @Test
-  public void theModeCanBeTurnedOffGloballyAndPerColumn() {
-    ParquetProperties off =
-        ParquetProperties.builder().withPforDeltaEncoding(false).build();
-    assertThat(off.isPforDeltaEnabled(column())).isFalse();
-
-    ParquetProperties offForOneColumn =
-        ParquetProperties.builder().withPforDeltaEncoding("c", false).build();
-    assertThat(offForOneColumn.isPforDeltaEnabled(column())).isFalse();
-  }
-
-  @Test
-  public void copyingThePropertiesKeepsTheSetting() {
-    ParquetProperties off =
-        ParquetProperties.builder().withPforDeltaEncoding(false).build();
-    assertThat(ParquetProperties.copy(off).build().isPforDeltaEnabled(column()))
-        .isFalse();
   }
 
   @Test
@@ -637,8 +508,8 @@ public class PforDeltaModeTest {
       for (int v : values) {
         writer.writeInteger(v);
       }
-      assertThat(writer.getEncoding()).isEqualTo(org.apache.parquet.column.Encoding.PFOR);
-      return toBytes(writer.getBytes());
+      assertThat(writer.getEncoding()).isEqualTo(Encoding.PFOR);
+      return writer.getBytes().toByteArray();
     } finally {
       writer.reset();
       writer.close();
