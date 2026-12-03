@@ -221,10 +221,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private final byte[] packedGroup = new byte[Integer.SIZE];
     private final int[] paddedGroup = new int[8];
 
-    public IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, true);
-    }
-
     public IntPforValuesWriter(
         int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
       this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
@@ -344,10 +340,6 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private final long[] exceptionValues;
     private final byte[] packedGroup = new byte[Long.SIZE];
     private final long[] paddedGroup = new long[8];
-
-    public LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, true);
-    }
 
     public LongPforValuesWriter(
         int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {

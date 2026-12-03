@@ -77,11 +77,13 @@ public class PforDecodingBenchmark {
     int[] ints = PforEncodingBenchmark.ints(data, VALUE_COUNT);
     long[] longs = PforEncodingBenchmark.longs(data, VALUE_COUNT);
     pforIntPage = page(
-        new PforValuesWriter.IntPforValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()),
+        new PforValuesWriter.IntPforValuesWriter(
+            INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true),
         ints);
     plainIntPage = page(new PlainValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()), ints);
     pforLongPage = page(
-        new PforValuesWriter.LongPforValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()),
+        new PforValuesWriter.LongPforValuesWriter(
+            INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true),
         longs);
     plainLongPage = page(new PlainValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()), longs);
   }
