@@ -21,25 +21,16 @@ package org.apache.parquet.column.values.pfor;
 import static org.apache.parquet.column.values.pfor.PforConstants.*;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import org.apache.parquet.bytes.BytesUtils;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.Packer;
+import org.apache.parquet.column.values.fastlanes.FastLanes;
+import org.apache.parquet.column.values.fastlanes.FastLanesKernels;
 import org.apache.parquet.io.ParquetDecodingException;
 
 /**
  * PFOR values reader for INT32 type with lazy per-vector decoding.
- *
- * <p>Reads PFOR-encoded int values from the PFOR page layout.
- * Each vector is decoded on first access.
- *
- * <p>Per-vector format:
- * <pre>
- * PforVectorInfo (7B): frame_of_reference(4) + bit_width(1) + num_exceptions(2)
- * StartValue: 4 bytes, only when bit 7 of bit_width is set
- * PackedValues: ceil(N * bit_width / 8) bytes
- * ExceptionPositions: num_exceptions * 2 bytes
- * ExceptionValues: num_exceptions * 4 bytes
- * </pre>
  */
 public final class PforValuesReaderForInt extends PforValuesReader {
 
@@ -49,6 +40,11 @@ public final class PforValuesReaderForInt extends PforValuesReader {
   private int[] excPositionsBuffer;
   private final byte[] unpackPadBuf = new byte[Integer.SIZE]; // one group of 8 values at 32 bits
   private final int[] unpackTempBuf = new int[8];
+
+  // Scratch for the vectors stored in FL_ORDER, allocated for packing mode 1 pages only.
+  private int[] laneBases;
+  private int[] fastLanesGrid;
+  private int[] packedWords;
 
   public PforValuesReaderForInt() {
     super(INT32_VALUE_BYTE_WIDTH);
@@ -60,6 +56,11 @@ public final class PforValuesReaderForInt extends PforValuesReader {
       this.decodedValues = new int[capacity];
       this.residualsBuffer = new int[capacity];
       this.excPositionsBuffer = new int[capacity];
+    }
+    if (packingMode == PFOR_PACKING_MODE_FASTLANES_DELTA && laneBases == null) {
+      this.laneBases = new int[FastLanes.LANES];
+      this.fastLanesGrid = new int[FastLanes.BLOCK_SIZE];
+      this.packedWords = new int[FastLanes.BLOCK_SIZE];
     }
   }
 
@@ -90,6 +91,17 @@ public final class PforValuesReaderForInt extends PforValuesReader {
       checkStartValueRoom(vectorIdx, pos);
       startValue = vectorsData.getInt(pos);
       pos += INT32_VALUE_BYTE_WIDTH;
+    }
+    if (PforFastLanes.fastLanesApplies(packingMode, delta, vectorLen)) {
+      checkLaneBasesRoom(vectorIdx, pos);
+      laneBases[0] = startValue;
+      for (int l = 1; l < FastLanes.LANES; l++) {
+        laneBases[l] = vectorsData.getInt(pos);
+        pos += INT32_VALUE_BYTE_WIDTH;
+      }
+      checkVectorInfo(vectorIdx, pos, bitWidth, numExceptions, vectorLen);
+      decodeFastLanesDelta(pos, frameOfReference, bitWidth, numExceptions);
+      return;
     }
     checkVectorInfo(vectorIdx, pos, bitWidth, numExceptions, vectorLen);
 
@@ -126,6 +138,38 @@ public final class PforValuesReaderForInt extends PforValuesReader {
         decodedValues[i] = acc;
       }
     }
+  }
+
+  /**
+   * Decodes a delta vector stored in FL_ORDER: unpack the FastLanes container into the grid with
+   * the frame added, patch the exceptions at their FL_ORDER positions, then run the prefix sum and
+   * untranspose to file order. The patch comes before the sum for the same reason as in the
+   * sequential path.
+   */
+  private void decodeFastLanesDelta(int pos, int frameOfReference, int bitWidth, int numExceptions) {
+    if (bitWidth > 0) {
+      int numWords = bitWidth * FastLanes.LANES;
+      // vectorsData is ordered LITTLE_ENDIAN, so getInt reads each word in one load; four byte loads
+      // per word here would slow the FL_ORDER decode.
+      for (int i = 0; i < numWords; i++) {
+        packedWords[i] = vectorsData.getInt(pos + i * Integer.BYTES);
+      }
+      FastLanesKernels.unpackBlock(bitWidth, packedWords, fastLanesGrid, frameOfReference);
+      pos += numWords * Integer.BYTES;
+    } else {
+      Arrays.fill(fastLanesGrid, frameOfReference);
+    }
+    for (int e = 0; e < numExceptions; e++) {
+      int position = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos);
+      checkExceptionPosition(position, FastLanes.BLOCK_SIZE);
+      excPositionsBuffer[e] = position;
+      pos += Short.BYTES;
+    }
+    for (int e = 0; e < numExceptions; e++) {
+      fastLanesGrid[excPositionsBuffer[e]] = vectorsData.getInt(pos);
+      pos += Integer.BYTES;
+    }
+    FastLanesKernels.prefixSumAndUntranspose(fastLanesGrid, laneBases, decodedValues);
   }
 
   private int unpackIntsWithBytePacker(ByteBuffer buf, int pos, int[] output, int count, int bitWidth) {

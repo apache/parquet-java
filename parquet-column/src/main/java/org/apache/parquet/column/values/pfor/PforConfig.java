@@ -34,12 +34,17 @@ public final class PforConfig {
     /** Always store raw values without delta encoding. */
     DISABLED,
     /** Choose per vector between raw values and sequential differences (packing mode 0). */
-    SEQUENTIAL;
+    SEQUENTIAL,
+    /**
+     * Choose per vector between raw values and FastLanes FL_ORDER differences (packing mode 1;
+     * INT32 only).
+     */
+    FASTLANES;
 
     /**
      * Parses a delta mode name case-insensitively.
      *
-     * @param value mode name ({@code disabled} or {@code sequential})
+     * @param value mode name ({@code disabled}, {@code sequential}, or {@code fastlanes})
      * @return the matching {@link DeltaMode}
      * @throws IllegalArgumentException if {@code value} is null or not a recognized mode
      */

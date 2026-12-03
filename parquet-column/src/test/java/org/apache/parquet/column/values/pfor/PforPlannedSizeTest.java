@@ -18,6 +18,7 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import static org.apache.parquet.column.values.pfor.PforTestPages.vectorPos;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Arrays;
@@ -26,8 +27,9 @@ import org.apache.parquet.bytes.HeapByteBufferAllocator;
 import org.junit.jupiter.api.Test;
 
 /**
- * The planned cost of a vector is the size of what the writer stores for it, apart from the vector
- * info and the offset table entry, which are the same for every plan. The cost is in bits and every
+ * The planner's cost for a vector is the size of what the writer stores for it, apart from the
+ * vector info and the offset table entry, which are the same for every plan: the packed residuals,
+ * the exceptions, the delta start value and the FL_ORDER lane bases. The cost is in bits and every
  * term but the packed residuals is a whole number of bytes, so the vector takes
  * {@code info + ceil(costBits / 8)} bytes.
  */
@@ -35,37 +37,31 @@ public class PforPlannedSizeTest {
 
   private static final int N = 2348;
 
-  private static int intLE(byte[] page, int pos) {
-    return (page[pos] & 0xFF)
-        | ((page[pos + 1] & 0xFF) << 8)
-        | ((page[pos + 2] & 0xFF) << 16)
-        | ((page[pos + 3] & 0xFF) << 24);
-  }
-
-  // Offsets count from the start of the offset array, which follows the 7-byte header.
   private static int vectorBytes(byte[] page, int vector, int vectorCount) {
-    int offsets = PforConstants.PFOR_HEADER_SIZE;
-    int start = intLE(page, offsets + vector * Integer.BYTES);
-    int end =
-        vector + 1 < vectorCount ? intLE(page, offsets + (vector + 1) * Integer.BYTES) : page.length - offsets;
-    return end - start;
+    int end = vector + 1 < vectorCount ? vectorPos(page, vector + 1) : page.length;
+    return end - vectorPos(page, vector);
   }
 
-  private static void assertIntSizes(String name, int[] values, boolean delta) throws Exception {
-    PforConfig config = new PforConfig(delta ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
-    PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), config);
-    for (int value : values) {
-      writer.writeInteger(value);
-    }
-    byte[] page = writer.getBytes().toByteArray();
-    writer.close();
+  private static void assertIntSizes(String name, int[] values, boolean delta, boolean fastLanes, boolean force)
+      throws Exception {
+    PforConfig.DeltaMode mode = !delta
+        ? PforConfig.DeltaMode.DISABLED
+        : (fastLanes ? PforConfig.DeltaMode.FASTLANES : PforConfig.DeltaMode.SEQUENTIAL);
+    PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
+        1 << 16, 1 << 20, new HeapByteBufferAllocator(), new PforConfig(mode));
+    writer.setForceDelta(force);
+    byte[] page = PforTestPages.intPage(writer, values);
+    int packingMode = page[0];
     int vectors = (values.length + 1023) / 1024;
     for (int v = 0; v < vectors; v++) {
       int from = v * 1024;
       int len = Math.min(1024, values.length - from);
       int[] vector = Arrays.copyOfRange(values, from, from + len);
-      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForInt(vector, len, new int[len], delta);
+      long laneBaseBits = PforFastLanes.fastLanesApplies(packingMode, true, len)
+          ? (long) PforFastLanes.STORED_LANE_BASES * Integer.SIZE
+          : 0;
+      PforPlanner.VectorPlan plan =
+          PforPlanner.chooseVectorPlanForInt(vector, len, new int[len], delta, force, laneBaseBits);
       long planned = PforConstants.INT32_VECTOR_INFO_SIZE + (plan.costBits + 7) / 8;
       assertThat((long) vectorBytes(page, v, vectors))
           .as(name + ", vector " + v)
@@ -73,10 +69,11 @@ public class PforPlannedSizeTest {
     }
   }
 
-  private static void assertLongSizes(String name, long[] values, boolean delta) throws Exception {
+  private static void assertLongSizes(String name, long[] values, boolean delta, boolean force) throws Exception {
     PforConfig config = new PforConfig(delta ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
     PforValuesWriter.LongPforValuesWriter writer =
         new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), config);
+    writer.setForceDelta(force);
     for (long value : values) {
       writer.writeLong(value);
     }
@@ -87,7 +84,7 @@ public class PforPlannedSizeTest {
       int from = v * 1024;
       int len = Math.min(1024, values.length - from);
       long[] vector = Arrays.copyOfRange(values, from, from + len);
-      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForLong(vector, len, new long[len], delta);
+      PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForLong(vector, len, new long[len], delta, force);
       long planned = PforConstants.INT64_VECTOR_INFO_SIZE + (plan.costBits + 7) / 8;
       assertThat((long) vectorBytes(page, v, vectors))
           .as(name + ", vector " + v)
@@ -109,11 +106,25 @@ public class PforPlannedSizeTest {
       cluster[i] = i % 10 == 0 ? random.nextInt(1_000_000) : 8_000_000 + random.nextInt(8);
     }
     Arrays.fill(constant, 42);
-    int[][] columns = {sorted, random32, cluster, constant};
-    String[] names = {"sorted", "random", "cluster", "constant"};
+    int[] laneEdges = new int[N];
+    x = 1 << 20;
+    for (int i = 0; i < N; i++) {
+      laneEdges[i] = x += random.nextInt(5) - 2;
+    }
+    for (int base = 0; base < 2048; base += 1024) {
+      laneEdges[base] = 5;
+      laneEdges[base + 31] = -9_000_000;
+      laneEdges[base + 32] = 77;
+    }
+
+    int[][] columns = {sorted, random32, cluster, constant, laneEdges};
+    String[] names = {"sorted", "random", "cluster", "constant", "lane edges"};
     for (int c = 0; c < columns.length; c++) {
-      assertIntSizes(names[c] + ", values only", columns[c], false);
-      assertIntSizes(names[c] + ", delta chosen per vector", columns[c], true);
+      assertIntSizes(names[c] + ", values only", columns[c], false, false, false);
+      assertIntSizes(names[c] + ", delta chosen per vector", columns[c], true, false, false);
+      assertIntSizes(names[c] + ", delta forced", columns[c], true, false, true);
+      assertIntSizes(names[c] + ", FL_ORDER chosen per vector", columns[c], true, true, false);
+      assertIntSizes(names[c] + ", FL_ORDER forced", columns[c], true, true, true);
     }
 
     long[] longSorted = new long[N];
@@ -125,9 +136,9 @@ public class PforPlannedSizeTest {
       longRandom[i] = random.nextLong();
     }
     Arrays.fill(longConstant, -7L);
-    assertLongSizes("long sorted, values only", longSorted, false);
-    assertLongSizes("long sorted, delta chosen", longSorted, true);
-    assertLongSizes("long random, delta chosen", longRandom, true);
-    assertLongSizes("long constant", longConstant, true);
+    assertLongSizes("long sorted, values only", longSorted, false, false);
+    assertLongSizes("long sorted, delta forced", longSorted, true, true);
+    assertLongSizes("long random, delta chosen", longRandom, true, false);
+    assertLongSizes("long constant", longConstant, true, false);
   }
 }
