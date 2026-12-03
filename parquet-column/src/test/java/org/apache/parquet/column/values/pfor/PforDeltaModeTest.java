@@ -326,17 +326,16 @@ public class PforDeltaModeTest {
     assertLongRoundTrip(values, 1024, true);
   }
 
+  // A forced delta plan leaves the differences in the scratch buffer, taken modulo the type.
   @Test
   public void differencesAreTakenUnsigned() throws Exception {
     int[] deltas = new int[2];
-    PforPlanner.computeDeltasForInt(new int[] {Integer.MIN_VALUE, Integer.MAX_VALUE}, 2, deltas);
-    assertThat(deltas[0]).isEqualTo(0);
-    assertThat(deltas[1]).isEqualTo(-1); // 0xFFFFFFFF, the difference taken modulo 2^32
+    PforPlanner.chooseVectorPlanForInt(new int[] {Integer.MIN_VALUE, Integer.MAX_VALUE}, 2, deltas, true, true);
+    assertThat(deltas).containsExactly(0, -1);
 
     long[] longDeltas = new long[2];
-    PforPlanner.computeDeltasForLong(new long[] {Long.MIN_VALUE, Long.MAX_VALUE}, 2, longDeltas);
-    assertThat(longDeltas[0]).isEqualTo(0L);
-    assertThat(longDeltas[1]).isEqualTo(-1L);
+    PforPlanner.chooseVectorPlanForLong(new long[] {Long.MIN_VALUE, Long.MAX_VALUE}, 2, longDeltas, true, true);
+    assertThat(longDeltas).containsExactly(0L, -1L);
   }
 
   // An exception in a delta vector holds a difference, so it is patched before the prefix sum.
