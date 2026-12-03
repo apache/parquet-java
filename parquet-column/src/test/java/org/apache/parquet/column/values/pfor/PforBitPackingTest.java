@@ -21,11 +21,12 @@ package org.apache.parquet.column.values.pfor;
 import static org.apache.parquet.column.values.pfor.PforConstants.DEFAULT_VECTOR_SIZE;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT32_VECTOR_INFO_SIZE;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT64_VECTOR_INFO_SIZE;
-import static org.apache.parquet.column.values.pfor.PforConstants.PFOR_HEADER_SIZE;
+import static org.apache.parquet.column.values.pfor.PforTestPages.bitWidthByte;
 import static org.apache.parquet.column.values.pfor.PforTestPages.intPage;
 import static org.apache.parquet.column.values.pfor.PforTestPages.intReader;
 import static org.apache.parquet.column.values.pfor.PforTestPages.longPage;
 import static org.apache.parquet.column.values.pfor.PforTestPages.longReader;
+import static org.apache.parquet.column.values.pfor.PforTestPages.numExceptions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
@@ -40,19 +41,6 @@ import org.junit.jupiter.params.provider.CsvSource;
  * vector, and each test checks the width and exception count the writer stored.
  */
 public class PforBitPackingTest {
-
-  // One vector follows the header and its one-entry offset array. The vector info ends with the
-  // bit width byte and the 2-byte exception count.
-  private static final int VECTOR_START = PFOR_HEADER_SIZE + Integer.BYTES;
-
-  private static int widthByte(byte[] page, int vectorInfoSize) {
-    return page[VECTOR_START + vectorInfoSize - 3] & 0xFF;
-  }
-
-  private static int exceptionCount(byte[] page, int vectorInfoSize) {
-    int at = VECTOR_START + vectorInfoSize - 2;
-    return (page[at] & 0xFF) | ((page[at + 1] & 0xFF) << 8);
-  }
 
   // Values from base to base + 2^width - 1 in shuffled order, with both ends present so the span
   // needs exactly width bits.
@@ -81,8 +69,10 @@ public class PforBitPackingTest {
 
   private static void assertIntPacking(int[] values, int width, int exceptions) throws Exception {
     byte[] page = intPage(DEFAULT_VECTOR_SIZE, values);
-    assertThat(widthByte(page, INT32_VECTOR_INFO_SIZE)).as("bit width").isEqualTo(width);
-    assertThat(exceptionCount(page, INT32_VECTOR_INFO_SIZE))
+    assertThat(bitWidthByte(page, 0, INT32_VECTOR_INFO_SIZE))
+        .as("bit width")
+        .isEqualTo(width);
+    assertThat(numExceptions(page, 0, INT32_VECTOR_INFO_SIZE))
         .as("exceptions")
         .isEqualTo(exceptions);
     PforValuesReaderForInt reader = intReader(page, values.length);
@@ -93,8 +83,10 @@ public class PforBitPackingTest {
 
   private static void assertLongPacking(long[] values, int width, int exceptions) throws Exception {
     byte[] page = longPage(DEFAULT_VECTOR_SIZE, values);
-    assertThat(widthByte(page, INT64_VECTOR_INFO_SIZE)).as("bit width").isEqualTo(width);
-    assertThat(exceptionCount(page, INT64_VECTOR_INFO_SIZE))
+    assertThat(bitWidthByte(page, 0, INT64_VECTOR_INFO_SIZE))
+        .as("bit width")
+        .isEqualTo(width);
+    assertThat(numExceptions(page, 0, INT64_VECTOR_INFO_SIZE))
         .as("exceptions")
         .isEqualTo(exceptions);
     PforValuesReaderForLong reader = longReader(page, values.length);

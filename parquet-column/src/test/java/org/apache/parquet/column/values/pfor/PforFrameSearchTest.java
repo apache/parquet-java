@@ -21,15 +21,13 @@ package org.apache.parquet.column.values.pfor;
 import static org.apache.parquet.column.values.pfor.PforConstants.BIT_WIDTH_MASK;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT32_VECTOR_INFO_SIZE;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT64_VECTOR_INFO_SIZE;
-import static org.apache.parquet.column.values.pfor.PforConstants.PFOR_HEADER_SIZE;
+import static org.apache.parquet.column.values.pfor.PforTestPages.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.ByteBuffer;
 import java.util.Random;
-import org.apache.parquet.bytes.ByteBufferInputStream;
-import org.apache.parquet.bytes.BytesInput;
-import org.apache.parquet.bytes.DirectByteBufferAllocator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for the searched frame of reference, which need not be the vector's minimum. A value below
@@ -42,82 +40,6 @@ public class PforFrameSearchTest {
   private static final long INT32_EXCEPTION_BITS = 16 + 32;
   private static final long INT64_EXCEPTION_BITS = 16 + 64;
 
-  private static byte[] intPage(int[] values, int vectorSize) throws Exception {
-    PforValuesWriter.IntPforValuesWriter writer = null;
-    try {
-      int cap = Math.max(1024, values.length * 8);
-      writer = new PforValuesWriter.IntPforValuesWriter(
-          cap, cap, new DirectByteBufferAllocator(), vectorSize, true);
-      for (int v : values) {
-        writer.writeInteger(v);
-      }
-      return toBytes(writer.getBytes());
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
-    }
-  }
-
-  private static byte[] longPage(long[] values, int vectorSize) throws Exception {
-    PforValuesWriter.LongPforValuesWriter writer = null;
-    try {
-      int cap = Math.max(1024, values.length * 16);
-      writer = new PforValuesWriter.LongPforValuesWriter(
-          cap, cap, new DirectByteBufferAllocator(), vectorSize, true);
-      for (long v : values) {
-        writer.writeLong(v);
-      }
-      return toBytes(writer.getBytes());
-    } finally {
-      if (writer != null) {
-        writer.reset();
-        writer.close();
-      }
-    }
-  }
-
-  private static byte[] toBytes(BytesInput bytes) throws Exception {
-    ByteBuffer bb = bytes.toByteBuffer();
-    byte[] out = new byte[bb.remaining()];
-    bb.duplicate().get(out);
-    return out;
-  }
-
-  private static void assertIntRoundTrip(int[] values, int vectorSize) throws Exception {
-    byte[] page = intPage(values, vectorSize);
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(values.length, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    for (int i = 0; i < values.length; i++) {
-      assertThat(reader.readInteger()).as("value at " + i).isEqualTo(values[i]);
-    }
-  }
-
-  private static void assertLongRoundTrip(long[] values, int vectorSize) throws Exception {
-    byte[] page = longPage(values, vectorSize);
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(values.length, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
-    for (int i = 0; i < values.length; i++) {
-      assertThat(reader.readLong()).as("value at " + i).isEqualTo(values[i]);
-    }
-  }
-
-  private static int intLE(byte[] page, int pos) {
-    return (page[pos] & 0xFF)
-        | ((page[pos + 1] & 0xFF) << 8)
-        | ((page[pos + 2] & 0xFF) << 16)
-        | ((page[pos + 3] & 0xFF) << 24);
-  }
-
-  private static long longLE(byte[] page, int pos) {
-    return (intLE(page, pos) & 0xFFFFFFFFL) | ((long) intLE(page, pos + 4) << 32);
-  }
-
-  private static int vectorPos(byte[] page, int vectorIdx) {
-    return PFOR_HEADER_SIZE + intLE(page, PFOR_HEADER_SIZE + vectorIdx * Integer.BYTES);
-  }
-
   /** The frame is the first field of a vector's info block. */
   private static int intFrame(byte[] page, int vectorIdx) {
     return intLE(page, vectorPos(page, vectorIdx));
@@ -128,17 +50,15 @@ public class PforFrameSearchTest {
   }
 
   private static int intBitWidth(byte[] page, int vectorIdx) {
-    return page[vectorPos(page, vectorIdx) + INT32_VECTOR_INFO_SIZE - 3] & BIT_WIDTH_MASK;
+    return bitWidthByte(page, vectorIdx, INT32_VECTOR_INFO_SIZE) & BIT_WIDTH_MASK;
   }
 
   private static int intNumExceptions(byte[] page, int vectorIdx) {
-    int pos = vectorPos(page, vectorIdx) + INT32_VECTOR_INFO_SIZE - 2;
-    return (page[pos] & 0xFF) | ((page[pos + 1] & 0xFF) << 8);
+    return numExceptions(page, vectorIdx, INT32_VECTOR_INFO_SIZE);
   }
 
   private static int longNumExceptions(byte[] page, int vectorIdx) {
-    int pos = vectorPos(page, vectorIdx) + INT64_VECTOR_INFO_SIZE - 2;
-    return (page[pos] & 0xFF) | ((page[pos + 1] & 0xFF) << 8);
+    return numExceptions(page, vectorIdx, INT64_VECTOR_INFO_SIZE);
   }
 
   // What the minimum as a frame would have cost, computed independently of the
@@ -213,14 +133,10 @@ public class PforFrameSearchTest {
 
     // A frame at the minimum, 0, would cost 20 bits per value. The frame moves to the cluster, at
     // four bits, and the value below it becomes an exception.
-    assertThat(plan.frameOfReference >= 1_000_000)
-        .as("frame " + plan.frameOfReference + " is above the minimum")
-        .isTrue();
+    assertThat(plan.frameOfReference).as("frame").isGreaterThanOrEqualTo(1_000_000);
     assertThat(plan.bitWidth).isEqualTo(4);
     assertThat(plan.numExceptions).isEqualTo(1);
-    assertThat(plan.costBits < minFrameCostInt(values))
-        .as("searched cost " + plan.costBits + " beats the minimum's " + minFrameCostInt(values))
-        .isTrue();
+    assertThat(plan.costBits).as("searched cost").isLessThan(minFrameCostInt(values));
   }
 
   @Test
@@ -229,12 +145,10 @@ public class PforFrameSearchTest {
     PforPlanner.VectorPlan plan =
         PforPlanner.chooseVectorPlanForLong(values, values.length, new long[values.length], false);
 
-    assertThat(plan.frameOfReference >= 1_700_000_000_000L)
-        .as("frame " + plan.frameOfReference)
-        .isTrue();
+    assertThat(plan.frameOfReference).as("frame").isGreaterThanOrEqualTo(1_700_000_000_000L);
     assertThat(plan.bitWidth).isEqualTo(4);
     assertThat(plan.numExceptions).isEqualTo(1);
-    assertThat(plan.costBits < minFrameCostLong(values)).isTrue();
+    assertThat(plan.costBits).isLessThan(minFrameCostLong(values));
   }
 
   @Test
@@ -258,15 +172,13 @@ public class PforFrameSearchTest {
   @Test
   public void aFrameOnTheClusterIsWrittenToThePage() throws Exception {
     int[] values = clusterWithLowOutlier(1024, 1_000_000, 16, 0);
-    byte[] page = intPage(values, 1024);
+    byte[] page = intPage(1024, true, values);
 
     // The searched frame is what the page carries, in the frame of reference field.
-    assertThat(intFrame(page, 0) >= 1_000_000)
-        .as("wire frame " + intFrame(page, 0))
-        .isTrue();
+    assertThat(intFrame(page, 0)).as("wire frame").isGreaterThanOrEqualTo(1_000_000);
     assertThat(intBitWidth(page, 0)).isEqualTo(4);
     assertThat(intNumExceptions(page, 0)).isEqualTo(1);
-    assertIntRoundTrip(values, 1024);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -298,7 +210,7 @@ public class PforFrameSearchTest {
     assertThat(plan.bitWidth).isEqualTo(0);
     assertThat(plan.numExceptions).isEqualTo(0);
     assertThat(plan.costBits).isEqualTo(0);
-    assertIntRoundTrip(values, 1024);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -308,12 +220,10 @@ public class PforFrameSearchTest {
 
     PforPlanner.VectorPlan plan =
         PforPlanner.chooseVectorPlanForInt(values, values.length, new int[values.length], false);
-    assertThat(plan.frameOfReference >= 1_000_000)
-        .as("frame " + plan.frameOfReference)
-        .isTrue();
+    assertThat(plan.frameOfReference).as("frame").isGreaterThanOrEqualTo(1_000_000);
     assertThat(plan.bitWidth).isEqualTo(4);
     assertThat(plan.numExceptions).as("exceptions").isEqualTo(2);
-    assertIntRoundTrip(values, 1024);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -324,7 +234,7 @@ public class PforFrameSearchTest {
     PforPlanner.VectorPlan plan =
         PforPlanner.chooseVectorPlanForLong(values, values.length, new long[values.length], false);
     assertThat(plan.numExceptions).isEqualTo(2);
-    assertLongRoundTrip(values, 1024);
+    assertLongRoundTrip(1024, true, values);
   }
 
   @Test
@@ -335,7 +245,7 @@ public class PforFrameSearchTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = (i % 10 == 0) ? rnd.nextInt(1_000_000) : 8_000_000 + rnd.nextInt(8);
     }
-    assertIntRoundTrip(values, 1024);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -344,13 +254,13 @@ public class PforFrameSearchTest {
     for (int i = 0; i < ints.length; i++) {
       ints[i] = (i % 3 == 0) ? Integer.MIN_VALUE : (i % 3 == 1) ? Integer.MAX_VALUE : 0;
     }
-    assertIntRoundTrip(ints, 1024);
+    assertIntRoundTrip(1024, true, ints);
 
     long[] longs = new long[1024];
     for (int i = 0; i < longs.length; i++) {
       longs[i] = (i % 3 == 0) ? Long.MIN_VALUE : (i % 3 == 1) ? Long.MAX_VALUE : 0;
     }
-    assertLongRoundTrip(longs, 1024);
+    assertLongRoundTrip(1024, true, longs);
 
     // A cluster at the top of the range, which is where the window has no upper edge to
     // test against and the search has to say so rather than compute one.
@@ -359,16 +269,13 @@ public class PforFrameSearchTest {
       atTheTop[i] = Integer.MAX_VALUE - (i & 7);
     }
     atTheTop[500] = Integer.MIN_VALUE;
-    assertIntRoundTrip(atTheTop, 1024);
+    assertIntRoundTrip(1024, true, atTheTop);
   }
 
-  @Test
-  public void everyVectorSizeRoundTrips() throws Exception {
-    for (int log = 3; log <= 12; log++) {
-      int size = 1 << log;
-      int[] values = clusterWithLowOutlier(3 * size + 5, 1_000_000, 16, 0);
-      assertIntRoundTrip(values, size);
-    }
+  @ParameterizedTest
+  @ValueSource(ints = {8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096})
+  public void everyVectorSizeRoundTrips(int vectorSize) throws Exception {
+    assertIntRoundTrip(vectorSize, true, clusterWithLowOutlier(3 * vectorSize + 5, 1_000_000, 16, 0));
   }
 
   @Test
@@ -385,10 +292,10 @@ public class PforFrameSearchTest {
     values[10] = 0;
     values[2000] = 0;
 
-    byte[] page = intPage(values, 1024);
-    assertThat(intFrame(page, 0) >= 1_000_000).isTrue();
-    assertThat(intFrame(page, 1) <= -5_000_000).isTrue();
-    assertIntRoundTrip(values, 1024);
+    byte[] page = intPage(1024, true, values);
+    assertThat(intFrame(page, 0)).isGreaterThanOrEqualTo(1_000_000);
+    assertThat(intFrame(page, 1)).isLessThanOrEqualTo(-5_000_000);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -422,9 +329,7 @@ public class PforFrameSearchTest {
       }
 
       PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForInt(values, count, new int[count], false);
-      assertThat(plan.costBits <= minFrameCostInt(values))
-          .as("seed " + seed + ": searched " + plan.costBits + " vs minimum " + minFrameCostInt(values))
-          .isTrue();
+      assertThat(plan.costBits).as("seed " + seed).isLessThanOrEqualTo(minFrameCostInt(values));
     }
   }
 
@@ -453,9 +358,7 @@ public class PforFrameSearchTest {
       }
 
       PforPlanner.VectorPlan plan = PforPlanner.chooseVectorPlanForLong(values, count, new long[count], false);
-      assertThat(plan.costBits <= minFrameCostLong(values))
-          .as("seed " + seed)
-          .isTrue();
+      assertThat(plan.costBits).as("seed " + seed).isLessThanOrEqualTo(minFrameCostLong(values));
     }
   }
 
@@ -471,8 +374,8 @@ public class PforFrameSearchTest {
         ints[i] = outlier ? rnd.nextInt() : 3_000_000 + rnd.nextInt(32);
         longs[i] = outlier ? rnd.nextLong() : 3_000_000_000_000L + rnd.nextInt(32);
       }
-      assertIntRoundTrip(ints, 1024);
-      assertLongRoundTrip(longs, 1024);
+      assertIntRoundTrip(1024, true, ints);
+      assertLongRoundTrip(1024, true, longs);
     }
   }
 
@@ -495,7 +398,7 @@ public class PforFrameSearchTest {
     assertThat(plan.frameOfReference).isEqualTo(7);
     assertThat(plan.bitWidth).isEqualTo(0);
     assertThat(plan.numExceptions).as("exceptions").isEqualTo(2);
-    assertIntRoundTrip(values, 1024);
+    assertIntRoundTrip(1024, true, values);
   }
 
   @Test
@@ -504,8 +407,7 @@ public class PforFrameSearchTest {
     // them: here the range is 2,000,000,000, which puts the bucket width at 8,388,608 and
     // sweeps the low outlier into the same bucket as the cluster a million above it. No
     // window can then separate them and the search declines, leaving the frame at the
-    // minimum, which is the floor this search guarantees. The C++ and Rust encoders make
-    // the same approximation, so a file written by any of them holds the same frame.
+    // minimum, which is the floor this search guarantees.
     int[] values = clusterWithLowOutlier(1024, 1_000_000, 16, 0);
     values[900] = 2_000_000_000;
 
@@ -513,6 +415,6 @@ public class PforFrameSearchTest {
         PforPlanner.chooseVectorPlanForInt(values, values.length, new int[values.length], false);
     assertThat(plan.frameOfReference).isEqualTo(0);
     assertThat(plan.costBits).isEqualTo(minFrameCostInt(values));
-    assertIntRoundTrip(values, 1024);
+    assertIntRoundTrip(1024, true, values);
   }
 }
