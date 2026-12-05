@@ -40,6 +40,8 @@ import org.apache.parquet.proto.test.TestProtobuf;
 import org.apache.parquet.proto.test.Trees;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
 
@@ -1335,9 +1337,11 @@ public class ProtoWriteSupportTest {
     assertThat(gotBackFirst.getTime()).isEqualTo(protoTime);
   }
 
-  @Test
-  public void testTimestampUnwrappedWithMicrosRoundTrip(@TempDir java.nio.file.Path tempDir) throws Exception {
-    Timestamp timestamp = Timestamps.parse("2021-05-02T15:04:03.748123456Z");
+  @ParameterizedTest
+  @ValueSource(strings = {"2021-05-02T15:04:03.748123456Z", "2500-01-01T00:00:00.123456789Z"})
+  public void testTimestampUnwrappedWithMicrosRoundTrip(String value, @TempDir java.nio.file.Path tempDir)
+      throws Exception {
+    Timestamp timestamp = Timestamps.parse(value);
 
     Path tmpFilePath = new Path(tempDir.resolve("timestamp-micros.parquet").toUri());
     try (ParquetWriter<MessageOrBuilder> writer = ProtoParquetWriter.<MessageOrBuilder>builder(tmpFilePath)
@@ -1359,9 +1363,11 @@ public class ProtoWriteSupportTest {
     assertThat(Timestamps.toMicros(gotBack.get(0).getTimestamp())).isEqualTo(Timestamps.toMicros(timestamp));
   }
 
-  @Test
-  public void testTimestampUnwrappedWithMillisRoundTrip(@TempDir java.nio.file.Path tempDir) throws Exception {
-    Timestamp timestamp = Timestamps.parse("2021-05-02T15:04:03.748123456Z");
+  @ParameterizedTest
+  @ValueSource(strings = {"2021-05-02T15:04:03.748123456Z", "2500-01-01T00:00:00.123456789Z"})
+  public void testTimestampUnwrappedWithMillisRoundTrip(String value, @TempDir java.nio.file.Path tempDir)
+      throws Exception {
+    Timestamp timestamp = Timestamps.parse(value);
 
     Path tmpFilePath = new Path(tempDir.resolve("timestamp-millis.parquet").toUri());
     try (ParquetWriter<MessageOrBuilder> writer = ProtoParquetWriter.<MessageOrBuilder>builder(tmpFilePath)
@@ -1418,6 +1424,7 @@ public class ProtoWriteSupportTest {
   @Test
   public void testTimestampUnitRejectsUnknownValue() {
     Configuration conf = new Configuration();
+    ProtoWriteSupport.setUnwrapProtoWrappers(conf, true);
     conf.set(ProtoWriteSupport.PB_TIMESTAMP_UNIT, "SECONDS");
 
     ProtoWriteSupport<TestProto3.DateTimeMessage> instance = new ProtoWriteSupport<>();
@@ -1427,6 +1434,22 @@ public class ProtoWriteSupportTest {
         .isInstanceOf(BadConfigurationException.class)
         .hasMessageContaining(ProtoWriteSupport.PB_TIMESTAMP_UNIT)
         .hasMessageContaining("SECONDS");
+  }
+
+  @Test
+  public void testTimestampUnitIsIgnoredWhenUnwrappingIsDisabled() {
+    Configuration conf = new Configuration();
+    conf.set(ProtoWriteSupport.PB_TIMESTAMP_UNIT, "SECONDS");
+    ProtoWriteSupport<TestProto3.DateTimeMessage> instance =
+        new ProtoWriteSupport<>(TestProto3.DateTimeMessage.class);
+
+    assertThat(instance.init(conf).getSchema().getType("timestamp").isPrimitive())
+        .isFalse();
+    assertThat(new ProtoSchemaConverter(conf)
+            .convert(TestProto3.DateTimeMessage.class)
+            .getType("timestamp")
+            .isPrimitive())
+        .isFalse();
   }
 
   @Test

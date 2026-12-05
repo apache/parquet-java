@@ -195,7 +195,7 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
     }
 
     unwrapProtoWrappers = configuration.getBoolean(PB_UNWRAP_PROTO_WRAPPERS, unwrapProtoWrappers);
-    timestampUnit = parseTimestampUnit(configuration.get(PB_TIMESTAMP_UNIT));
+    timestampUnit = unwrapProtoWrappers ? parseTimestampUnit(configuration.get(PB_TIMESTAMP_UNIT)) : TimeUnit.NANOS;
     writeSpecsCompliant = configuration.getBoolean(PB_SPECS_COMPLIANT_WRITE, writeSpecsCompliant);
     MessageType rootSchema = new ProtoSchemaConverter(configuration).convert(descriptor);
     validatedMapping(descriptor, rootSchema);
@@ -206,7 +206,7 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
     extraMetaData.put(PB_SPECS_COMPLIANT_WRITE, String.valueOf(writeSpecsCompliant));
     extraMetaData.put(PB_UNWRAP_PROTO_WRAPPERS, String.valueOf(unwrapProtoWrappers));
     // The schema carries the unwrapped precision, so only record the key when it was configured.
-    if (configuration.get(PB_TIMESTAMP_UNIT) != null) {
+    if (unwrapProtoWrappers && configuration.get(PB_TIMESTAMP_UNIT) != null) {
       extraMetaData.put(PB_TIMESTAMP_UNIT, configuration.get(PB_TIMESTAMP_UNIT));
     }
     return new WriteContext(rootSchema, extraMetaData);
@@ -249,15 +249,14 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
    * recovers, since the low-order digits are below the column's resolution.
    */
   static long toTimestampUnit(Timestamp timestamp, TimeUnit unit) {
-    long nanos = Timestamps.toNanos(timestamp);
     switch (unit) {
       case MILLIS:
-        return Math.floorDiv(nanos, 1_000_000L);
+        return Timestamps.toMillis(timestamp);
       case MICROS:
-        return Math.floorDiv(nanos, 1_000L);
+        return Timestamps.toMicros(timestamp);
       case NANOS:
       default:
-        return nanos;
+        return Timestamps.toNanos(timestamp);
     }
   }
 

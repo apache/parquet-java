@@ -140,7 +140,9 @@ public class ProtoSchemaConverter {
         config.getBoolean(ProtoWriteSupport.PB_SPECS_COMPLIANT_WRITE, false),
         config.getInt(PB_MAX_RECURSION, 5),
         config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false),
-        ProtoWriteSupport.parseTimestampUnit(config.get(ProtoWriteSupport.PB_TIMESTAMP_UNIT)));
+        config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false)
+            ? ProtoWriteSupport.parseTimestampUnit(config.get(ProtoWriteSupport.PB_TIMESTAMP_UNIT))
+            : TimeUnit.NANOS);
   }
 
   /**
