@@ -1506,16 +1506,19 @@ public class ParquetMetadataConverter {
     List<RowGroup> newRowGroups = new ArrayList<RowGroup>();
     long preStartIndex = 0;
     long preCompressedSize = 0;
-    boolean firstColumnWithMetadata = true;
+    // The start of a row group is the smallest offset of its column chunks. If some column chunks have no plain
+    // text
+    // metadata (columns encrypted with a column specific key), their offsets are unknown, so the row group offsets
+    // are used instead. Column encryption is the same in all row groups, so checking the first one is enough.
+    boolean allColumnsHaveMetadata = true;
     if (rowGroups != null && !rowGroups.isEmpty()) {
-      firstColumnWithMetadata = rowGroups.get(0).getColumns().get(0).isSetMeta_data();
+      allColumnsHaveMetadata = allColumnsHaveMetadata(rowGroups.get(0));
     }
     for (RowGroup rowGroup : rowGroups) {
       long totalSize = 0;
       long startIndex;
-      ColumnChunk columnChunk = rowGroup.getColumns().get(0);
-      if (firstColumnWithMetadata) {
-        startIndex = getOffset(columnChunk);
+      if (allColumnsHaveMetadata) {
+        startIndex = getMinColumnChunkOffset(rowGroup);
       } else {
         assert rowGroup.isSetFile_offset();
         assert rowGroup.isSetTotal_compressed_size();
@@ -1622,6 +1625,43 @@ public class ParquetMetadataConverter {
       return rowGroup.getFile_offset();
     }
     return getOffset(rowGroup.getColumns().get(0));
+  }
+
+  private static boolean allColumnsHaveMetadata(RowGroup rowGroup) {
+    for (ColumnChunk columnChunk : rowGroup.getColumns()) {
+      if (!columnChunk.isSetMeta_data()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the smallest first-page offset of the column chunks of the row group, which is where the row group
+   * starts in the file. The specification only requires {@link RowGroup#columns} to be in schema order; the column
+   * chunks themselves may be laid out in the file in any order, so the first column chunk is not necessarily the
+   * first one in the file.
+   *
+   * @throws ParquetDecodingException if the row group has no column chunks or a column chunk has no plain text
+   *     metadata
+   */
+  // Visible for testing
+  static long getMinColumnChunkOffset(RowGroup rowGroup) {
+    List<ColumnChunk> columns = rowGroup.getColumns();
+    if (columns.isEmpty()) {
+      throw new ParquetDecodingException("Row group has no column chunks");
+    }
+    long minOffset = Long.MAX_VALUE;
+    for (int i = 0; i < columns.size(); i++) {
+      ColumnChunk columnChunk = columns.get(i);
+      if (!columnChunk.isSetMeta_data()) {
+        throw new ParquetDecodingException(
+            "Column chunk " + i
+                + " of a row group has no plain text metadata, but all column chunks of the first row group have it");
+      }
+      minOffset = Math.min(minOffset, getOffset(columnChunk));
+    }
+    return minOffset;
   }
 
   // Visible for testing
