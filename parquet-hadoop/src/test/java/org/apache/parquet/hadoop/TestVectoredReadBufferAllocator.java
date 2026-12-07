@@ -18,12 +18,8 @@
  */
 package org.apache.parquet.hadoop;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -51,24 +47,28 @@ class TestVectoredReadBufferAllocator {
       ByteBuffer first = owner.allocate(32);
       ByteBuffer second = owner.allocate(32);
       owner.allocate(8); // A filesystem checksum allocation does not appear in the range results.
-      assertEquals(first, second); // Content equality must not collapse distinct original allocations.
+      assertThat(second).isEqualTo(first); // Content equality must not collapse distinct original allocations.
       ByteBuffer firstResult = first.slice();
       ByteBuffer secondResult = second.slice();
-      assertNotSame(first, firstResult);
-      assertNotSame(second, secondResult);
+      assertThat(firstResult).isNotSameAs(first);
+      assertThat(secondResult).isNotSameAs(second);
 
       owner.transferTo(rowGroup);
       owner.close();
-      assertEquals(0, delegate.releases.get());
+      assertThat(delegate.releases.get()).isZero();
       firstResult.put(0, (byte) 37);
-      assertEquals(37, first.get(0));
-      assertThrows(IllegalStateException.class, () -> owner.allocate(1));
-      assertThrows(IllegalStateException.class, () -> owner.transferTo(rowGroup));
+      assertThat(first.get(0)).isEqualTo((byte) 37);
+      assertThatThrownBy(() -> owner.allocate(1))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Vectored read is no longer accepting buffer allocations");
+      assertThatThrownBy(() -> owner.transferTo(rowGroup))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Vectored read buffer ownership has already been stopped or transferred");
 
       rowGroup.close();
-      assertEquals(3, delegate.releases.get());
+      assertThat(delegate.releases.get()).isEqualTo(3);
     }
-    assertEquals(3, delegate.releases.get());
+    assertThat(delegate.releases.get()).isEqualTo(3);
   }
 
   @Test
@@ -80,16 +80,20 @@ class TestVectoredReadBufferAllocator {
       ByteBuffer buffer = owner.allocate(32);
       owner.stopAllocating();
       owner.stopAllocating();
-      assertThrows(IllegalStateException.class, () -> owner.allocate(16));
-      assertThrows(IllegalStateException.class, () -> owner.transferTo(rowGroup));
-      assertEquals(1, delegate.allocations.get());
-      assertEquals(0, delegate.releases.get());
+      assertThatThrownBy(() -> owner.allocate(16))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Vectored read is no longer accepting buffer allocations");
+      assertThatThrownBy(() -> owner.transferTo(rowGroup))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Vectored read buffer ownership has already been stopped or transferred");
+      assertThat(delegate.allocations.get()).isEqualTo(1);
+      assertThat(delegate.releases.get()).isZero();
       buffer.putInt(0, 1234); // An already accepted read may still finish after abort.
-      assertEquals(1234, buffer.getInt(0));
+      assertThat(buffer.getInt(0)).isEqualTo(1234);
 
       owner.close(); // The caller has now established that the read finished.
       owner.close();
-      assertEquals(1, delegate.releases.get());
+      assertThat(delegate.releases.get()).isEqualTo(1);
     }
   }
 
@@ -101,16 +105,20 @@ class TestVectoredReadBufferAllocator {
         ByteBufferReleaser rowGroup = new ByteBufferReleaser(tracking)) {
       ByteBuffer original = owner.allocate(32);
       owner.allocate(32);
-      assertThrows(IllegalArgumentException.class, () -> owner.release(original.slice()));
-      assertEquals(0, delegate.releases.get());
+      assertThatThrownBy(() -> owner.release(original.slice()))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Buffer is not owned by this vectored read");
+      assertThat(delegate.releases.get()).isZero();
       owner.release(original);
-      assertEquals(1, delegate.releases.get());
-      assertThrows(IllegalArgumentException.class, () -> owner.release(original));
+      assertThat(delegate.releases.get()).isEqualTo(1);
+      assertThatThrownBy(() -> owner.release(original))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Buffer is not owned by this vectored read");
 
       owner.transferTo(rowGroup);
       owner.close();
       rowGroup.close();
-      assertEquals(2, delegate.releases.get());
+      assertThat(delegate.releases.get()).isEqualTo(2);
     }
   }
 
@@ -144,24 +152,26 @@ class TestVectoredReadBufferAllocator {
       ExecutorService executor = Executors.newFixedThreadPool(2);
       try {
         Future<ByteBuffer> allocation = executor.submit(() -> owner.allocate(32));
-        assertTrue(allocationStarted.await(10, TimeUnit.SECONDS));
+        assertThat(allocationStarted.await(10, TimeUnit.SECONDS)).isTrue();
         executor.submit(owner::stopAllocating).get(5, TimeUnit.SECONDS);
-        assertFalse(allocation.isDone());
-        assertEquals(0, releases.get());
+        assertThat(allocation).isNotDone();
+        assertThat(releases.get()).isZero();
 
         allowAllocation.countDown();
         ByteBuffer buffer = allocation.get(10, TimeUnit.SECONDS);
         buffer.putInt(0, 1234);
-        assertEquals(1234, buffer.getInt(0));
-        assertEquals(0, releases.get());
-        assertThrows(IllegalStateException.class, () -> owner.allocate(32));
+        assertThat(buffer.getInt(0)).isEqualTo(1234);
+        assertThat(releases.get()).isZero();
+        assertThatThrownBy(() -> owner.allocate(32))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Vectored read is no longer accepting buffer allocations");
         owner.close();
-        assertEquals(1, releases.get());
+        assertThat(releases.get()).isEqualTo(1);
       } finally {
         allowAllocation.countDown();
         owner.stopAllocating();
         executor.shutdownNow();
-        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
       }
     }
   }
@@ -178,7 +188,7 @@ class TestVectoredReadBufferAllocator {
         List<Future<?>> workers = new ArrayList<>();
         for (int worker = 0; worker < 4; worker++) {
           workers.add(executor.submit(() -> {
-            assertTrue(start.await(10, TimeUnit.SECONDS));
+            assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
             for (int allocation = 0; allocation < 100; allocation++) {
               try {
                 owner.allocate(32);
@@ -191,7 +201,7 @@ class TestVectoredReadBufferAllocator {
           }));
         }
         Future<?> abort = executor.submit(() -> {
-          assertTrue(firstAllocation.await(10, TimeUnit.SECONDS));
+          assertThat(firstAllocation.await(10, TimeUnit.SECONDS)).isTrue();
           owner.stopAllocating();
           return null;
         });
@@ -200,16 +210,18 @@ class TestVectoredReadBufferAllocator {
           worker.get(10, TimeUnit.SECONDS);
         }
         abort.get(10, TimeUnit.SECONDS);
-        assertTrue(delegate.allocations.get() > 0);
-        assertEquals(0, delegate.releases.get());
-        assertThrows(IllegalStateException.class, () -> owner.allocate(32));
+        assertThat(delegate.allocations.get()).isPositive();
+        assertThat(delegate.releases.get()).isZero();
+        assertThatThrownBy(() -> owner.allocate(32))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Vectored read is no longer accepting buffer allocations");
         owner.close();
-        assertEquals(delegate.allocations.get(), delegate.releases.get());
+        assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
       } finally {
         start.countDown();
         owner.stopAllocating();
         executor.shutdownNow();
-        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
       }
     }
   }
@@ -230,12 +242,13 @@ class TestVectoredReadBufferAllocator {
     owner.allocate(8);
     owner.allocate(8);
     owner.allocate(8);
-    AutoCloseables.ParquetCloseResourceException error =
-        assertThrows(AutoCloseables.ParquetCloseResourceException.class, owner::close);
-    assertSame(failure, error.getCause());
-    assertEquals(3, releases.get());
+    assertThatThrownBy(owner::close)
+        .isInstanceOf(AutoCloseables.ParquetCloseResourceException.class)
+        .hasMessage("Unable to close resource")
+        .hasCauseReference(failure);
+    assertThat(releases.get()).isEqualTo(3);
     owner.close();
-    assertEquals(3, releases.get());
+    assertThat(releases.get()).isEqualTo(3);
   }
 
   private static final class CountingAllocator extends HeapByteBufferAllocator {

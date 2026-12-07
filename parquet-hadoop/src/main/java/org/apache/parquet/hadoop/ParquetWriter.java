@@ -26,8 +26,10 @@ import java.util.Objects;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.bytes.ByteBufferAllocator;
+import org.apache.parquet.column.ContentDefinedChunkingOptions;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.values.alp.AlpConfig;
 import org.apache.parquet.compression.CompressionCodecFactory;
 import org.apache.parquet.conf.HadoopParquetConfiguration;
 import org.apache.parquet.conf.ParquetConfiguration;
@@ -684,6 +686,28 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * See {@link ParquetProperties.Builder#withContentDefinedChunking(ContentDefinedChunkingOptions)},
+     * with {@link ContentDefinedChunkingOptions#DEFAULT}.
+     *
+     * @return this builder for method chaining
+     */
+    public SELF withContentDefinedChunking() {
+      encodingPropsBuilder.withContentDefinedChunking();
+      return self();
+    }
+
+    /**
+     * See {@link ParquetProperties.Builder#withContentDefinedChunking(ContentDefinedChunkingOptions)}.
+     *
+     * @param options the content defined chunking settings, or {@code null} to disable it
+     * @return this builder for method chaining
+     */
+    public SELF withContentDefinedChunking(ContentDefinedChunkingOptions options) {
+      encodingPropsBuilder.withContentDefinedChunking(options);
+      return self();
+    }
+
+    /**
      * Set the Parquet format dictionary page size used by the constructed
      * writer.
      *
@@ -736,6 +760,36 @@ public class ParquetWriter<T> implements Closeable {
 
     public SELF withByteStreamSplitEncoding(String columnPath, boolean enableByteStreamSplit) {
       encodingPropsBuilder.withByteStreamSplitEncoding(columnPath, enableByteStreamSplit);
+      return self();
+    }
+
+    public SELF withAlp() {
+      encodingPropsBuilder.withAlp();
+      return self();
+    }
+
+    public SELF withAlp(AlpConfig config) {
+      encodingPropsBuilder.withAlp(config);
+      return self();
+    }
+
+    public SELF withAlp(String columnPath) {
+      encodingPropsBuilder.withAlp(columnPath);
+      return self();
+    }
+
+    public SELF withAlp(String columnPath, AlpConfig config) {
+      encodingPropsBuilder.withAlp(columnPath, config);
+      return self();
+    }
+
+    public SELF withoutAlp() {
+      encodingPropsBuilder.withoutAlp();
+      return self();
+    }
+
+    public SELF withoutAlp(String columnPath) {
+      encodingPropsBuilder.withoutAlp(columnPath);
       return self();
     }
 

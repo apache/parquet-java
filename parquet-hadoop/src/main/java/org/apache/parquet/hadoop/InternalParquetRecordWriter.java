@@ -23,12 +23,14 @@ import static java.lang.Math.min;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.ColumnWriteStore;
 import org.apache.parquet.column.ParquetProperties;
+import org.apache.parquet.column.impl.ContentDefinedChunker;
 import org.apache.parquet.column.values.bloomfilter.BloomFilterWriteStore;
 import org.apache.parquet.compression.CompressionCodecFactory.BytesInputCompressor;
 import org.apache.parquet.crypto.InternalFileEncryptor;
@@ -50,7 +52,14 @@ class InternalParquetRecordWriter<T> {
   private final WriteSupport<T> writeSupport;
   private final MessageType schema;
   private final Map<String, String> extraMetaData;
-  private long rowGroupSizeThreshold;
+  // The row group size requested for this writer. MemoryManager may scale this down when the
+  // total allocation across all writers in the JVM exceeds its pool; rather than having
+  // MemoryManager push a recomputed value into every writer on every writer added/removed
+  // elsewhere (which was the O(N)-per-call bottleneck behind PARQUET-2412), this value stays
+  // fixed and the effective, possibly-scaled threshold is computed on demand in
+  // getRowGroupSizeThreshold().
+  private final long rowGroupSizeThreshold;
+  private MemoryManager memoryManager;
   private final int rowGroupRecordCountThreshold;
   private long nextRowGroupSize;
   private final Function<ColumnDescriptor, BytesInputCompressor> compressorProvider;
@@ -64,6 +73,7 @@ class InternalParquetRecordWriter<T> {
   private long lastRowGroupEndPos = 0;
 
   private ColumnWriteStore columnStore;
+  private final List<ContentDefinedChunker> contentDefinedChunkers;
   private ColumnChunkPageWriteStore pageStore;
   private BloomFilterWriteStore bloomFilterWriteStore;
   private RecordConsumer recordConsumer;
@@ -100,6 +110,9 @@ class InternalParquetRecordWriter<T> {
     this.props = props;
     this.fileEncryptor = parquetFileWriter.getEncryptor();
     this.rowGroupOrdinal = 0;
+    this.contentDefinedChunkers = props.isContentDefinedChunkingEnabled()
+        ? ContentDefinedChunker.forColumns(schema, props.getContentDefinedChunkingOptions())
+        : null;
     initStore();
     recordCountForNextMemCheck = props.getMinRowCountForPageSizeCheck();
   }
@@ -121,7 +134,7 @@ class InternalParquetRecordWriter<T> {
     pageStore = columnChunkPageWriteStore;
     bloomFilterWriteStore = columnChunkPageWriteStore;
 
-    columnStore = props.newColumnWriteStore(schema, pageStore, bloomFilterWriteStore);
+    columnStore = props.newColumnWriteStore(schema, pageStore, bloomFilterWriteStore, contentDefinedChunkers);
     MessageColumnIO columnIO = new ColumnIOFactory(validating).getColumnIO(schema);
     this.recordConsumer = columnIO.getRecordWriter(columnStore);
     writeSupport.prepareForWrite(recordConsumer);
@@ -222,7 +235,7 @@ class InternalParquetRecordWriter<T> {
     try {
       recordConsumer.flush();
       LOG.debug("Flushing mem columnStore to file. allocated memory: {}", columnStore.getAllocatedSize());
-      if (columnStore.getAllocatedSize() > (3 * rowGroupSizeThreshold)) {
+      if (columnStore.getAllocatedSize() > (3 * getRowGroupSizeThreshold())) {
         LOG.warn("Too much memory used: {}", columnStore.memUsageString());
       }
 
@@ -233,7 +246,7 @@ class InternalParquetRecordWriter<T> {
         pageStore.flushToFileWriter(parquetFileWriter);
         recordCount = 0;
         parquetFileWriter.endBlock();
-        this.nextRowGroupSize = Math.min(parquetFileWriter.getNextRowGroupSize(), rowGroupSizeThreshold);
+        this.nextRowGroupSize = Math.min(parquetFileWriter.getNextRowGroupSize(), getRowGroupSizeThreshold());
       }
     } finally {
       AutoCloseables.uncheckedClose(columnStore, pageStore, bloomFilterWriteStore);
@@ -243,12 +256,18 @@ class InternalParquetRecordWriter<T> {
     }
   }
 
-  long getRowGroupSizeThreshold() {
-    return rowGroupSizeThreshold;
+  void setMemoryManager(MemoryManager memoryManager) {
+    this.memoryManager = memoryManager;
   }
 
-  void setRowGroupSizeThreshold(long rowGroupSizeThreshold) {
-    this.rowGroupSizeThreshold = rowGroupSizeThreshold;
+  /**
+   * @return the row group size requested at construction, scaled down by the owning
+   * MemoryManager's current scale factor if one is attached.
+   */
+  long getRowGroupSizeThreshold() {
+    return memoryManager == null
+        ? rowGroupSizeThreshold
+        : (long) Math.floor(rowGroupSizeThreshold * memoryManager.getScale());
   }
 
   MessageType getSchema() {

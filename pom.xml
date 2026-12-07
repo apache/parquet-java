@@ -75,16 +75,16 @@
     <jackson.datatype.groupId>com.fasterxml.jackson.datatype</jackson.datatype.groupId>
     <jackson.package>com.fasterxml.jackson</jackson.package>
     <!-- To upgrade jackson, check the jdk versions inside the jar and include any new versions in the shading in parquet-jackson. -->
-    <jackson.version>2.22.4</jackson.version>
-    <jackson-databind.version>2.22.4</jackson-databind.version>
-    <jackson-annotations.version>2.22</jackson-annotations.version>
-    <japicmp.version>0.26.5</japicmp.version>
+    <jackson.version>2.23.0</jackson.version>
+    <jackson-databind.version>2.23.0</jackson-databind.version>
+    <jackson-annotations.version>2.23</jackson-annotations.version>
+    <japicmp.version>0.28.0</japicmp.version>
     <javax.annotation.version>1.3.2</javax.annotation.version>
-    <spotless.version>3.10.4</spotless.version>
+    <spotless.version>3.12.0</spotless.version>
     <shade.prefix>shaded.parquet</shade.prefix>
     <!-- Guarantees no newer classes/methods/constants are used by parquet. -->
     <hadoop.version>3.4.2</hadoop.version>
-    <previous.version>1.18.0</previous.version>
+    <previous.version>1.18.2</previous.version>
     <thrift.executable>thrift</thrift.executable>
     <format.thrift.executable>${thrift.executable}</format.thrift.executable>
     <thrift-maven-plugin.version>0.10.0</thrift-maven-plugin.version>
@@ -94,15 +94,15 @@
     <semver.api.version>0.9.33</semver.api.version>
     <slf4j.version>1.7.33</slf4j.version>
     <avro.version>1.12.2</avro.version>
-    <guava.version>33.7.2-jre</guava.version>
-    <brotli-codec.version>0.1.1</brotli-codec.version>
+    <guava.version>33.8.0-jre</guava.version>
+    <brotli4j.version>1.24.0</brotli4j.version>
     <assertj.version>3.27.7</assertj.version>
     <junit.version>6.1.3</junit.version>
     <assertj.version>3.27.7</assertj.version>
-    <mockito.version>5.24.0</mockito.version>
+    <mockito.version>5.25.0</mockito.version>
     <net.openhft.version>0.27ea1</net.openhft.version>
-    <build-helper-maven-plugin.version>3.6.2</build-helper-maven-plugin.version>
-    <exec-maven-plugin.version>3.6.4</exec-maven-plugin.version>
+    <build-helper-maven-plugin.version>3.8.0</build-helper-maven-plugin.version>
+    <exec-maven-plugin.version>3.7.0</exec-maven-plugin.version>
     <nexus-staging-maven-plugin.version>1.7.0</nexus-staging-maven-plugin.version>
     <protoc-jar-maven-plugin.version>3.11.4</protoc-jar-maven-plugin.version>
     <jts.version>1.20.0</jts.version>
@@ -111,10 +111,10 @@
     <opencsv.version>2.3</opencsv.version>
     <jcommander.version>1.82</jcommander.version>
     <tukaani.version>1.12</tukaani.version>
-    <zstd-jni.version>1.5.7-24</zstd-jni.version>
+    <zstd-jni.version>1.6.0-1</zstd-jni.version>
     <commons-text.version>1.15.0</commons-text.version>
     <jsr305.version>3.0.2</jsr305.version>
-    <commons-lang3.version>3.21.0</commons-lang3.version>
+    <commons-lang3.version>3.22.0</commons-lang3.version>
 
     <!-- properties for the profiles -->
     <surefire.argLine>-XX:MaxJavaStackTraceDepth=8</surefire.argLine>
@@ -361,6 +361,28 @@
                 <fail>true</fail>
               </configuration>
             </execution>
+            <execution>
+              <id>enforce-assertj-imports</id>
+              <phase>process-test-sources</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration>
+                <rules>
+                  <RestrictImports>
+                    <reason>Use AssertJ (assertThat, assertThatThrownBy, assumeThat) instead of JUnit assertions and assumptions</reason>
+                    <includeTestCode>true</includeTestCode>
+                    <bannedImports>
+                      <bannedImport>org.junit.jupiter.api.Assertions</bannedImport>
+                      <bannedImport>static org.junit.jupiter.api.Assertions.**</bannedImport>
+                      <bannedImport>org.junit.jupiter.api.Assumptions</bannedImport>
+                      <bannedImport>static org.junit.jupiter.api.Assumptions.**</bannedImport>
+                    </bannedImports>
+                  </RestrictImports>
+                </rules>
+                <fail>true</fail>
+              </configuration>
+            </execution>
           </executions>
         </plugin>
         <plugin>
@@ -523,7 +545,7 @@
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>buildnumber-maven-plugin</artifactId>
         <!-- Warning! 3.2.1 caused issues during verification, 3.3.1 is known to work correctly. -->
-        <version>3.3.1</version>
+        <version>3.4.0</version>
         <configuration>
           <!-- Source distributions carry no .git metadata, so the revision cannot be read.
                Record an explicit value instead of leaving ${buildNumber} unresolved. -->
@@ -633,6 +655,8 @@
               <ignoreMissingClassesByRegularExpression>${shade.prefix}.*</ignoreMissingClassesByRegularExpression>
             </ignoreMissingClassesByRegularExpressions>
             <ignoreMissingOldVersion>true</ignoreMissingOldVersion>
+            <!-- Suppresses individual false-positive compatibility changes per class -->
+            <postAnalysisScript>${maven.multiModuleProjectDirectory}/dev/japicmp-post-analysis.groovy</postAnalysisScript>
             <excludeModules>
               <!-- Excluding the following modules because they are not part of the parquet public API -->
               <excludeModule>parquet-benchmarks</excludeModule>

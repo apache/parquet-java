@@ -57,6 +57,7 @@ import org.apache.hadoop.io.ArrayWritable;
 import org.apache.hadoop.mapreduce.RecordReader;
 import org.apache.hadoop.mapreduce.TaskAttemptContext;
 import org.apache.hadoop.mapreduce.TaskAttemptID;
+import org.apache.hadoop.mapreduce.task.TaskAttemptContextImpl;
 import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.Version;
 import org.apache.parquet.bytes.BytesInput;
@@ -93,7 +94,6 @@ import org.apache.parquet.hadoop.metadata.FileMetaData;
 import org.apache.parquet.hadoop.metadata.GlobalMetaData;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.hadoop.metadata.StrictKeyValueMetadataMergeStrategy;
-import org.apache.parquet.hadoop.util.ContextUtil;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.hadoop.util.HadoopOutputFile;
 import org.apache.parquet.hadoop.util.HiddenFileFilter;
@@ -115,7 +115,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.slf4j.Logger;
@@ -127,7 +128,12 @@ import org.slf4j.LoggerFactory;
  * This verifies that the vector IO code path is correct, and that
  * the default path continues to work.
  */
+@ParameterizedClass(name = "vectoredRead = {0}")
+@ValueSource(booleans = {true, false})
 public class TestParquetFileWriter {
+
+  @Parameter
+  private boolean vectoredRead;
 
   private static final Logger LOG = LoggerFactory.getLogger(TestParquetFileWriter.class);
 
@@ -205,6 +211,9 @@ public class TestParquetFileWriter {
 
   @Test
   public void testWriteMode() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     MessageType schema = MessageTypeParser.parseMessageType(
         "message m { required group a {required binary b;} required group " + "c { required int64 d; }}");
     Configuration conf = new Configuration();
@@ -216,9 +225,8 @@ public class TestParquetFileWriter {
     Files.deleteIfExists(java.nio.file.Paths.get(path.toUri()));
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testWriteRead(boolean vectoredRead) throws Exception {
+  @Test
+  public void testWriteRead() throws Exception {
     Path path = newTempPath();
     Configuration configuration = getTestConfiguration(vectoredRead);
 
@@ -317,9 +325,8 @@ public class TestParquetFileWriter {
     PrintFooter.main(new String[] {path.toString()});
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testWriteReadWithRecordReader(boolean vectoredRead) throws Exception {
+  @Test
+  public void testWriteReadWithRecordReader() throws Exception {
     Path path = newTempPath();
     Configuration configuration = getTestConfiguration(vectoredRead);
 
@@ -387,7 +394,7 @@ public class TestParquetFileWriter {
     ParquetInputFormat input = new ParquetInputFormat();
     configuration.set(READ_SUPPORT_CLASS, GroupReadSupport.class.getName());
     TaskAttemptID taskAttemptID = TaskAttemptID.forName("attempt_0_1_m_1_1");
-    TaskAttemptContext taskContext = ContextUtil.newTaskAttemptContext(configuration, taskAttemptID);
+    TaskAttemptContext taskContext = new TaskAttemptContextImpl(configuration, taskAttemptID);
     RecordReader<Void, ArrayWritable> reader = input.createRecordReader(split, taskContext);
     assertThat(reader).isInstanceOf(ParquetRecordReader.class);
     // RowGroup.file_offset is checked here
@@ -397,6 +404,9 @@ public class TestParquetFileWriter {
 
   @Test
   public void testWriteEmptyBlock() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     Path path = newTempPath();
     Configuration configuration = new Configuration();
 
@@ -409,9 +419,8 @@ public class TestParquetFileWriter {
         .hasMessage("End block with zero record");
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testBloomFilterWriteRead(boolean vectoredRead) throws Exception {
+  @Test
+  public void testBloomFilterWriteRead() throws Exception {
     MessageType schema = MessageTypeParser.parseMessageType("message test { required binary foo; }");
     Path path = newTempPath();
     Configuration configuration = getTestConfiguration(vectoredRead);
@@ -453,6 +462,9 @@ public class TestParquetFileWriter {
 
   @Test
   public void testAddBloomFilterStringResolvesUnambiguousDottedColumn() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     MessageType schema = Types.buildMessage().required(BINARY).named("a.b").named("test");
     Path path = newTempPath();
     Configuration configuration = new Configuration();
@@ -483,6 +495,9 @@ public class TestParquetFileWriter {
 
   @Test
   public void testAddBloomFilterStringRejectsAmbiguousDottedColumn() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     MessageType schema = Types.buildMessage()
         .required(BINARY)
         .named("a.b")
@@ -503,9 +518,8 @@ public class TestParquetFileWriter {
     writer.close();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testWriteReadDataPageV2(boolean vectoredRead) throws Exception {
+  @Test
+  public void testWriteReadDataPageV2() throws Exception {
     Path path = newTempPath();
     Configuration configuration = getTestConfiguration(vectoredRead);
 
@@ -612,9 +626,8 @@ public class TestParquetFileWriter {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testAlignmentWithPadding(boolean vectoredRead) throws Exception {
+  @Test
+  public void testAlignmentWithPadding() throws Exception {
     Path path = newTempPath();
     Configuration conf = getTestConfiguration(vectoredRead);
     // Disable writing out checksums as hardcoded byte offsets in assertions below expect it
@@ -736,9 +749,8 @@ public class TestParquetFileWriter {
     PrintFooter.main(new String[] {path.toString()});
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testAlignmentWithNoPaddingNeeded(boolean vectoredRead) throws Exception {
+  @Test
+  public void testAlignmentWithNoPaddingNeeded() throws Exception {
     Path path = newTempPath();
     Configuration conf = getTestConfiguration(vectoredRead);
     // Disable writing out checksums as hardcoded byte offsets in assertions below expect it
@@ -861,9 +873,8 @@ public class TestParquetFileWriter {
     PrintFooter.main(new String[] {path.toString()});
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testConvertToThriftStatistics(boolean vectoredRead) throws Exception {
+  @Test
+  public void testConvertToThriftStatistics() throws Exception {
     long[] longArray =
         new long[] {39L, 99L, 12L, 1000L, 65L, 542L, 2533461316L, -253346131996L, Long.MAX_VALUE, Long.MIN_VALUE
         };
@@ -884,9 +895,8 @@ public class TestParquetFileWriter {
     assertThat(convertedBackStats.getNumNulls()).isEqualTo(parquetMRstats.getNumNulls());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testWriteReadStatistics(boolean vectoredRead) throws Exception {
+  @Test
+  public void testWriteReadStatistics() throws Exception {
     // this test assumes statistics will be read
     assumeThat(shouldIgnoreStatistics(Version.FULL_VERSION, BINARY)).isFalse();
 
@@ -979,9 +989,8 @@ public class TestParquetFileWriter {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testMetaDataFile(boolean vectoredRead) throws Exception {
+  @Test
+  public void testMetaDataFile() throws Exception {
 
     Path testDirPath = new Path(Files.createTempDirectory(tempDir, "folder").toUri());
     Configuration configuration = getTestConfiguration(vectoredRead);
@@ -1025,9 +1034,8 @@ public class TestParquetFileWriter {
     validateFooters(footers);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testWriteReadStatisticsAllNulls(boolean vectoredRead) throws Exception {
+  @Test
+  public void testWriteReadStatisticsAllNulls() throws Exception {
     // this test assumes statistics will be read
     assumeThat(shouldIgnoreStatistics(Version.FULL_VERSION, BINARY)).isFalse();
 
@@ -1157,9 +1165,8 @@ public class TestParquetFileWriter {
     assertThat(((DataPageV1) page).getBytes().toByteArray()).isEqualTo(bytes.toByteArray());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testMergeMetadata(boolean vectoredRead) {
+  @Test
+  public void testMergeMetadata() {
     FileMetaData md1 = new FileMetaData(
         new MessageType(
             "root1", new PrimitiveType(REPEATED, BINARY, "a"), new PrimitiveType(OPTIONAL, BINARY, "b")),
@@ -1178,9 +1185,8 @@ public class TestParquetFileWriter {
         .isEqualTo(merged.getSchema());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testMergeFooters(boolean vectoredRead) {
+  @Test
+  public void testMergeFooters() {
     List<BlockMetaData> oneBlocks = new ArrayList<BlockMetaData>();
     oneBlocks.add(new BlockMetaData());
     oneBlocks.add(new BlockMetaData());
@@ -1231,9 +1237,8 @@ public class TestParquetFileWriter {
    * {@link ParquetFileWriter#mergeFooters(Path, List)} expects a fully-qualified
    * path for the root and crashes if a relative one is provided.
    */
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testWriteMetadataFileWithRelativeOutputPath(boolean vectoredRead) throws IOException {
+  @Test
+  public void testWriteMetadataFileWithRelativeOutputPath() throws IOException {
     Configuration conf = getTestConfiguration(vectoredRead);
     FileSystem fs = FileSystem.get(conf);
     Path relativeRoot = new Path("target/_test_relative");
@@ -1254,9 +1259,8 @@ public class TestParquetFileWriter {
     ParquetFileWriter.writeMetadataFile(conf, relativeRoot, footers, JobSummaryLevel.ALL);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testColumnIndexWriteRead(boolean vectoredRead) throws Exception {
+  @Test
+  public void testColumnIndexWriteRead() throws Exception {
     // Don't truncate
     testColumnIndexWriteRead(vectoredRead, Integer.MAX_VALUE);
     // Truncate to DEFAULT_COLUMN_INDEX_TRUNCATE_LENGTH
@@ -1436,9 +1440,8 @@ public class TestParquetFileWriter {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testMergeMetadataWithConflictingKeyValues(boolean vectoredRead) {
+  @Test
+  public void testMergeMetadataWithConflictingKeyValues() {
     Map<String, String> keyValues1 = new HashMap<String, String>() {
       {
         put("a", "b");
@@ -1471,9 +1474,8 @@ public class TestParquetFileWriter {
     assertThat(mergedValue).isIn("b,c", "c,b");
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testMergeMetadataWithNoConflictingKeyValues(boolean vectoredRead) {
+  @Test
+  public void testMergeMetadataWithNoConflictingKeyValues() {
     Map<String, String> keyValues1 = new HashMap<String, String>() {
       {
         put("a", "b");
@@ -1537,11 +1539,17 @@ public class TestParquetFileWriter {
 
   @Test
   public void testNoFlushWhenEndFailsWithIOException() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     assertEndFailureDoesNotFlush(new IOException("injected end() failure"));
   }
 
   @Test
   public void testNoFlushWhenEndFailsWithRuntimeException() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     // Validate that non-IOException failures are also caught and mark the writer aborted.
     assertEndFailureDoesNotFlush(new RuntimeException("injected end() failure"));
   }
@@ -1606,6 +1614,9 @@ public class TestParquetFileWriter {
 
   @Test
   public void testNoFlushWhenRecordWriterCloseFailsWithError() throws Exception {
+    assumeThat(vectoredRead)
+        .as("independent of vectoredRead, so it only needs to run once")
+        .isTrue();
     // An Error thrown from close() outside ParquetFileWriter (e.g. finalizeWrite) must abort
     // before the finally flushes, so an incomplete file is never committed.
     java.nio.file.Path path = tempDir.resolve(java.util.UUID.randomUUID() + ".tmp");

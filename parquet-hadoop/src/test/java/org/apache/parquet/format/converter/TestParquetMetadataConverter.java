@@ -50,7 +50,6 @@ import static org.assertj.core.data.Offset.offset;
 
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -591,11 +590,6 @@ public class TestParquetMetadataConverter {
           .isEqualTo(encoding);
     }
     for (org.apache.parquet.format.Encoding encoding : org.apache.parquet.format.Encoding.values()) {
-      // ALP is in the format spec but is not implemented on the Java side yet, so it has no
-      // org.apache.parquet.column.Encoding to round trip through. Remove this once it does.
-      if (encoding == org.apache.parquet.format.Encoding.ALP) {
-        continue;
-      }
       assertThat(parquetMetadataConverter.getEncoding(parquetMetadataConverter.getEncoding(encoding)))
           .isEqualTo(encoding);
     }
@@ -1647,18 +1641,18 @@ public class TestParquetMetadataConverter {
       stats.updateStats(100l);
       builder.add(
           stats,
-          withSizeStats ? new SizeStatistics(type, 0, LongArrayList.of(1, 2), LongArrayList.of(6, 5)) : null);
+          withSizeStats ? new SizeStatistics(type, 0, Arrays.asList(1L, 2L), Arrays.asList(6L, 5L)) : null);
       stats = Statistics.createStats(type);
       stats.incrementNumNulls(111);
       builder.add(
           stats,
-          withSizeStats ? new SizeStatistics(type, 0, LongArrayList.of(3, 4), LongArrayList.of(4, 3)) : null);
+          withSizeStats ? new SizeStatistics(type, 0, Arrays.asList(3L, 4L), Arrays.asList(4L, 3L)) : null);
       stats = Statistics.createStats(type);
       stats.updateStats(200l);
       stats.updateStats(500l);
       builder.add(
           stats,
-          withSizeStats ? new SizeStatistics(type, 0, LongArrayList.of(5, 6), LongArrayList.of(2, 1)) : null);
+          withSizeStats ? new SizeStatistics(type, 0, Arrays.asList(5L, 6L), Arrays.asList(2L, 1L)) : null);
       org.apache.parquet.format.ColumnIndex parquetColumnIndex =
           ParquetMetadataConverter.toParquetColumnIndex(type, builder.build());
       ColumnIndex columnIndex = ParquetMetadataConverter.fromParquetColumnIndex(type, parquetColumnIndex);
