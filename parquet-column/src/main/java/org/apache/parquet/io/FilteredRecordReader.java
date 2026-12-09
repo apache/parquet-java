@@ -81,6 +81,7 @@ class FilteredRecordReader<T> extends RecordReaderImplementation<T> {
    */
   private void skipToMatch() {
     while (recordsRead < recordCount && !recordFilter.isMatch()) {
+      checkRecordStart();
       State currentState = getState(0);
       do {
         ColumnReader columnReader = currentState.column;
