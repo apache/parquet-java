@@ -408,10 +408,11 @@ class RecordReaderImplementation<T> extends RecordReader<T> {
   }
 
   /**
-   * @see org.apache.parquet.io.RecordReader#read()
+   * Checks that every repeated column is at repetition level 0, as it must be when a record starts.
+   *
+   * @throws ParquetDecodingException if a column is at another repetition level
    */
-  @Override
-  public T read() {
+  void checkRecordStart() {
     for (State state : repeatedStates) {
       int r = state.column.getCurrentRepetitionLevel();
       if (r != 0) {
@@ -422,6 +423,14 @@ class RecordReaderImplementation<T> extends RecordReader<T> {
             + ": a record must start with repetition level 0");
       }
     }
+  }
+
+  /**
+   * @see org.apache.parquet.io.RecordReader#read()
+   */
+  @Override
+  public T read() {
+    checkRecordStart();
     int currentLevel = 0;
     recordRootConverter.start();
     State currentState = states[0];

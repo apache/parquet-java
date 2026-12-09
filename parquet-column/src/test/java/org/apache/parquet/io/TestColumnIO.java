@@ -24,6 +24,8 @@ import static org.apache.parquet.example.Paper.r1;
 import static org.apache.parquet.example.Paper.r2;
 import static org.apache.parquet.example.Paper.schema;
 import static org.apache.parquet.example.Paper.schema2;
+import static org.apache.parquet.filter.ColumnPredicates.equalTo;
+import static org.apache.parquet.filter.ColumnRecordFilter.column;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.apache.parquet.schema.Type.Repetition.OPTIONAL;
@@ -56,6 +58,7 @@ import org.apache.parquet.example.data.GroupWriter;
 import org.apache.parquet.example.data.simple.NanoTime;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
+import org.apache.parquet.filter2.compat.FilterCompat;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.io.api.RecordConsumer;
 import org.apache.parquet.io.api.RecordMaterializer;
@@ -236,14 +239,16 @@ public class TestColumnIO {
             "The requested schema is not compatible with the file schema. incompatible types: required int32 e != optional int32 e");
   }
 
-  @Test
-  public void testReadFailsOnRecordStartingWithNonZeroRepetitionLevel() throws IOException {
-    MessageType listSchema = MessageTypeParser.parseMessageType(
-        "message schema { required group x (LIST) { repeated group list { required int32 element; } } }");
-    ColumnDescriptor column = listSchema.getColumns().get(0);
-    // Like parquet-testing's bad_data/ARROW-GH-45185.parquet: 5 records, 10 values with the repetition
-    // levels 1, 0, 1, 0, ..., so the first record starts with repetition level 1. The page is written
-    // directly, since the column writers don't write such pages.
+  private static final MessageType LIST_SCHEMA = MessageTypeParser.parseMessageType(
+      "message schema { required group x (LIST) { repeated group list { required int32 element; } } }");
+
+  /**
+   * Like parquet-testing's bad_data/ARROW-GH-45185.parquet: 5 records, 10 values with the repetition levels
+   * 1, 0, 1, 0, ..., so the first record starts with repetition level 1. The page is written directly, since
+   * the column writers don't write such pages.
+   */
+  private static MemPageStore recordsStartingWithNonZeroRepetitionLevel() throws IOException {
+    ColumnDescriptor column = LIST_SCHEMA.getColumns().get(0);
     RunLengthBitPackingHybridValuesWriter repetitionLevels =
         new RunLengthBitPackingHybridValuesWriter(1, 64, 64, new HeapByteBufferAllocator());
     RunLengthBitPackingHybridValuesWriter definitionLevels =
@@ -264,11 +269,35 @@ public class TestColumnIO {
             Encoding.RLE,
             Encoding.RLE,
             Encoding.PLAIN);
+    return store;
+  }
 
-    assertThatThrownBy(() -> readGroups(store, listSchema, listSchema, 5))
+  private static final String INVALID_RECORD_START_MESSAGE =
+      "Invalid repetition level 1 at the start of a record in column [x, list, element]: "
+          + "a record must start with repetition level 0";
+
+  @Test
+  public void testReadFailsOnRecordStartingWithNonZeroRepetitionLevel() throws IOException {
+    MemPageStore store = recordsStartingWithNonZeroRepetitionLevel();
+    assertThatThrownBy(() -> readGroups(store, LIST_SCHEMA, LIST_SCHEMA, 5))
         .isInstanceOf(ParquetDecodingException.class)
-        .hasMessage("Invalid repetition level 1 at the start of a record in column [x, list, element]: "
-            + "a record must start with repetition level 0");
+        .hasMessage(INVALID_RECORD_START_MESSAGE);
+  }
+
+  @Test
+  public void testFilteredReadFailsOnSkippedRecordStartingWithNonZeroRepetitionLevel() throws IOException {
+    MemPageStore store = recordsStartingWithNonZeroRepetitionLevel();
+    // No value matches, so FilteredRecordReader skips every record, starting with the invalid one.
+    RecordReader<Group> recordReader = new ColumnIOFactory(true)
+        .getColumnIO(LIST_SCHEMA)
+        .getRecordReader(
+            store,
+            new GroupRecordConverter(LIST_SCHEMA),
+            FilterCompat.get(column("x.list.element", equalTo(-1))));
+    assertThat(recordReader).isInstanceOf(FilteredRecordReader.class);
+    assertThatThrownBy(recordReader::read)
+        .isInstanceOf(ParquetDecodingException.class)
+        .hasMessage(INVALID_RECORD_START_MESSAGE);
   }
 
   @Test
