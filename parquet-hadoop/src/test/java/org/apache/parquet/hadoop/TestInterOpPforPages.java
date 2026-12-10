@@ -42,7 +42,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 public class TestInterOpPforPages {
 
-  private static final String CHANGESET = "4066f61";
+  private static final String CHANGESET = "dc29c5e";
   private static final String SUBDIR = "data/pfor";
 
   private static final String[] COLUMNS = {
@@ -87,15 +87,20 @@ public class TestInterOpPforPages {
 
   /** A family of golden pages: the file suffix and the writer settings that reproduce it. */
   private enum PageFamily {
-    PLAIN("plain", false),
-    RAW("raw", false);
+    PLAIN("plain", false, false),
+    RAW("raw", false, false),
+    AUTO("auto", true, false),
+    // Every vector a delta vector, whatever it costs, so the delta path runs on every column.
+    SEQ("seq", true, true);
 
     final String suffix;
     final boolean deltaEnabled;
+    final boolean forceDelta;
 
-    PageFamily(String suffix, boolean deltaEnabled) {
+    PageFamily(String suffix, boolean deltaEnabled, boolean forceDelta) {
       this.suffix = suffix;
       this.deltaEnabled = deltaEnabled;
+      this.forceDelta = forceDelta;
     }
   }
 
@@ -114,6 +119,7 @@ public class TestInterOpPforPages {
     }
     PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
         1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
+    writer.setForceDelta(family.forceDelta);
     for (int value : values) {
       writer.writeInteger(value);
     }
@@ -136,6 +142,7 @@ public class TestInterOpPforPages {
     }
     PforValuesWriter.LongPforValuesWriter writer = new PforValuesWriter.LongPforValuesWriter(
         1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
+    writer.setForceDelta(family.forceDelta);
     for (long value : values) {
       writer.writeLong(value);
     }
