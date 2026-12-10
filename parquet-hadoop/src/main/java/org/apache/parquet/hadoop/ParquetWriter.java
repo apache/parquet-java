@@ -26,8 +26,10 @@ import java.util.Objects;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.bytes.ByteBufferAllocator;
+import org.apache.parquet.column.ContentDefinedChunkingOptions;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.values.alp.AlpConfig;
 import org.apache.parquet.compression.CompressionCodecFactory;
 import org.apache.parquet.conf.HadoopParquetConfiguration;
 import org.apache.parquet.conf.ParquetConfiguration;
@@ -395,7 +397,6 @@ public class ParquetWriter<T> implements Closeable {
     fileWriter.start();
 
     this.codecFactory = codecFactory;
-    CompressionCodecFactory.BytesInputCompressor compressor = codecFactory.getCompressor(compressionCodecName);
 
     final Map<String, String> extraMetadata;
     if (encodingProps.getExtraMetaData() == null
@@ -418,7 +419,14 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     this.writer = new InternalParquetRecordWriter<T>(
-        fileWriter, writeSupport, schema, extraMetadata, rowGroupSize, compressor, validating, encodingProps);
+        fileWriter,
+        writeSupport,
+        schema,
+        extraMetadata,
+        rowGroupSize,
+        ColumnChunkPageWriteStore.compressorProvider(codecFactory, compressionCodecName, encodingProps),
+        validating,
+        encodingProps);
   }
 
   public void write(T object) throws IOException {
@@ -449,6 +457,8 @@ public class ParquetWriter<T> implements Closeable {
   }
 
   /**
+   * After a successful close, this is the final file size including the footer.
+   *
    * @return the total size of data written to the file and buffered in memory
    */
   public long getDataSize() {
@@ -570,6 +580,32 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * Override the compression codec for a specific column.
+     *
+     * @param columnPath dot-string path of the column (e.g. {@code "my_col"})
+     * @param codecName  the codec to use for that column
+     * @return this builder for method chaining.
+     */
+    public SELF withCompressionCodec(String columnPath, CompressionCodecName codecName) {
+      encodingPropsBuilder.withCompressionCodec(columnPath, codecName);
+      return self();
+    }
+
+    /**
+     * Set the compression level for a specific column.
+     * The valid range is codec-specific (e.g. ZSTD: negative levels trade ratio for speed, up to 22 for best compression (default 3), GZIP: 0–9 or -1 (default 6), BROTLI: 0–11 (default 1)).
+     * Pass {@code null} to unset a previously configured level for that column.
+     *
+     * @param columnPath dot-string path of the column (e.g. {@code "my_col"})
+     * @param level      codec-specific compression level, or {@code null} to unset
+     * @return this builder for method chaining.
+     */
+    public SELF withCompressionLevel(String columnPath, Integer level) {
+      encodingPropsBuilder.withCompressionLevel(columnPath, level);
+      return self();
+    }
+
+    /**
      * Set the {@link CompressionCodecFactory codec factory} used by the
      * constructed writer.
      *
@@ -650,6 +686,28 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * See {@link ParquetProperties.Builder#withContentDefinedChunking(ContentDefinedChunkingOptions)},
+     * with {@link ContentDefinedChunkingOptions#DEFAULT}.
+     *
+     * @return this builder for method chaining
+     */
+    public SELF withContentDefinedChunking() {
+      encodingPropsBuilder.withContentDefinedChunking();
+      return self();
+    }
+
+    /**
+     * See {@link ParquetProperties.Builder#withContentDefinedChunking(ContentDefinedChunkingOptions)}.
+     *
+     * @param options the content defined chunking settings, or {@code null} to disable it
+     * @return this builder for method chaining
+     */
+    public SELF withContentDefinedChunking(ContentDefinedChunkingOptions options) {
+      encodingPropsBuilder.withContentDefinedChunking(options);
+      return self();
+    }
+
+    /**
      * Set the Parquet format dictionary page size used by the constructed
      * writer.
      *
@@ -702,6 +760,36 @@ public class ParquetWriter<T> implements Closeable {
 
     public SELF withByteStreamSplitEncoding(String columnPath, boolean enableByteStreamSplit) {
       encodingPropsBuilder.withByteStreamSplitEncoding(columnPath, enableByteStreamSplit);
+      return self();
+    }
+
+    public SELF withAlp() {
+      encodingPropsBuilder.withAlp();
+      return self();
+    }
+
+    public SELF withAlp(AlpConfig config) {
+      encodingPropsBuilder.withAlp(config);
+      return self();
+    }
+
+    public SELF withAlp(String columnPath) {
+      encodingPropsBuilder.withAlp(columnPath);
+      return self();
+    }
+
+    public SELF withAlp(String columnPath, AlpConfig config) {
+      encodingPropsBuilder.withAlp(columnPath, config);
+      return self();
+    }
+
+    public SELF withoutAlp() {
+      encodingPropsBuilder.withoutAlp();
+      return self();
+    }
+
+    public SELF withoutAlp(String columnPath) {
+      encodingPropsBuilder.withoutAlp(columnPath);
       return self();
     }
 

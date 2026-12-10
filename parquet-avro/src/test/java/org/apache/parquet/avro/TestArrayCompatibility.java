@@ -26,6 +26,8 @@ import static org.apache.parquet.avro.AvroTestUtil.optional;
 import static org.apache.parquet.avro.AvroTestUtil.optionalField;
 import static org.apache.parquet.avro.AvroTestUtil.primitive;
 import static org.apache.parquet.avro.AvroTestUtil.record;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -41,24 +43,26 @@ import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.io.InvalidRecordException;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
-import org.junit.Assert;
-import org.junit.BeforeClass;
-import org.junit.Ignore;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
 
 public class TestArrayCompatibility extends DirectWriterTest {
 
   public static final Configuration OLD_BEHAVIOR_CONF = new Configuration();
   public static final Configuration NEW_BEHAVIOR_CONF = new Configuration();
+  public static final Configuration AUTO_DETECT_CONF = new Configuration();
 
-  @BeforeClass
+  @BeforeAll
   public static void setupNewBehaviorConfiguration() {
     OLD_BEHAVIOR_CONF.setBoolean(AvroSchemaConverter.ADD_LIST_ELEMENT_RECORDS, true);
+    OLD_BEHAVIOR_CONF.setBoolean(AvroReadSupport.AUTO_DETECT_LIST_STRUCTURE, false);
     NEW_BEHAVIOR_CONF.setBoolean(AvroSchemaConverter.ADD_LIST_ELEMENT_RECORDS, false);
+    AUTO_DETECT_CONF.setBoolean(AvroReadSupport.AUTO_DETECT_LIST_STRUCTURE, true);
   }
 
   @Test
-  @Ignore(value = "Not yet supported")
+  @Disabled(value = "Not yet supported")
   public void testUnannotatedListOfPrimitives() throws Exception {
     Path test =
         writeDirect("message UnannotatedListOfPrimitives {" + "  repeated int32 list_of_ints;" + "}", rc -> {
@@ -83,7 +87,7 @@ public class TestArrayCompatibility extends DirectWriterTest {
   }
 
   @Test
-  @Ignore(value = "Not yet supported")
+  @Disabled(value = "Not yet supported")
   public void testUnannotatedListOfGroups() throws Exception {
     Path test = writeDirect(
         "message UnannotatedListOfGroups {" + "  repeated group list_of_points {"
@@ -1046,10 +1050,9 @@ public class TestArrayCompatibility extends DirectWriterTest {
     final MessageType fileSchema;
     try (ParquetFileReader reader = ParquetFileReader.open(new Configuration(), test)) {
       fileSchema = reader.getFileMetaData().getSchema();
-      Assert.assertEquals(
-          "Converted schema should assume 2-layer structure",
-          oldSchema,
-          new AvroSchemaConverter(OLD_BEHAVIOR_CONF).convert(fileSchema));
+      assertThat(new AvroSchemaConverter(OLD_BEHAVIOR_CONF).convert(fileSchema))
+          .as("Converted schema should assume 2-layer structure")
+          .isEqualTo(oldSchema);
     }
 
     // both should default to the 2-layer structure
@@ -1066,10 +1069,9 @@ public class TestArrayCompatibility extends DirectWriterTest {
             instance(structWithElementField, "element", 34.0F)));
 
     // check the schema
-    Assert.assertEquals(
-        "Converted schema should assume 3-layer structure",
-        newSchema,
-        new AvroSchemaConverter(NEW_BEHAVIOR_CONF).convert(fileSchema));
+    assertThat(new AvroSchemaConverter(NEW_BEHAVIOR_CONF).convert(fileSchema))
+        .as("Converted schema should assume 3-layer structure")
+        .isEqualTo(newSchema);
     assertReaderContains(newBehaviorReader(test), newSchema, newRecord);
 
     // check that this works with compatible nested schemas
@@ -1118,9 +1120,10 @@ public class TestArrayCompatibility extends DirectWriterTest {
         + "}");
     Schema avroSchema = new AvroSchemaConverter().convert(parquetSchema);
 
-    Assert.assertTrue(AvroRecordConverter.isElementType(
-        parquetSchema.getType("list_field").asGroupType().getType("list_field_tuple"),
-        avroSchema.getFields().get(0).schema()));
+    assertThat(AvroRecordConverter.isElementType(
+            parquetSchema.getType("list_field").asGroupType().getType("list_field_tuple"),
+            avroSchema.getFields().get(0).schema()))
+        .isTrue();
 
     // Test `array` style naming
     parquetSchema = MessageTypeParser.parseMessageType("message SchemaWithList {\n"
@@ -1132,9 +1135,10 @@ public class TestArrayCompatibility extends DirectWriterTest {
         + "}");
     avroSchema = new AvroSchemaConverter().convert(parquetSchema);
 
-    Assert.assertTrue(AvroRecordConverter.isElementType(
-        parquetSchema.getType("list_field"),
-        avroSchema.getFields().get(0).schema()));
+    assertThat(AvroRecordConverter.isElementType(
+            parquetSchema.getType("list_field"),
+            avroSchema.getFields().get(0).schema()))
+        .isTrue();
   }
 
   @Test
@@ -1150,10 +1154,12 @@ public class TestArrayCompatibility extends DirectWriterTest {
         + "  }\n"
         + "}");
     Schema avroSchema = new AvroSchemaConverter(configuration).convert(parquetSchema);
-    Assert.assertTrue(AvroRecordConverter.isElementType(
-        parquetSchema.getType("list").asGroupType().getType("list"),
-        AvroSchemaConverter.getNonNull(avroSchema.getFields().get(0).schema())
-            .getElementType()));
+    assertThat(AvroRecordConverter.isElementType(
+            parquetSchema.getType("list").asGroupType().getType("list"),
+            AvroSchemaConverter.getNonNull(
+                    avroSchema.getFields().get(0).schema())
+                .getElementType()))
+        .isTrue();
   }
 
   @Test
@@ -1168,9 +1174,10 @@ public class TestArrayCompatibility extends DirectWriterTest {
         + "}");
     Schema avroSchema = new AvroSchemaConverter().convert(parquetSchema);
 
-    Assert.assertTrue(AvroRecordConverter.isElementType(
-        parquetSchema.getType("list_field").asGroupType().getType("list_field_tuple"),
-        avroSchema.getFields().get(0).schema()));
+    assertThat(AvroRecordConverter.isElementType(
+            parquetSchema.getType("list_field").asGroupType().getType("list_field_tuple"),
+            avroSchema.getFields().get(0).schema()))
+        .isTrue();
 
     // Test `array` style naming
     parquetSchema = MessageTypeParser.parseMessageType("message SchemaWithList {\n"
@@ -1182,9 +1189,10 @@ public class TestArrayCompatibility extends DirectWriterTest {
         + "}");
     avroSchema = new AvroSchemaConverter().convert(parquetSchema);
 
-    Assert.assertTrue(AvroRecordConverter.isElementType(
-        parquetSchema.getType("list_field"),
-        avroSchema.getFields().get(0).schema()));
+    assertThat(AvroRecordConverter.isElementType(
+            parquetSchema.getType("list_field"),
+            avroSchema.getFields().get(0).schema()))
+        .isTrue();
   }
 
   @Test
@@ -1246,7 +1254,385 @@ public class TestArrayCompatibility extends DirectWriterTest {
     AvroReadSupport.setAvroReadSchema(oldConfWithSchema, newSchema);
 
     AvroParquetReader<GenericRecord> reader = new AvroParquetReader<>(oldConfWithSchema, test);
-    Assert.assertThrows(InvalidRecordException.class, reader::read);
+    assertThatThrownBy(reader::read)
+        .isInstanceOf(InvalidRecordException.class)
+        .hasMessage("Parquet/Avro schema mismatch. Avro field 'element' not found.");
+  }
+
+  @Test
+  public void testAutoDetectThreeLevelListEncoding() throws Exception {
+    Path test = writeDirect(
+        "message AutoDetectThreeLevel {"
+            + "  optional group locations (LIST) {"
+            + "    repeated group list {"
+            + "      required group element {"
+            + "        required double latitude;"
+            + "        required double longitude;"
+            + "      }"
+            + "    }"
+            + "  }"
+            + "}",
+        rc -> {
+          rc.startMessage();
+          rc.startField("locations", 0);
+
+          rc.startGroup();
+          rc.startField("list", 0);
+
+          rc.startGroup();
+          rc.startField("element", 0);
+          rc.startGroup();
+          rc.startField("latitude", 0);
+          rc.addDouble(0.0);
+          rc.endField("latitude", 0);
+          rc.startField("longitude", 1);
+          rc.addDouble(180.0);
+          rc.endField("longitude", 1);
+          rc.endGroup();
+          rc.endField("element", 0);
+          rc.endGroup();
+
+          rc.startGroup();
+          rc.startField("element", 0);
+          rc.startGroup();
+          rc.startField("latitude", 0);
+          rc.addDouble(0.0);
+          rc.endField("latitude", 0);
+          rc.startField("longitude", 1);
+          rc.addDouble(0.0);
+          rc.endField("longitude", 1);
+          rc.endGroup();
+          rc.endField("element", 0);
+          rc.endGroup();
+
+          rc.endField("list", 0);
+          rc.endGroup();
+
+          rc.endField("locations", 0);
+          rc.endMessage();
+        });
+
+    Schema location = record(
+        "element",
+        field("latitude", primitive(Schema.Type.DOUBLE)),
+        field("longitude", primitive(Schema.Type.DOUBLE)));
+
+    // without auto-detect, old behavior wraps repeated group in an extra "element" record,
+    // e.g. {"locations": [{"element": {"latitude": 0.0, ... }}]}
+    Schema elementRecord = record("list", field("element", location));
+    Schema oldSchema = record("AutoDetectThreeLevel", optionalField("locations", array(elementRecord)));
+    GenericRecord oldRecord = instance(
+        oldSchema,
+        "locations",
+        Arrays.asList(
+            instance(elementRecord, "element", instance(location, "latitude", 0.0, "longitude", 180.0)),
+            instance(elementRecord, "element", instance(location, "latitude", 0.0, "longitude", 0.0))));
+
+    Configuration nonAutoDetectConf = new Configuration(OLD_BEHAVIOR_CONF);
+    assertReaderContains(new AvroParquetReader<>(nonAutoDetectConf, test), oldSchema, oldRecord);
+
+    // with auto-detect, repeated group is represented correctly,
+    // e.g. {"locations": [{"latitude": 0.0, ... }]}
+    Schema newSchema = record("AutoDetectThreeLevel", optionalField("locations", array(location)));
+    GenericRecord newRecord = instance(
+        newSchema,
+        "locations",
+        Arrays.asList(
+            instance(location, "latitude", 0.0, "longitude", 180.0),
+            instance(location, "latitude", 0.0, "longitude", 0.0)));
+
+    assertReaderContains(autoDetectReader(test), newSchema, newRecord);
+  }
+
+  @Test
+  public void testAutoDetectThreeLevelListEncodingWithProjection() throws Exception {
+    Path test = writeDirect(
+        "message AutoDetectThreeLevelProjection {"
+            + "  required int64 year;"
+            + "  optional group locations (LIST) {"
+            + "    repeated group list {"
+            + "      required group element {"
+            + "        required double latitude;"
+            + "        required double longitude;"
+            + "      }"
+            + "    }"
+            + "  }"
+            + "}",
+        rc -> {
+          rc.startMessage();
+          rc.startField("year", 0);
+          rc.addLong(2010L);
+          rc.endField("year", 0);
+
+          rc.startField("locations", 1);
+
+          rc.startGroup();
+          rc.startField("list", 0);
+
+          rc.startGroup();
+          rc.startField("element", 0);
+          rc.startGroup();
+          rc.startField("latitude", 0);
+          rc.addDouble(0.0);
+          rc.endField("latitude", 0);
+          rc.startField("longitude", 1);
+          rc.addDouble(180.0);
+          rc.endField("longitude", 1);
+          rc.endGroup();
+          rc.endField("element", 0);
+          rc.endGroup();
+
+          rc.endField("list", 0);
+          rc.endGroup();
+
+          rc.endField("locations", 1);
+          rc.endMessage();
+        });
+
+    Schema location = record(
+        "element",
+        field("latitude", primitive(Schema.Type.DOUBLE)),
+        field("longitude", primitive(Schema.Type.DOUBLE)));
+
+    Schema projectionSchema = record("AutoDetectThreeLevelProjection", optionalField("locations", array(location)));
+
+    Configuration autoDetectConf = new Configuration(AUTO_DETECT_CONF);
+    AvroReadSupport.setRequestedProjection(autoDetectConf, projectionSchema);
+
+    GenericRecord expectedRecord = instance(
+        projectionSchema, "locations", Arrays.asList(instance(location, "latitude", 0.0, "longitude", 180.0)));
+
+    assertReaderContains(new AvroParquetReader<>(autoDetectConf, test), projectionSchema, expectedRecord);
+  }
+
+  @Test
+  public void testAutoDetectMixedSiblingListStructuresUsesOldBehavior() {
+    MessageType fileSchema = MessageTypeParser.parseMessageType("message MixedSiblingListStructures {"
+        + "  optional group three_level (LIST) {"
+        + "    repeated group list {"
+        + "      required int32 element;"
+        + "    }"
+        + "  }"
+        + "  optional group two_level (LIST) {"
+        + "    repeated int32 element;"
+        + "  }"
+        + "}");
+
+    assertListStructureIsNotAutoDetected(fileSchema);
+  }
+
+  @Test
+  public void testAutoDetectMixedNestedListStructuresUsesOldBehavior() {
+    MessageType fileSchema = MessageTypeParser.parseMessageType("message MixedNestedListStructures {"
+        + "  optional group outer_list (LIST) {"
+        + "    repeated group list {"
+        + "      required group element (LIST) {"
+        + "        repeated int32 element;"
+        + "      }"
+        + "    }"
+        + "  }"
+        + "}");
+
+    assertListStructureIsNotAutoDetected(fileSchema);
+  }
+
+  @Test
+  public void testAutoDetectMalformedThreeLevelListStructuresUsesOldBehavior() {
+    for (String schema : Arrays.asList(
+        "message RepeatedOuterList {"
+            + "  repeated group items (LIST) {"
+            + "    repeated group list {"
+            + "      required int32 element;"
+            + "    }"
+            + "  }"
+            + "}",
+        "message NonRepeatedMiddleList {"
+            + "  optional group items (LIST) {"
+            + "    optional group list {"
+            + "      required int32 element;"
+            + "    }"
+            + "  }"
+            + "}",
+        "message RepeatedListElement {"
+            + "  optional group items (LIST) {"
+            + "    repeated group list {"
+            + "      repeated int32 element;"
+            + "    }"
+            + "  }"
+            + "}")) {
+      assertListStructureIsNotAutoDetected(MessageTypeParser.parseMessageType(schema));
+    }
+  }
+
+  @Test
+  public void testAutoDetectTwoLevelListWithArrayGroupName() throws Exception {
+    // A 2-level list where the repeated group is named "array" (a standard
+    // backward-compat name). The "array" name causes isElementType to always
+    // treat the repeated group as the element, regardless of the list structure flag.
+    Path test = writeDirect(
+        "message TwoLevelListWithArrayGroup {"
+            + "  optional group list (LIST) {"
+            + "    repeated group array {"
+            + "      required int32 str;"
+            + "    }"
+            + "  }"
+            + "}",
+        rc -> {
+          rc.startMessage();
+          rc.startField("list", 0);
+
+          rc.startGroup();
+          rc.startField("array", 0);
+
+          rc.startGroup();
+          rc.startField("str", 0);
+          rc.addInteger(34);
+          rc.endField("str", 0);
+          rc.endGroup();
+
+          rc.startGroup();
+          rc.startField("str", 0);
+          rc.addInteger(35);
+          rc.endField("str", 0);
+          rc.endGroup();
+
+          rc.endField("array", 0);
+          rc.endGroup();
+
+          rc.endField("list", 0);
+          rc.endMessage();
+        });
+
+    // "array"-named group is always treated as the element type
+    Schema elementRecord = record("array", field("str", primitive(Schema.Type.INT)));
+    Schema expectedSchema = record("TwoLevelListWithArrayGroup", optionalField("list", array(elementRecord)));
+    GenericRecord expectedRecord = instance(
+        expectedSchema,
+        "list",
+        Arrays.asList(instance(elementRecord, "str", 34), instance(elementRecord, "str", 35)));
+
+    // all three modes produce the same result
+    assertReaderContains(oldBehaviorReader(test), expectedSchema, expectedRecord);
+    assertReaderContains(newBehaviorReader(test), expectedSchema, expectedRecord);
+    assertReaderContains(new AvroParquetReader<>(newAutoDetectConf(), test), expectedSchema, expectedRecord);
+  }
+
+  @Test
+  public void testAutoDetectTwoLevelListWithArrayGroupAndElementChild() throws Exception {
+    // A 2-level list where the repeated group is named "array" and its single
+    // child is named "element". The "array" group name dominates: isElementType
+    // treats the group as the element regardless of the child's name.
+    Path test = writeDirect(
+        "message TwoLevelListWithArrayGroupAndElementChild {"
+            + "  optional group my_list (LIST) {"
+            + "    repeated group array {"
+            + "      required int32 element;"
+            + "    }"
+            + "  }"
+            + "}",
+        rc -> {
+          rc.startMessage();
+          rc.startField("my_list", 0);
+
+          rc.startGroup();
+          rc.startField("array", 0);
+
+          rc.startGroup();
+          rc.startField("element", 0);
+          rc.addInteger(34);
+          rc.endField("element", 0);
+          rc.endGroup();
+
+          rc.startGroup();
+          rc.startField("element", 0);
+          rc.addInteger(35);
+          rc.endField("element", 0);
+          rc.endGroup();
+
+          rc.endField("array", 0);
+          rc.endGroup();
+
+          rc.endField("my_list", 0);
+          rc.endMessage();
+        });
+
+    // "array"-named group is always the element, even with child named "element"
+    Schema elementRecord = record("array", field("element", primitive(Schema.Type.INT)));
+    Schema expectedSchema =
+        record("TwoLevelListWithArrayGroupAndElementChild", optionalField("my_list", array(elementRecord)));
+    GenericRecord expectedRecord = instance(
+        expectedSchema,
+        "my_list",
+        Arrays.asList(instance(elementRecord, "element", 34), instance(elementRecord, "element", 35)));
+
+    // all three modes produce the same result
+    assertReaderContains(oldBehaviorReader(test), expectedSchema, expectedRecord);
+    assertReaderContains(newBehaviorReader(test), expectedSchema, expectedRecord);
+    assertReaderContains(new AvroParquetReader<>(newAutoDetectConf(), test), expectedSchema, expectedRecord);
+  }
+
+  @Test
+  public void testAutoDetectTwoLevelRepeatedPrimitive() throws Exception {
+    // The most basic backward-compat rule: a repeated primitive inside a LIST
+    // group is the element type directly, producing a required list of
+    // non-nullable elements.
+    Path test = writeDirect(
+        "message TwoLevelRepeatedPrimitive {"
+            + "  required group my_list (LIST) {"
+            + "    repeated int32 element;"
+            + "  }"
+            + "}",
+        rc -> {
+          rc.startMessage();
+          rc.startField("my_list", 0);
+
+          rc.startGroup();
+          rc.startField("element", 0);
+
+          rc.addInteger(34);
+          rc.addInteger(35);
+          rc.addInteger(36);
+
+          rc.endField("element", 0);
+          rc.endGroup();
+
+          rc.endField("my_list", 0);
+          rc.endMessage();
+        });
+
+    Schema expectedSchema =
+        record("TwoLevelRepeatedPrimitive", field("my_list", array(Schema.create(Schema.Type.INT))));
+    GenericRecord expectedRecord = instance(expectedSchema, "my_list", Arrays.asList(34, 35, 36));
+
+    // all three modes produce the same result for repeated primitives
+    assertReaderContains(oldBehaviorReader(test), expectedSchema, expectedRecord);
+    assertReaderContains(newBehaviorReader(test), expectedSchema, expectedRecord);
+    assertReaderContains(new AvroParquetReader<>(newAutoDetectConf(), test), expectedSchema, expectedRecord);
+  }
+
+  private static Configuration newAutoDetectConf() {
+    Configuration conf = new Configuration();
+    conf.setBoolean(AvroReadSupport.AUTO_DETECT_LIST_STRUCTURE, true);
+    return conf;
+  }
+
+  private static void assertListStructureIsNotAutoDetected(MessageType fileSchema) {
+    Schema projection = record("Projection", field("items", array(primitive(Schema.Type.INT))));
+    MessageType expectedProjection = new AvroSchemaConverter().convert(projection);
+    Configuration conf = newAutoDetectConf();
+    AvroReadSupport.setRequestedProjection(conf, projection);
+
+    assertThat(new AvroReadSupport<>()
+            .init(conf, new HashMap<>(), fileSchema)
+            .getRequestedSchema())
+        .as("Should not infer the new list structure for %s", fileSchema.getName())
+        .isEqualTo(expectedProjection);
+    assertThat(conf.get(AvroWriteSupport.WRITE_OLD_LIST_STRUCTURE)).isNull();
+    assertThat(conf.get(AvroSchemaConverter.ADD_LIST_ELEMENT_RECORDS)).isNull();
+  }
+
+  public <T extends IndexedRecord> AvroParquetReader<T> autoDetectReader(Path path) throws IOException {
+    return new AvroParquetReader<T>(AUTO_DETECT_CONF, path);
   }
 
   public <T extends IndexedRecord> AvroParquetReader<T> oldBehaviorReader(Path path) throws IOException {
@@ -1275,11 +1661,14 @@ public class TestArrayCompatibility extends DirectWriterTest {
       AvroParquetReader<T> reader, Schema expectedSchema, T... expectedRecords) throws IOException {
     for (T expectedRecord : expectedRecords) {
       T actualRecord = reader.read();
-      Assert.assertEquals("Should match expected schema", expectedSchema, actualRecord.getSchema());
-      Assert.assertEquals("Should match the expected record", expectedRecord, actualRecord);
+      assertThat(actualRecord.getSchema())
+          .as("Should match expected schema")
+          .isEqualTo(expectedSchema);
+      assertThat(actualRecord).as("Should match the expected record").isEqualTo(expectedRecord);
     }
-    Assert.assertNull(
-        "Should only contain " + expectedRecords.length + " record" + (expectedRecords.length == 1 ? "" : "s"),
-        reader.read());
+    assertThat(reader.read())
+        .as("Should only contain " + expectedRecords.length + " record"
+            + (expectedRecords.length == 1 ? "" : "s"))
+        .isNull();
   }
 }

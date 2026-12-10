@@ -65,8 +65,9 @@ final class ColumnWriterV2 extends ColumnWriterBase {
       ColumnDescriptor path,
       PageWriter pageWriter,
       BloomFilterWriter bloomFilterWriter,
+      ContentDefinedChunker chunker,
       ParquetProperties props) {
-    super(path, pageWriter, bloomFilterWriter, props);
+    super(path, pageWriter, bloomFilterWriter, chunker, props);
   }
 
   @Override
@@ -100,7 +101,7 @@ final class ColumnWriterV2 extends ColumnWriterBase {
     Encoding encoding = values.getEncoding();
     pageWriter.writePageV2(
         rowCount,
-        Math.toIntExact(statistics.getNumNulls()),
+        nullCount,
         valueCount,
         repetitionLevels.getBytes(),
         definitionLevels.getBytes(),

@@ -19,6 +19,8 @@
 package org.apache.parquet.hadoop.rewrite;
 
 import static java.util.Collections.emptyMap;
+import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_1_0;
+import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_2_0;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.DOUBLE;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FLOAT;
@@ -26,13 +28,9 @@ import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT64;
 import static org.apache.parquet.schema.Type.Repetition.OPTIONAL;
 import static org.apache.parquet.schema.Type.Repetition.REPEATED;
 import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.data.Offset.offset;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -48,6 +46,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -90,6 +89,7 @@ import org.apache.parquet.hadoop.util.HadoopOutputFile;
 import org.apache.parquet.hadoop.util.TestFileBuilder;
 import org.apache.parquet.internal.column.columnindex.ColumnIndex;
 import org.apache.parquet.internal.column.columnindex.OffsetIndex;
+import org.apache.parquet.io.DelegatingSeekableInputStream;
 import org.apache.parquet.io.InputFile;
 import org.apache.parquet.io.InvalidRecordException;
 import org.apache.parquet.io.OutputFile;
@@ -99,54 +99,112 @@ import org.apache.parquet.schema.InvalidSchemaException;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass(name = "{0}")
+@MethodSource("parameters")
 public class ParquetRewriterTest {
 
-  private final int numRecord;
-  private final Configuration conf;
+  private static final class RewriterTestParams {
+    private final ParquetProperties.WriterVersion writerVersion;
+    private final String indexCacheStrategy;
+    private final boolean usingHadoop;
+    private final int numRecord;
+    private final int rowsPerPage;
+
+    private RewriterTestParams(
+        ParquetProperties.WriterVersion writerVersion,
+        String indexCacheStrategy,
+        boolean usingHadoop,
+        int numRecord,
+        int rowsPerPage) {
+      this.writerVersion = writerVersion;
+      this.indexCacheStrategy = indexCacheStrategy;
+      this.usingHadoop = usingHadoop;
+      this.numRecord = numRecord;
+      this.rowsPerPage = rowsPerPage;
+    }
+
+    ParquetProperties.WriterVersion writerVersion() {
+      return writerVersion;
+    }
+
+    String indexCacheStrategy() {
+      return indexCacheStrategy;
+    }
+
+    boolean usingHadoop() {
+      return usingHadoop;
+    }
+
+    int numRecord() {
+      return numRecord;
+    }
+
+    int rowsPerPage() {
+      return rowsPerPage;
+    }
+
+    @Override
+    public String toString() {
+      return "WriterVersion = "
+          + writerVersion
+          + ", IndexCacheStrategy = "
+          + indexCacheStrategy
+          + ", UsingHadoop = "
+          + usingHadoop
+          + ", numRecord = "
+          + numRecord
+          + ", rowsPerPage = "
+          + rowsPerPage;
+    }
+  }
+
+  private int numRecord;
+  private Configuration conf;
   private final ParquetConfiguration parquetConf = new PlainParquetConfiguration();
-  private final ParquetProperties.WriterVersion writerVersion;
-  private final IndexCache.CacheStrategy indexCacheStrategy;
-  private final boolean usingHadoop;
+  private ParquetProperties.WriterVersion writerVersion;
+  private IndexCache.CacheStrategy indexCacheStrategy;
+  private boolean usingHadoop;
 
   private List<EncryptionTestFile> inputFiles = Lists.newArrayList();
   private List<EncryptionTestFile> inputFilesToJoin = Lists.newArrayList();
   private String outputFile = null;
   private ParquetRewriter rewriter = null;
 
-  private final EncryptionTestFile gzipEncryptionTestFileWithoutBloomFilterColumn;
-  private final EncryptionTestFile uncompressedEncryptionTestFileWithoutBloomFilterColumn;
+  private EncryptionTestFile gzipEncryptionTestFileWithoutBloomFilterColumn;
+  private EncryptionTestFile uncompressedEncryptionTestFileWithoutBloomFilterColumn;
 
-  @Parameterized.Parameters(
-      name =
-          "WriterVersion = {0}, IndexCacheStrategy = {1}, UsingHadoop = {2}, numRecord = {3}, rowsPerPage = {4}")
-  public static Object[][] parameters() {
-    final int DefaultNumRecord = 10000;
-    final int DefaultRowsPerPage = DefaultNumRecord / 5;
-    return new Object[][] {
-      {"v1", "NONE", true, DefaultNumRecord, DefaultRowsPerPage},
-      {"v1", "PREFETCH_BLOCK", true, DefaultNumRecord, DefaultRowsPerPage},
-      {"v2", "PREFETCH_BLOCK", true, DefaultNumRecord, DefaultRowsPerPage},
-      {"v2", "PREFETCH_BLOCK", false, DefaultNumRecord, DefaultRowsPerPage}
-    };
+  @Parameter
+  private RewriterTestParams params;
+
+  static Stream<Arguments> parameters() {
+    final int defaultNumRecord = 10000;
+    final int defaultRowsPerPage = defaultNumRecord / 5;
+    return Stream.of(
+        Arguments.of(new RewriterTestParams(PARQUET_1_0, "NONE", true, defaultNumRecord, defaultRowsPerPage)),
+        Arguments.of(new RewriterTestParams(
+            PARQUET_1_0, "PREFETCH_BLOCK", true, defaultNumRecord, defaultRowsPerPage)),
+        Arguments.of(new RewriterTestParams(
+            PARQUET_2_0, "PREFETCH_BLOCK", true, defaultNumRecord, defaultRowsPerPage)),
+        Arguments.of(new RewriterTestParams(
+            PARQUET_2_0, "PREFETCH_BLOCK", false, defaultNumRecord, defaultRowsPerPage)));
   }
 
-  public ParquetRewriterTest(
-      String writerVersion, String indexCacheStrategy, boolean _usingHadoop, int _numRecord, int rowsPerPage)
-      throws IOException {
-    this.writerVersion = ParquetProperties.WriterVersion.fromString(writerVersion);
-    this.indexCacheStrategy = IndexCache.CacheStrategy.valueOf(indexCacheStrategy);
-    this.usingHadoop = _usingHadoop;
-    this.numRecord = _numRecord;
+  private void initTestState() throws IOException {
+    this.writerVersion = params.writerVersion();
+    this.indexCacheStrategy = IndexCache.CacheStrategy.valueOf(params.indexCacheStrategy());
+    this.usingHadoop = params.usingHadoop();
+    this.numRecord = params.numRecord();
 
-    Configuration _conf = new Configuration();
-    _conf.set("parquet.page.row.count.limit", Integer.toString(rowsPerPage));
-    this.conf = _conf;
+    Configuration testConf = new Configuration();
+    testConf.set("parquet.page.row.count.limit", Integer.toString(params.rowsPerPage()));
+    this.conf = testConf;
 
     MessageType testSchema = createSchema();
     this.gzipEncryptionTestFileWithoutBloomFilterColumn = new TestFileBuilder(conf, testSchema)
@@ -202,10 +260,12 @@ public class ParquetRewriterTest {
     validateRowGroupRowCount();
   }
 
-  @Before
-  public void setUp() {
+  @BeforeEach
+  public void setUp() throws IOException {
     outputFile = TestFileBuilder.createTempFile("test");
+    inputFiles = Lists.newArrayList();
     inputFilesToJoin = new ArrayList<>();
+    initTestState();
   }
 
   @Test
@@ -343,14 +403,14 @@ public class ParquetRewriterTest {
 
     // Verify column encryption
     ParquetMetadata metaData = getFileMetaData(outputFile, fileDecryptionProperties);
-    assertFalse(metaData.getBlocks().isEmpty());
+    assertThat(metaData.getBlocks()).isNotEmpty();
     List<ColumnChunkMetaData> columns = metaData.getBlocks().get(0).getColumns();
     Set<String> set = new HashSet<>(List.of(encryptColumns));
     for (ColumnChunkMetaData column : columns) {
       if (set.contains(column.getPath().toDotString())) {
-        assertTrue(column.isEncrypted());
+        assertThat(column.isEncrypted()).isTrue();
       } else {
-        assertFalse(column.isEncrypted());
+        assertThat(column.isEncrypted()).isFalse();
       }
     }
 
@@ -421,14 +481,14 @@ public class ParquetRewriterTest {
         ParquetFileReader.readFooter(conf, new Path(outputFile), ParquetMetadataConverter.NO_FILTER);
     MessageType schema = pmd.getFileMetaData().getSchema();
     List<Type> fields = schema.getFields();
-    assertEquals(fields.size(), 3);
-    assertEquals(fields.get(0).getName(), "id");
-    assertEquals(fields.get(1).getName(), "name");
-    assertEquals(fields.get(2).getName(), "location");
+    assertThat(fields).hasSize(3);
+    assertThat(fields.get(0).getName()).isEqualTo("id");
+    assertThat(fields.get(1).getName()).isEqualTo("name");
+    assertThat(fields.get(2).getName()).isEqualTo("location");
     List<Type> subFields = fields.get(2).asGroupType().getFields();
-    assertEquals(subFields.size(), 2);
-    assertEquals(subFields.get(0).getName(), "lon");
-    assertEquals(subFields.get(1).getName(), "lat");
+    assertThat(subFields).hasSize(2);
+    assertThat(subFields.get(0).getName()).isEqualTo("lon");
+    assertThat(subFields.get(1).getName()).isEqualTo("lat");
 
     try (ParquetReader<Group> outReader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
             .withConf(conf)
@@ -440,23 +500,25 @@ public class ParquetRewriterTest {
       for (Group inRead = inReader.read(), outRead = outReader.read();
           inRead != null || outRead != null;
           inRead = inReader.read(), outRead = outReader.read()) {
-        assertNotNull(inRead);
-        assertNotNull(outRead);
+        assertThat(inRead).isNotNull();
+        assertThat(outRead).isNotNull();
 
-        assertEquals(inRead.getLong("id", 0), outRead.getLong("id", 0));
-        assertEquals(inRead.getString("name", 0), outRead.getString("name", 0));
+        assertThat(outRead.getLong("id", 0)).isEqualTo(inRead.getLong("id", 0));
+        assertThat(outRead.getString("name", 0)).isEqualTo(inRead.getString("name", 0));
 
         // location was null
         Group finalOutRead = outRead;
-        assertThrows(
-            RuntimeException.class,
-            () -> finalOutRead.getGroup("location", 0).getDouble("lat", 0));
-        assertThrows(
-            RuntimeException.class,
-            () -> finalOutRead.getGroup("location", 0).getDouble("lon", 0));
+        assertThatThrownBy(() -> finalOutRead.getGroup("location", 0).getDouble("lat", 0))
+            .isInstanceOf(RuntimeException.class)
+            .hasMessageContaining("not found");
+        assertThatThrownBy(() -> finalOutRead.getGroup("location", 0).getDouble("lon", 0))
+            .isInstanceOf(RuntimeException.class)
+            .hasMessageContaining("not found");
 
         // phone numbers was pruned
-        assertThrows(InvalidRecordException.class, () -> finalOutRead.getGroup("phoneNumbers", 0));
+        assertThatThrownBy(() -> finalOutRead.getGroup("phoneNumbers", 0))
+            .isInstanceOf(InvalidRecordException.class)
+            .hasMessageContaining("phoneNumbers not found in");
       }
     }
 
@@ -507,15 +569,15 @@ public class ParquetRewriterTest {
 
     // Verify the column is encrypted
     ParquetMetadata metaData = getFileMetaData(outputFile, fileDecryptionProperties);
-    assertFalse(metaData.getBlocks().isEmpty());
+    assertThat(metaData.getBlocks()).isNotEmpty();
     Set<String> encryptedColumns = new HashSet<>(List.of(encryptColumns));
     for (BlockMetaData blockMetaData : metaData.getBlocks()) {
       List<ColumnChunkMetaData> columns = blockMetaData.getColumns();
       for (ColumnChunkMetaData column : columns) {
         if (encryptedColumns.contains(column.getPath().toDotString())) {
-          assertTrue(column.isEncrypted());
+          assertThat(column.isEncrypted()).isTrue();
         } else {
-          assertFalse(column.isEncrypted());
+          assertThat(column.isEncrypted()).isFalse();
         }
       }
     }
@@ -569,7 +631,7 @@ public class ParquetRewriterTest {
         ParquetFileReader.readFooter(conf, new Path(outputFile), ParquetMetadataConverter.NO_FILTER);
     MessageType schema = pmd.getFileMetaData().getSchema();
     MessageType expectSchema = createSchema();
-    assertEquals(expectSchema, schema);
+    assertThat(schema).isEqualTo(expectSchema);
 
     // Verify codec has not been translated
     verifyCodec(
@@ -625,7 +687,7 @@ public class ParquetRewriterTest {
         ParquetFileReader.readFooter(conf, new Path(outputFile), ParquetMetadataConverter.NO_FILTER);
     MessageType schema = pmd.getFileMetaData().getSchema();
     MessageType expectSchema = createSchemaWithRenamed();
-    assertEquals(expectSchema, schema);
+    assertThat(schema).isEqualTo(expectSchema);
 
     verifyCodec(outputFile, ImmutableSet.of(CompressionCodecName.SNAPPY), fileDecryptionProperties); // Verify codec
     // Verify the merged data are not changed
@@ -636,45 +698,134 @@ public class ParquetRewriterTest {
     validateRowGroupRowCount();
 
     ParquetMetadata metaData = getFileMetaData(outputFile, fileDecryptionProperties);
-    assertFalse(metaData.getBlocks().isEmpty());
+    assertThat(metaData.getBlocks()).isNotEmpty();
     Set<String> encryptedColumns = new HashSet<>(List.of(encryptColumns));
     for (BlockMetaData blockMetaData : metaData.getBlocks()) {
       List<ColumnChunkMetaData> columns = blockMetaData.getColumns();
       for (ColumnChunkMetaData column : columns) {
         if (encryptedColumns.contains(column.getPath().toDotString())) {
-          assertTrue(column.isEncrypted());
+          assertThat(column.isEncrypted()).isTrue();
         } else {
-          assertFalse(column.isEncrypted());
+          assertThat(column.isEncrypted()).isFalse();
         }
       }
     }
   }
 
-  @Test(expected = InvalidSchemaException.class)
+  @Test
   public void testMergeTwoFilesWithDifferentSchema() throws Exception {
-    testMergeTwoFilesWithDifferentSchemaSetup(true, null, null);
+    assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(true, null, null))
+        .isInstanceOf(InvalidSchemaException.class)
+        .hasMessageContaining("Input files have different schemas, current file:");
   }
 
-  @Test(expected = InvalidSchemaException.class)
+  @Test
   public void testMergeTwoFilesToJoinWithDifferentSchema() throws Exception {
-    testMergeTwoFilesWithDifferentSchemaSetup(false, null, null);
+    assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(false, null, null))
+        .isInstanceOf(InvalidSchemaException.class)
+        .hasMessageContaining("Input files have different schemas, current file:");
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testMergeTwoFilesWithWrongDestinationRenamedColumn() throws Exception {
-    testMergeTwoFilesWithDifferentSchemaSetup(
-        null, ImmutableMap.of("WrongColumnName", "WrongColumnNameRenamed"), null);
+    assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(
+            null, ImmutableMap.of("WrongColumnName", "WrongColumnNameRenamed"), null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Column to rename 'WrongColumnName' is not found in input files schema");
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testMergeTwoFilesWithWrongSourceRenamedColumn() throws Exception {
-    testMergeTwoFilesWithDifferentSchemaSetup(null, ImmutableMap.of("Name", "DocId"), null);
+    assertThatThrownBy(
+            () -> testMergeTwoFilesWithDifferentSchemaSetup(null, ImmutableMap.of("Name", "DocId"), null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Renamed column target name 'DocId' is already present in a schema");
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testMergeTwoFilesNullifyAndRenamedSameColumn() throws Exception {
-    testMergeTwoFilesWithDifferentSchemaSetup(
-        null, ImmutableMap.of("Name", "NameRenamed"), ImmutableMap.of("Name", MaskMode.NULLIFY));
+    assertThatThrownBy(() -> testMergeTwoFilesWithDifferentSchemaSetup(
+            null, ImmutableMap.of("Name", "NameRenamed"), ImmutableMap.of("Name", MaskMode.NULLIFY)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot nullify and rename the same column");
+  }
+
+  @Test
+  public void testInputFileReadersClosedWhenLaterInputFileFailsToOpen() throws Exception {
+    MessageType schema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT64, "DocId"));
+    EncryptionTestFile file = new TestFileBuilder(conf, schema)
+        .withNumRecord(numRecord)
+        .withCodec("UNCOMPRESSED")
+        .withPageSize(ParquetProperties.DEFAULT_PAGE_SIZE)
+        .withWriterVersion(writerVersion)
+        .build();
+
+    CloseRecordingInputFile openable =
+        new CloseRecordingInputFile(HadoopInputFile.fromPath(new Path(file.getFileName()), conf));
+    InputFile failing = new InputFile() {
+      @Override
+      public long getLength() {
+        return 0;
+      }
+
+      @Override
+      public SeekableInputStream newStream() throws IOException {
+        throw new IOException("simulated open failure");
+      }
+    };
+
+    OutputFile output = HadoopOutputFile.fromPath(new Path(outputFile), conf);
+    RewriteOptions options =
+        new RewriteOptions.Builder(parquetConf, Arrays.asList(openable, failing), output).build();
+
+    assertThatThrownBy(() -> new ParquetRewriter(options))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Failed to open input file: " + failing);
+    assertThat(openable.isStreamClosed()).isTrue();
+  }
+
+  /**
+   * An {@link InputFile} that delegates to another one but records whether the {@link SeekableInputStream} it handed
+   * out was closed, so a test can assert that already-opened readers are released on a later failure.
+   */
+  private static class CloseRecordingInputFile implements InputFile {
+    private final InputFile delegate;
+    private final AtomicBoolean streamClosed = new AtomicBoolean(false);
+
+    CloseRecordingInputFile(InputFile delegate) {
+      this.delegate = delegate;
+    }
+
+    boolean isStreamClosed() {
+      return streamClosed.get();
+    }
+
+    @Override
+    public long getLength() throws IOException {
+      return delegate.getLength();
+    }
+
+    @Override
+    public SeekableInputStream newStream() throws IOException {
+      SeekableInputStream stream = delegate.newStream();
+      return new DelegatingSeekableInputStream(stream) {
+        @Override
+        public long getPos() throws IOException {
+          return stream.getPos();
+        }
+
+        @Override
+        public void seek(long newPos) throws IOException {
+          stream.seek(newPos);
+        }
+
+        @Override
+        public void close() throws IOException {
+          streamClosed.set(true);
+          super.close();
+        }
+      };
+    }
   }
 
   public void testMergeTwoFilesWithDifferentSchemaSetup(
@@ -764,7 +915,7 @@ public class ParquetRewriterTest {
     // Verify bloom filters
     Map<ColumnPath, List<BloomFilter>> inputBloomFilters = allInputBloomFilters();
     Map<ColumnPath, List<BloomFilter>> outputBloomFilters = allOutputBloomFilters(null);
-    assertEquals(inputBloomFilters, outputBloomFilters);
+    assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
   }
 
   @Test
@@ -779,16 +930,15 @@ public class ParquetRewriterTest {
 
     // Verify bloom filters
     Map<ColumnPath, List<BloomFilter>> inputBloomFilters = allInputBloomFilters();
-    assertEquals(inputBloomFilters.size(), 2);
-    assertTrue(inputBloomFilters.containsKey(ColumnPath.fromDotString("Links.Forward")));
-    assertTrue(inputBloomFilters.containsKey(ColumnPath.fromDotString("DocId")));
+    assertThat(inputBloomFilters)
+        .containsOnlyKeys(ColumnPath.fromDotString("Links.Forward"), ColumnPath.fromDotString("DocId"));
 
     Map<ColumnPath, List<BloomFilter>> outputBloomFilters = allOutputBloomFilters(null);
-    assertEquals(outputBloomFilters.size(), 1);
-    assertTrue(outputBloomFilters.containsKey(ColumnPath.fromDotString("DocId")));
+    assertThat(outputBloomFilters).hasSize(1);
+    assertThat(outputBloomFilters).containsKey(ColumnPath.fromDotString("DocId"));
 
     inputBloomFilters.remove(ColumnPath.fromDotString("Links.Forward"));
-    assertEquals(inputBloomFilters, outputBloomFilters);
+    assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
   }
 
   @Test
@@ -805,11 +955,13 @@ public class ParquetRewriterTest {
     Map<ColumnPath, List<BloomFilter>> inputBloomFilters = allInputBloomFilters();
 
     // Cannot read without FileDecryptionProperties
-    assertThrows(ParquetCryptoRuntimeException.class, () -> allOutputBloomFilters(null));
+    assertThatThrownBy(() -> allOutputBloomFilters(null))
+        .isInstanceOf(ParquetCryptoRuntimeException.class)
+        .hasMessageContaining("Null File Decryptor");
 
     FileDecryptionProperties fileDecryptionProperties = EncDecProperties.getFileDecryptionProperties();
     Map<ColumnPath, List<BloomFilter>> outputBloomFilters = allOutputBloomFilters(fileDecryptionProperties);
-    assertEquals(inputBloomFilters, outputBloomFilters);
+    assertThat(outputBloomFilters).isEqualTo(inputBloomFilters);
   }
 
   private void testSingleInputFileSetupWithBloomFilter(String... bloomFilterEnabledColumns) throws IOException {
@@ -842,12 +994,10 @@ public class ParquetRewriterTest {
         inputFilesToJoin.stream().map(x -> new Path(x.getFileName())).collect(Collectors.toList()),
         true);
     RewriteOptions options = builder.build();
-    try {
-      rewriter =
-          new ParquetRewriter(options); // This should throw an exception because the row count is different
-    } catch (RuntimeException e) {
-      assertTrue(e.getMessage().contains("The number of rows in each block must match"));
-    }
+    // This should throw an exception because the row count is different
+    assertThatThrownBy(() -> new ParquetRewriter(options))
+        .isInstanceOf(RuntimeException.class)
+        .hasMessageContaining("The number of rows in each block must match");
   }
 
   @Test
@@ -901,14 +1051,14 @@ public class ParquetRewriterTest {
 
     // Verify column encryption
     ParquetMetadata metaData = getFileMetaData(outputFile, fileDecryptionProperties);
-    assertFalse(metaData.getBlocks().isEmpty());
+    assertThat(metaData.getBlocks()).isNotEmpty();
     List<ColumnChunkMetaData> columns = metaData.getBlocks().get(0).getColumns();
     Set<String> set = ImmutableSet.of(encryptColumn);
     for (ColumnChunkMetaData column : columns) {
       if (set.contains(column.getPath().toDotString())) {
-        assertTrue(column.isEncrypted());
+        assertThat(column.isEncrypted()).isTrue();
       } else {
-        assertFalse(column.isEncrypted());
+        assertThat(column.isEncrypted()).isFalse();
       }
     }
 
@@ -920,7 +1070,7 @@ public class ParquetRewriterTest {
         emptyMap()); // Verify data
     validateSchemaWithGenderColumnPruned(true); // Verify schema
     validateCreatedBy(); // Verify original.created.by
-    assertEquals(inputBloomFilters.keySet(), rBloomFilters); // Verify bloom filters
+    assertThat(rBloomFilters).isEqualTo(inputBloomFilters.keySet()); // Verify bloom filters
     verifyCodec(outputFile, ImmutableSet.of(CompressionCodecName.ZSTD), fileDecryptionProperties); // Verify codec
     validatePageIndex(ImmutableSet.of(encryptColumn), joinColumnsOverwrite, emptyMap());
   }
@@ -1025,51 +1175,52 @@ public class ParquetRewriterTest {
         inputFiles.stream().mapToInt(x -> x.getFileContent().length).sum();
     for (int i = 0; i < totalRows; i++) {
       Group groupActual = reader.read();
-      assertNotNull(groupActual);
+      assertThat(groupActual).isNotNull();
 
       if (!prunePaths.contains("DocId")) {
         if (nullifiedPaths.contains("DocId")) {
-          assertThrows(RuntimeException.class, () -> groupActual.getLong("DocId", 0));
+          assertThatThrownBy(() -> groupActual.getLong("DocId", 0))
+              .isInstanceOf(RuntimeException.class)
+              .hasMessageContaining("not found");
         } else {
-          assertEquals(
-              groupActual.getLong("DocId", 0),
-              groupsExpected.apply("DocId", i).getLong("DocId", 0));
+          assertThat(groupActual.getLong("DocId", 0))
+              .isEqualTo(groupsExpected.apply("DocId", i).getLong("DocId", 0));
         }
       }
 
       if (!prunePaths.contains("Name") && !nullifiedPaths.contains("Name")) {
         String colName = renameColumns.getOrDefault("Name", "Name");
-        assertArrayEquals(
-            groupActual.getBinary(colName, 0).getBytes(),
-            groupsExpected.apply("Name", i).getBinary("Name", 0).getBytes());
+        assertThat(groupActual.getBinary(colName, 0).getBytes())
+            .isEqualTo(groupsExpected
+                .apply("Name", i)
+                .getBinary("Name", 0)
+                .getBytes());
       }
 
       if (!prunePaths.contains("Gender") && !nullifiedPaths.contains("Gender")) {
-        assertArrayEquals(
-            groupActual.getBinary("Gender", 0).getBytes(),
-            groupsExpected.apply("Gender", i).getBinary("Gender", 0).getBytes());
+        assertThat(groupActual.getBinary("Gender", 0).getBytes())
+            .isEqualTo(groupsExpected
+                .apply("Gender", i)
+                .getBinary("Gender", 0)
+                .getBytes());
       }
 
       if (!prunePaths.contains("FloatFraction") && !nullifiedPaths.contains("FloatFraction")) {
-        assertEquals(
-            groupActual.getFloat("FloatFraction", 0),
-            groupsExpected.apply("FloatFraction", i).getFloat("FloatFraction", 0),
-            0);
+        assertThat(groupActual.getFloat("FloatFraction", 0))
+            .isCloseTo(groupsExpected.apply("FloatFraction", i).getFloat("FloatFraction", 0), offset(0f));
       }
 
       if (!prunePaths.contains("DoubleFraction") && !nullifiedPaths.contains("DoubleFraction")) {
-        assertEquals(
-            groupActual.getDouble("DoubleFraction", 0),
-            groupsExpected.apply("DoubleFraction", i).getDouble("DoubleFraction", 0),
-            0);
+        assertThat(groupActual.getDouble("DoubleFraction", 0))
+            .isCloseTo(
+                groupsExpected.apply("DoubleFraction", i).getDouble("DoubleFraction", 0), offset(0.0));
       }
 
       Group subGroup = groupActual.getGroup("Links", 0);
 
       if (!prunePaths.contains("Links.Backward") && !nullifiedPaths.contains("Links.Backward")) {
-        assertArrayEquals(
-            subGroup.getBinary("Backward", 0).getBytes(),
-            groupsExpected
+        assertThat(subGroup.getBinary("Backward", 0).getBytes())
+            .isEqualTo(groupsExpected
                 .apply("Links", i)
                 .getGroup("Links", 0)
                 .getBinary("Backward", 0)
@@ -1078,11 +1229,12 @@ public class ParquetRewriterTest {
 
       if (!prunePaths.contains("Links.Forward")) {
         if (nullifiedPaths.contains("Links.Forward")) {
-          assertThrows(RuntimeException.class, () -> subGroup.getBinary("Forward", 0));
+          assertThatThrownBy(() -> subGroup.getBinary("Forward", 0))
+              .isInstanceOf(RuntimeException.class)
+              .hasMessageContaining("not found");
         } else {
-          assertArrayEquals(
-              subGroup.getBinary("Forward", 0).getBytes(),
-              groupsExpected
+          assertThat(subGroup.getBinary("Forward", 0).getBytes())
+              .isEqualTo(groupsExpected
                   .apply("Links", i)
                   .getGroup("Links", 0)
                   .getBinary("Forward", 0)
@@ -1119,7 +1271,7 @@ public class ParquetRewriterTest {
         codecs.add(columnChunkMetaData.getCodec());
       }
     }
-    assertEquals(expectedCodecs, codecs);
+    assertThat(codecs).isEqualTo(expectedCodecs);
   }
 
   @FunctionalInterface
@@ -1209,24 +1361,23 @@ public class ParquetRewriterTest {
         ColumnIndex outColumnIndex = outReader.readColumnIndex(outChunk);
         OffsetIndex outOffsetIndex = outReader.readOffsetIndex(outChunk);
         if (inColumnIndex != null) {
-          assertEquals(inColumnIndex.getBoundaryOrder(), outColumnIndex.getBoundaryOrder());
-          assertEquals(inColumnIndex.getMaxValues(), outColumnIndex.getMaxValues());
-          assertEquals(inColumnIndex.getMinValues(), outColumnIndex.getMinValues());
-          assertEquals(inColumnIndex.getNullCounts(), outColumnIndex.getNullCounts());
+          assertThat(outColumnIndex.getBoundaryOrder()).isEqualTo(inColumnIndex.getBoundaryOrder());
+          assertThat(outColumnIndex.getMaxValues()).containsExactlyElementsOf(inColumnIndex.getMaxValues());
+          assertThat(outColumnIndex.getMinValues()).containsExactlyElementsOf(inColumnIndex.getMinValues());
+          assertThat(outColumnIndex.getNullCounts()).containsExactlyElementsOf(inColumnIndex.getNullCounts());
         }
         if (inOffsetIndex != null) {
           List<Long> inOffsets = getOffsets(inReader, inChunk);
           List<Long> outOffsets = getOffsets(outReader, outChunk);
-          assertEquals(inOffsets.size(), outOffsets.size());
-          assertEquals(inOffsets.size(), inOffsetIndex.getPageCount());
-          assertEquals(inOffsetIndex.getPageCount(), outOffsetIndex.getPageCount());
+          assertThat(outOffsets).hasSameSizeAs(inOffsets);
+          assertThat(inOffsetIndex.getPageCount()).isEqualTo(inOffsets.size());
+          assertThat(outOffsetIndex.getPageCount()).isEqualTo(inOffsetIndex.getPageCount());
           for (int k = 0; k < inOffsetIndex.getPageCount(); k++) {
-            assertEquals(inOffsetIndex.getFirstRowIndex(k), outOffsetIndex.getFirstRowIndex(k));
-            assertEquals(
-                inOffsetIndex.getLastRowIndex(k, inBlockMeta.getRowCount()),
-                outOffsetIndex.getLastRowIndex(k, outBlockMeta.getRowCount()));
-            assertEquals(inOffsetIndex.getOffset(k), (long) inOffsets.get(k));
-            assertEquals(outOffsetIndex.getOffset(k), (long) outOffsets.get(k));
+            assertThat(outOffsetIndex.getFirstRowIndex(k)).isEqualTo(inOffsetIndex.getFirstRowIndex(k));
+            assertThat(outOffsetIndex.getLastRowIndex(k, outBlockMeta.getRowCount()))
+                .isEqualTo(inOffsetIndex.getLastRowIndex(k, inBlockMeta.getRowCount()));
+            assertThat((long) inOffsets.get(k)).isEqualTo(inOffsetIndex.getOffset(k));
+            assertThat((long) outOffsets.get(k)).isEqualTo(outOffsetIndex.getOffset(k));
           }
         }
       }
@@ -1280,23 +1431,24 @@ public class ParquetRewriterTest {
     for (EncryptionTestFile inputFile : inFiles) {
       ParquetMetadata pmd = getFileMetaData(inputFile.getFileName(), null);
       createdBySet.add(pmd.getFileMetaData().getCreatedBy());
-      assertNull(pmd.getFileMetaData().getKeyValueMetaData().get(ParquetRewriter.ORIGINAL_CREATED_BY_KEY));
+      assertThat(pmd.getFileMetaData().getKeyValueMetaData().get(ParquetRewriter.ORIGINAL_CREATED_BY_KEY))
+          .isNull();
     }
 
     // Verify created_by from input files have been deduplicated
     Object[] inputCreatedBys = createdBySet.toArray();
-    assertEquals(1, inputCreatedBys.length);
+    assertThat(inputCreatedBys).hasSize(1);
 
     // Verify created_by has been set
     FileMetaData outFMD = getFileMetaData(outputFile, null).getFileMetaData();
     final String createdBy = outFMD.getCreatedBy();
-    assertNotNull(createdBy);
-    assertEquals(createdBy, Version.FULL_VERSION);
+    assertThat(createdBy).isNotNull();
+    assertThat(createdBy).isEqualTo(Version.FULL_VERSION);
 
     // Verify original.created.by has been set
     String inputCreatedBy = (String) inputCreatedBys[0];
     String originalCreatedBy = outFMD.getKeyValueMetaData().get(ParquetRewriter.ORIGINAL_CREATED_BY_KEY);
-    assertEquals(inputCreatedBy, originalCreatedBy);
+    assertThat(originalCreatedBy).isEqualTo(inputCreatedBy);
   }
 
   private void validateRowGroupRowCount() throws Exception {
@@ -1314,7 +1466,7 @@ public class ParquetRewriterTest {
       outputRowCounts.add(blockMetaData.getRowCount());
     }
 
-    assertEquals(inputRowCounts, outputRowCounts);
+    assertThat(outputRowCounts).isEqualTo(inputRowCounts);
   }
 
   private Map<ColumnPath, List<BloomFilter>> allInputBloomFilters() throws Exception {
@@ -1406,7 +1558,7 @@ public class ParquetRewriterTest {
             conf, new Path(outputFile), ParquetMetadataConverter.NO_FILTER)
         .getFileMetaData()
         .getSchema();
-    assertEquals(expectSchema, actualSchema);
+    assertThat(actualSchema).isEqualTo(expectSchema);
   }
 
   private void addGzipInputFile() {

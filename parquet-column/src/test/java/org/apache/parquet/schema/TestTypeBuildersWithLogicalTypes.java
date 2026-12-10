@@ -40,15 +40,17 @@ import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT64;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT96;
 import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.util.concurrent.Callable;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Type.Repetition;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestTypeBuildersWithLogicalTypes {
   @Test
@@ -65,7 +67,7 @@ public class TestTypeBuildersWithLogicalTypes {
           .addFields(f2, f3)
           .named("g1")
           .named(name);
-      Assert.assertEquals(expected, built);
+      assertThat(built).isEqualTo(expected);
 
       switch (repetition) {
         case REQUIRED:
@@ -93,7 +95,7 @@ public class TestTypeBuildersWithLogicalTypes {
               .named(name);
           break;
       }
-      Assert.assertEquals(expected, built);
+      assertThat(built).isEqualTo(expected);
     }
   }
 
@@ -107,7 +109,7 @@ public class TestTypeBuildersWithLogicalTypes {
         .as(decimalType(2, 9))
         .named("aDecimal")
         .named("DecimalMessage");
-    Assert.assertEquals(expected, builderType);
+    assertThat(builderType).isEqualTo(expected);
     // int64 primitive type
     expected = new MessageType(
         "DecimalMessage", new PrimitiveType(REQUIRED, INT64, 0, "aDecimal", decimalType(2, 18), null));
@@ -118,7 +120,7 @@ public class TestTypeBuildersWithLogicalTypes {
         .scale(2)
         .named("aDecimal")
         .named("DecimalMessage");
-    Assert.assertEquals(expected, builderType);
+    assertThat(builderType).isEqualTo(expected);
     // binary primitive type
     expected = new MessageType(
         "DecimalMessage", new PrimitiveType(REQUIRED, BINARY, 0, "aDecimal", decimalType(2, 9), null));
@@ -127,7 +129,7 @@ public class TestTypeBuildersWithLogicalTypes {
         .as(decimalType(2, 9))
         .named("aDecimal")
         .named("DecimalMessage");
-    Assert.assertEquals(expected, builderType);
+    assertThat(builderType).isEqualTo(expected);
     // fixed primitive type
     expected = new MessageType(
         "DecimalMessage",
@@ -138,70 +140,75 @@ public class TestTypeBuildersWithLogicalTypes {
         .as(decimalType(2, 9))
         .named("aDecimal")
         .named("DecimalMessage");
-    Assert.assertEquals(expected, builderType);
+    assertThat(builderType).isEqualTo(expected);
   }
 
   @Test
   public void testDecimalAnnotationPrecisionScaleBound() {
-    assertThrows(
-        "Should reject scale greater than precision", IllegalArgumentException.class, () -> Types.buildMessage()
+    String expectedMessage = "Invalid DECIMAL scale: 4 cannot be greater than precision: 3";
+    assertThatThrownBy(() -> Types.buildMessage()
             .required(INT32)
             .as(decimalType(4, 3))
             .named("aDecimal")
-            .named("DecimalMessage"));
-    assertThrows(
-        "Should reject scale greater than precision", IllegalArgumentException.class, () -> Types.buildMessage()
+            .named("DecimalMessage"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(expectedMessage);
+    assertThatThrownBy(() -> Types.buildMessage()
             .required(INT64)
             .as(decimalType(4, 3))
             .named("aDecimal")
-            .named("DecimalMessage"));
-    assertThrows(
-        "Should reject scale greater than precision", IllegalArgumentException.class, () -> Types.buildMessage()
+            .named("DecimalMessage"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(expectedMessage);
+    assertThatThrownBy(() -> Types.buildMessage()
             .required(BINARY)
             .as(decimalType(4, 3))
             .named("aDecimal")
-            .named("DecimalMessage"));
-    assertThrows(
-        "Should reject scale greater than precision", IllegalArgumentException.class, () -> Types.buildMessage()
+            .named("DecimalMessage"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(expectedMessage);
+    assertThatThrownBy(() -> Types.buildMessage()
             .required(FIXED_LEN_BYTE_ARRAY)
             .length(7)
             .as(decimalType(4, 3))
             .named("aDecimal")
-            .named("DecimalMessage"));
+            .named("DecimalMessage"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(expectedMessage);
   }
 
   @Test
   public void testDecimalAnnotationLengthCheck() {
     // maximum precision for 4 bytes is 9
-    assertThrows("should reject precision 10 with length 4", IllegalStateException.class, () -> Types.required(
-            FIXED_LEN_BYTE_ARRAY)
-        .length(4)
-        .as(decimalType(2, 10))
-        .named("aDecimal"));
-    assertThrows(
-        "should reject precision 10 with length 4",
-        IllegalStateException.class,
-        () -> Types.required(INT32).as(decimalType(2, 10)).named("aDecimal"));
+    assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+            .length(4)
+            .as(decimalType(2, 10))
+            .named("aDecimal"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("FIXED(4) cannot store 10 digits (max 9)");
+    assertThatThrownBy(() -> Types.required(INT32).as(decimalType(2, 10)).named("aDecimal"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("INT32 cannot store 10 digits (max 9)");
     // maximum precision for 8 bytes is 19
-    assertThrows("should reject precision 19 with length 8", IllegalStateException.class, () -> Types.required(
-            FIXED_LEN_BYTE_ARRAY)
-        .length(8)
-        .as(decimalType(4, 19))
-        .named("aDecimal"));
-    assertThrows(
-        "should reject precision 19 with length 8",
-        IllegalStateException.class,
-        () -> Types.required(INT64).length(8).as(decimalType(4, 19)).named("aDecimal"));
+    assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+            .length(8)
+            .as(decimalType(4, 19))
+            .named("aDecimal"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("FIXED(8) cannot store 19 digits (max 18)");
+    assertThatThrownBy(() ->
+            Types.required(INT64).length(8).as(decimalType(4, 19)).named("aDecimal"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("INT64 cannot store 19 digits (max 18)");
   }
 
   @Test
   public void testDECIMALAnnotationRejectsUnsupportedTypes() {
     PrimitiveTypeName[] unsupported = new PrimitiveTypeName[] {BOOLEAN, INT96, DOUBLE, FLOAT};
     for (final PrimitiveTypeName type : unsupported) {
-      assertThrows(
-          "Should reject non-binary type: " + type,
-          IllegalStateException.class,
-          () -> Types.required(type).as(decimalType(2, 9)).named("d"));
+      assertThatThrownBy(() -> Types.required(type).as(decimalType(2, 9)).named("d"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("DECIMAL(9,2) can only annotate [INT64, INT32, BINARY, FIXED_LEN_BYTE_ARRAY]");
     }
   }
 
@@ -211,7 +218,7 @@ public class TestTypeBuildersWithLogicalTypes {
     for (final LogicalTypeAnnotation logicalType : types) {
       PrimitiveType expected = new PrimitiveType(REQUIRED, BINARY, "col", logicalType);
       PrimitiveType string = Types.required(BINARY).as(logicalType).named("col");
-      Assert.assertEquals(expected, string);
+      assertThat(string).isEqualTo(expected);
     }
   }
 
@@ -221,7 +228,7 @@ public class TestTypeBuildersWithLogicalTypes {
     PrimitiveType expected = new PrimitiveType(REQUIRED, FIXED_LEN_BYTE_ARRAY, 2, "col", type, null);
     PrimitiveType string =
         Types.required(FIXED_LEN_BYTE_ARRAY).as(type).length(2).named("col");
-    Assert.assertEquals(expected, string);
+    assertThat(string).isEqualTo(expected);
   }
 
   @Test
@@ -231,18 +238,22 @@ public class TestTypeBuildersWithLogicalTypes {
     for (final LogicalTypeAnnotation logicalType : types) {
       PrimitiveTypeName[] nonBinary = new PrimitiveTypeName[] {BOOLEAN, INT32, INT64, INT96, DOUBLE, FLOAT};
       for (final PrimitiveTypeName type : nonBinary) {
-        assertThrows(
-            "Should reject non-binary type: " + type,
-            IllegalStateException.class,
-            () -> Types.required(type).as(logicalType).named("col"));
+        String expectedMessage = logicalType.equals(float16Type())
+            ? "FLOAT16 can only annotate [FIXED_LEN_BYTE_ARRAY(2)]"
+            : logicalType + " can only annotate [BINARY]";
+        assertThatThrownBy(() -> Types.required(type).as(logicalType).named("col"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage(expectedMessage);
       }
-      assertThrows(
-          "Should reject non-binary type: FIXED_LEN_BYTE_ARRAY",
-          IllegalStateException.class,
-          () -> Types.required(FIXED_LEN_BYTE_ARRAY)
+      String fixedMessage = logicalType.equals(float16Type())
+          ? "FLOAT16 can only annotate [FIXED_LEN_BYTE_ARRAY(2)]"
+          : logicalType + " can only annotate [BINARY]";
+      assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
               .length(1)
               .as(logicalType)
-              .named("col"));
+              .named("col"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(fixedMessage);
     }
   }
 
@@ -256,7 +267,7 @@ public class TestTypeBuildersWithLogicalTypes {
     for (LogicalTypeAnnotation logicalType : types) {
       PrimitiveType expected = new PrimitiveType(REQUIRED, INT32, "col", logicalType);
       PrimitiveType date = Types.required(INT32).as(logicalType).named("col");
-      Assert.assertEquals(expected, date);
+      assertThat(date).isEqualTo(expected);
     }
   }
 
@@ -270,18 +281,16 @@ public class TestTypeBuildersWithLogicalTypes {
     for (final LogicalTypeAnnotation logicalType : types) {
       PrimitiveTypeName[] nonInt32 = new PrimitiveTypeName[] {BOOLEAN, INT64, INT96, DOUBLE, FLOAT, BINARY};
       for (final PrimitiveTypeName type : nonInt32) {
-        assertThrows(
-            "Should reject non-int32 type: " + type,
-            IllegalStateException.class,
-            () -> Types.required(type).as(logicalType).named("col"));
+        assertThatThrownBy(() -> Types.required(type).as(logicalType).named("col"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage(logicalType + " can only annotate [INT32]");
       }
-      assertThrows(
-          "Should reject non-int32 type: FIXED_LEN_BYTE_ARRAY",
-          IllegalStateException.class,
-          () -> Types.required(FIXED_LEN_BYTE_ARRAY)
+      assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
               .length(1)
               .as(logicalType)
-              .named("col"));
+              .named("col"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(logicalType + " can only annotate [INT32]");
     }
   }
 
@@ -290,15 +299,12 @@ public class TestTypeBuildersWithLogicalTypes {
     LogicalTypeAnnotation[] types = new LogicalTypeAnnotation[] {
       timeType(true, MICROS), timeType(false, MICROS),
       timeType(true, NANOS), timeType(false, NANOS),
-      timestampType(true, MILLIS), timestampType(false, MILLIS),
-      timestampType(true, MICROS), timestampType(false, MICROS),
-      timestampType(true, NANOS), timestampType(false, NANOS),
       intType(64, true), intType(64, false)
     };
     for (LogicalTypeAnnotation logicalType : types) {
       PrimitiveType expected = new PrimitiveType(REQUIRED, INT64, "col", logicalType);
       PrimitiveType date = Types.required(INT64).as(logicalType).named("col");
-      Assert.assertEquals(expected, date);
+      assertThat(date).isEqualTo(expected);
     }
   }
 
@@ -307,23 +313,65 @@ public class TestTypeBuildersWithLogicalTypes {
     LogicalTypeAnnotation[] types = new LogicalTypeAnnotation[] {
       timeType(true, MICROS), timeType(false, MICROS),
       timeType(true, NANOS), timeType(false, NANOS),
-      timestampType(true, MILLIS), timestampType(false, MILLIS),
-      timestampType(true, MICROS), timestampType(false, MICROS),
-      timestampType(true, NANOS), timestampType(false, NANOS),
       intType(64, true), intType(64, false)
     };
     for (final LogicalTypeAnnotation logicalType : types) {
       PrimitiveTypeName[] nonInt64 = new PrimitiveTypeName[] {BOOLEAN, INT32, INT96, DOUBLE, FLOAT, BINARY};
       for (final PrimitiveTypeName type : nonInt64) {
-        assertThrows("Should reject non-int64 type: " + type, IllegalStateException.class, (Callable<Type>)
-            () -> Types.required(type).as(logicalType).named("col"));
+        assertThatThrownBy(() -> Types.required(type).as(logicalType).named("col"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage(logicalType + " can only annotate [INT64]");
       }
-      assertThrows(
-          "Should reject non-int64 type: FIXED_LEN_BYTE_ARRAY", IllegalStateException.class, (Callable<Type>)
-              () -> Types.required(FIXED_LEN_BYTE_ARRAY)
-                  .length(1)
-                  .as(logicalType)
-                  .named("col"));
+      assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+              .length(1)
+              .as(logicalType)
+              .named("col"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(logicalType + " can only annotate [INT64]");
+    }
+  }
+
+  @Test
+  public void testTimestampAnnotations() {
+    LogicalTypeAnnotation[] types = new LogicalTypeAnnotation[] {
+      timestampType(true, MILLIS), timestampType(false, MILLIS),
+      timestampType(true, MICROS), timestampType(false, MICROS),
+      timestampType(true, NANOS), timestampType(false, NANOS)
+    };
+    for (LogicalTypeAnnotation logicalType : types) {
+      PrimitiveType expectedInt64 = new PrimitiveType(REQUIRED, INT64, "col", logicalType);
+      assertThat(Types.required(INT64).as(logicalType).named("col")).isEqualTo(expectedInt64);
+
+      PrimitiveType expectedFlba12 =
+          new PrimitiveType(REQUIRED, FIXED_LEN_BYTE_ARRAY, 12, "col", logicalType, null);
+      assertThat(Types.required(FIXED_LEN_BYTE_ARRAY)
+              .length(12)
+              .as(logicalType)
+              .named("col"))
+          .isEqualTo(expectedFlba12);
+    }
+  }
+
+  @Test
+  public void testTimestampAnnotationsRejectInvalidTypes() {
+    LogicalTypeAnnotation[] types = new LogicalTypeAnnotation[] {
+      timestampType(true, MILLIS), timestampType(false, MILLIS),
+      timestampType(true, MICROS), timestampType(false, MICROS),
+      timestampType(true, NANOS), timestampType(false, NANOS)
+    };
+    for (LogicalTypeAnnotation logicalType : types) {
+      PrimitiveTypeName[] invalidTypes = new PrimitiveTypeName[] {BOOLEAN, INT32, INT96, DOUBLE, FLOAT, BINARY};
+      for (PrimitiveTypeName type : invalidTypes) {
+        assertThatThrownBy(() -> Types.required(type).as(logicalType).named("col"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage(logicalType + " can only annotate [INT64, FIXED_LEN_BYTE_ARRAY(12)]");
+      }
+      assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+              .length(1)
+              .as(logicalType)
+              .named("col"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(logicalType + " can only annotate [INT64, FIXED_LEN_BYTE_ARRAY(12)]");
     }
   }
 
@@ -331,32 +379,38 @@ public class TestTypeBuildersWithLogicalTypes {
   public void testIntervalAnnotationRejectsNonFixed() {
     PrimitiveTypeName[] nonFixed = new PrimitiveTypeName[] {BOOLEAN, INT32, INT64, INT96, DOUBLE, FLOAT, BINARY};
     for (final PrimitiveTypeName type : nonFixed) {
-      assertThrows(
-          "Should reject non-fixed type: " + type, IllegalStateException.class, () -> Types.required(type)
+      assertThatThrownBy(() -> Types.required(type)
               .as(LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance())
-              .named("interval"));
+              .named("interval"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("INTERVAL can only annotate [FIXED_LEN_BYTE_ARRAY(12)]");
     }
   }
 
   @Test
   public void testIntervalAnnotationRejectsNonFixed12() {
-    assertThrows("Should reject fixed with length != 12: " + 11, IllegalStateException.class, () -> Types.required(
-            FIXED_LEN_BYTE_ARRAY)
-        .length(11)
-        .as(LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance())
-        .named("interval"));
+    assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+            .length(11)
+            .as(LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance())
+            .named("interval"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("INTERVAL can only annotate [FIXED_LEN_BYTE_ARRAY(12)]");
   }
 
   @Test
   public void testTypeConstructionWithUnsupportedColumnOrder() {
-    assertThrows(null, IllegalArgumentException.class, () -> Types.optional(INT96)
-        .columnOrder(ColumnOrder.typeDefined())
-        .named("int96_unsupported"));
-    assertThrows(null, IllegalArgumentException.class, () -> Types.optional(PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY)
-        .length(12)
-        .as(LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance())
-        .columnOrder(ColumnOrder.typeDefined())
-        .named("interval_unsupported"));
+    assertThatThrownBy(() -> Types.optional(INT96)
+            .columnOrder(ColumnOrder.typeDefined())
+            .named("int96_unsupported"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("The column order TYPE_DEFINED_ORDER is not supported by INT96");
+    assertThatThrownBy(() -> Types.optional(PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY)
+            .length(12)
+            .as(LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance())
+            .columnOrder(ColumnOrder.typeDefined())
+            .named("interval_unsupported"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("The column order TYPE_DEFINED_ORDER is not supported by FIXED_LEN_BYTE_ARRAY (INTERVAL)");
   }
 
   @Test
@@ -366,7 +420,7 @@ public class TestTypeBuildersWithLogicalTypes {
     PrimitiveType actual = Types.required(BINARY)
         .as(LogicalTypeAnnotation.decimalType(3, 4))
         .named("aDecimal");
-    Assert.assertEquals(expected, actual);
+    assertThat(actual).isEqualTo(expected);
   }
 
   @Test
@@ -377,7 +431,7 @@ public class TestTypeBuildersWithLogicalTypes {
         .as(LogicalTypeAnnotation.decimalType(3, 4))
         .scale(3)
         .named("aDecimal");
-    Assert.assertEquals(expected, actual);
+    assertThat(actual).isEqualTo(expected);
   }
 
   @Test
@@ -388,7 +442,7 @@ public class TestTypeBuildersWithLogicalTypes {
         .as(LogicalTypeAnnotation.decimalType(3, 4))
         .precision(4)
         .named("aDecimal");
-    Assert.assertEquals(expected, actual);
+    assertThat(actual).isEqualTo(expected);
   }
 
   @Test
@@ -409,70 +463,79 @@ public class TestTypeBuildersWithLogicalTypes {
     PrimitiveType nonUtcMicrosActual =
         Types.required(INT64).as(timestampType(false, MICROS)).named("aTimestamp");
 
-    Assert.assertEquals(utcMillisExpected, utcMillisActual);
-    Assert.assertEquals(nonUtcMillisExpected, nonUtcMillisActual);
-    Assert.assertEquals(utcMicrosExpected, utcMicrosActual);
-    Assert.assertEquals(nonUtcMicrosExpected, nonUtcMicrosActual);
+    assertThat(utcMillisActual).isEqualTo(utcMillisExpected);
+    assertThat(nonUtcMillisActual).isEqualTo(nonUtcMillisExpected);
+    assertThat(utcMicrosActual).isEqualTo(utcMicrosExpected);
+    assertThat(nonUtcMicrosActual).isEqualTo(nonUtcMicrosExpected);
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testDecimalLogicalTypeWithDeprecatedScaleMismatch() {
-    Types.required(BINARY)
-        .as(LogicalTypeAnnotation.decimalType(3, 4))
-        .scale(4)
-        .named("aDecimal");
+    assertThatThrownBy(() -> Types.required(BINARY)
+            .as(LogicalTypeAnnotation.decimalType(3, 4))
+            .scale(4)
+            .named("aDecimal"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Decimal scale should match with the scale of the logical type. Expected: 3, but was: 4");
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testDecimalLogicalTypeWithDeprecatedPrecisionMismatch() {
-    Types.required(BINARY)
-        .as(LogicalTypeAnnotation.decimalType(3, 4))
-        .precision(5)
-        .named("aDecimal");
+    assertThatThrownBy(() -> Types.required(BINARY)
+            .as(LogicalTypeAnnotation.decimalType(3, 4))
+            .precision(5)
+            .named("aDecimal"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Decimal precision should match with the precision of the logical type. Expected: 4, but was: 5");
   }
 
   @Test
   public void testUUIDLogicalType() {
-    assertEquals(
-        "required fixed_len_byte_array(16) uuid_field (UUID)",
-        Types.required(FIXED_LEN_BYTE_ARRAY)
+    assertThat(Types.required(FIXED_LEN_BYTE_ARRAY)
             .length(16)
             .as(uuidType())
-            .named("uuid_field")
-            .toString());
+            .named("uuid_field"))
+        .asString()
+        .isEqualTo("required fixed_len_byte_array(16) uuid_field (UUID)");
 
-    assertThrows("Should fail with invalid length", IllegalStateException.class, () -> Types.required(
-            FIXED_LEN_BYTE_ARRAY)
-        .length(10)
-        .as(uuidType())
-        .named("uuid_field")
-        .toString());
-    assertThrows(
-        "Should fail with invalid type",
-        IllegalStateException.class,
-        () -> Types.required(BINARY).as(uuidType()).named("uuid_field").toString());
+    assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+            .length(10)
+            .as(uuidType())
+            .named("uuid_field")
+            .toString())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("UUID can only annotate [FIXED_LEN_BYTE_ARRAY(16)]");
+    assertThatThrownBy(() -> Types.required(BINARY)
+            .as(uuidType())
+            .named("uuid_field")
+            .toString())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("UUID can only annotate [FIXED_LEN_BYTE_ARRAY(16)]");
   }
 
   @Test
   public void testFloat16LogicalType() {
-    assertEquals(
-        "required fixed_len_byte_array(2) float16_field (FLOAT16)",
-        Types.required(FIXED_LEN_BYTE_ARRAY)
+    assertThat(Types.required(FIXED_LEN_BYTE_ARRAY)
             .length(2)
             .as(float16Type())
-            .named("float16_field")
-            .toString());
+            .named("float16_field"))
+        .asString()
+        .isEqualTo("required fixed_len_byte_array(2) float16_field (FLOAT16)");
 
-    assertThrows("Should fail with invalid length", IllegalStateException.class, () -> Types.required(
-            FIXED_LEN_BYTE_ARRAY)
-        .length(10)
-        .as(float16Type())
-        .named("float16_field")
-        .toString());
-    assertThrows("Should fail with invalid type", IllegalStateException.class, () -> Types.required(BINARY)
-        .as(float16Type())
-        .named("float16_field")
-        .toString());
+    assertThatThrownBy(() -> Types.required(FIXED_LEN_BYTE_ARRAY)
+            .length(10)
+            .as(float16Type())
+            .named("float16_field")
+            .toString())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("FLOAT16 can only annotate [FIXED_LEN_BYTE_ARRAY(2)]");
+    assertThatThrownBy(() -> Types.required(BINARY)
+            .as(float16Type())
+            .named("float16_field")
+            .toString())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("FLOAT16 can only annotate [FIXED_LEN_BYTE_ARRAY(2)]");
   }
 
   @Test
@@ -486,18 +549,19 @@ public class TestTypeBuildersWithLogicalTypes {
         Types.required(BINARY).named("metadata"),
         Types.required(BINARY).named("value"));
 
-    assertEquals(
-        "required group variant_field (VARIANT(1)) {\n"
+    assertThat(variant)
+        .asString()
+        .isEqualTo("required group variant_field (VARIANT(1)) {\n"
             + "  required binary metadata;\n"
             + "  required binary value;\n"
-            + "}",
-        variant.toString());
+            + "}");
 
     LogicalTypeAnnotation annotation = variant.getLogicalTypeAnnotation();
-    assertEquals(LogicalTypeAnnotation.LogicalTypeToken.VARIANT, annotation.getType());
-    assertNull(annotation.toOriginalType());
-    assertTrue(annotation instanceof LogicalTypeAnnotation.VariantLogicalTypeAnnotation);
-    assertEquals(specVersion, ((LogicalTypeAnnotation.VariantLogicalTypeAnnotation) annotation).getSpecVersion());
+    assertThat(annotation.getType()).isEqualTo(LogicalTypeAnnotation.LogicalTypeToken.VARIANT);
+    assertThat(annotation.toOriginalType()).isNull();
+    assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.VariantLogicalTypeAnnotation.class);
+    assertThat(((LogicalTypeAnnotation.VariantLogicalTypeAnnotation) annotation).getSpecVersion())
+        .isEqualTo(specVersion);
   }
 
   @Test
@@ -513,34 +577,389 @@ public class TestTypeBuildersWithLogicalTypes {
         Types.optional(BINARY).named("value"),
         Types.optional(BINARY).as(LogicalTypeAnnotation.stringType()).named("typed_value"));
 
-    assertEquals(
-        "required group variant_field (VARIANT(1)) {\n"
+    assertThat(variant)
+        .asString()
+        .isEqualTo("required group variant_field (VARIANT(1)) {\n"
             + "  required binary metadata;\n"
             + "  optional binary value;\n"
             + "  optional binary typed_value (STRING);\n"
-            + "}",
-        variant.toString());
+            + "}");
 
     LogicalTypeAnnotation annotation = variant.getLogicalTypeAnnotation();
-    assertEquals(LogicalTypeAnnotation.LogicalTypeToken.VARIANT, annotation.getType());
-    assertNull(annotation.toOriginalType());
-    assertTrue(annotation instanceof LogicalTypeAnnotation.VariantLogicalTypeAnnotation);
-    assertEquals(specVersion, ((LogicalTypeAnnotation.VariantLogicalTypeAnnotation) annotation).getSpecVersion());
+    assertThat(annotation.getType()).isEqualTo(LogicalTypeAnnotation.LogicalTypeToken.VARIANT);
+    assertThat(annotation.toOriginalType()).isNull();
+    assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.VariantLogicalTypeAnnotation.class);
+    assertThat(((LogicalTypeAnnotation.VariantLogicalTypeAnnotation) annotation).getSpecVersion())
+        .isEqualTo(specVersion);
   }
 
-  /**
-   * A convenience method to avoid a large number of @Test(expected=...) tests
-   *
-   * @param message  A String message to describe this assertion
-   * @param expected An Exception class that the Runnable should throw
-   * @param callable A Callable that is expected to throw the exception
-   */
-  public static void assertThrows(String message, Class<? extends Exception> expected, Callable callable) {
-    try {
-      callable.call();
-      Assert.fail("No exception was thrown (" + message + "), expected: " + expected.getName());
-    } catch (Exception actual) {
-      Assert.assertEquals(message, expected, actual.getClass());
+  @Test
+  public void testFileLogicalTypeUriOnly() {
+    String name = "file_field";
+    GroupType file = new GroupType(
+        REQUIRED,
+        name,
+        LogicalTypeAnnotation.fileType(),
+        Types.optional(BINARY).as(LogicalTypeAnnotation.stringType()).named("uri"));
+
+    assertThat(file.toString())
+        .isEqualTo("required group file_field (FILE) {\n" + "  optional binary uri (STRING);\n" + "}");
+
+    LogicalTypeAnnotation annotation = file.getLogicalTypeAnnotation();
+    assertThat(annotation.getType()).isEqualTo(LogicalTypeAnnotation.LogicalTypeToken.FILE);
+    assertThat(annotation.toOriginalType()).isNull();
+    assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllFields() {
+    String name = "file_field";
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("checksum")
+        .optional(BINARY)
+        .named("inline")
+        .named(name);
+
+    LogicalTypeAnnotation annotation = file.getLogicalTypeAnnotation();
+    assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(6);
+    assertThat(file.getType("uri").getName()).isEqualTo("uri");
+    assertThat(file.getType("offset").getName()).isEqualTo("offset");
+    assertThat(file.getType("size").getName()).isEqualTo("size");
+    assertThat(file.getType("content_type").getName()).isEqualTo("content_type");
+    assertThat(file.getType("checksum").getName()).isEqualTo("checksum");
+    assertThat(file.getType("inline").getName()).isEqualTo("inline");
+  }
+
+  @Test
+  public void testFileLogicalTypeInlineOnly() {
+    // Every field is optional, so an inline-only group is valid (spec inline case).
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .named("inline")
+        .named("inline_file");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(1);
+    assertThat(file.getType("inline").getName()).isEqualTo("inline");
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsOffsetWithoutUri() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .optional(BINARY)
+        .named("inline")
+        .named("file_offset_without_uri");
+
+    assertThat(file.getFieldCount()).isEqualTo(3);
+  }
+
+  @Test
+  public void testFileLogicalTypeExternalRangedReferenceWithoutInline() {
+    // An external ranged reference declares 'uri' + 'offset' + 'size' to point at a byte range of
+    // an external file. Because 'uri' is declared, the schema is treated as an external-reference
+    // schema and is not required to declare 'inline', even though it declares 'offset'.
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .named("external_ranged_file");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(3);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsMetadataOnlySchema() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("checksum")
+        .named("file_metadata_only");
+
+    assertThat(file.getFieldCount()).isEqualTo(2);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsSizeOnlySchema() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(INT64)
+        .named("size")
+        .named("file_size_only");
+
+    assertThat(file.getFieldCount()).isEqualTo(1);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsOffsetWithoutSize() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .named("file_offset_without_size");
+
+    assertThat(file.getFieldCount()).isEqualTo(2);
+  }
+
+  @Test
+  public void testFileLogicalTypeOffsetWithSize() {
+    // 'offset' accompanied by 'size' is valid.
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .named("file_offset_with_size");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(3);
+  }
+
+  @Test
+  public void testFileLogicalTypeSizeWithoutOffset() {
+    // 'uri' + 'size' (without 'offset') is valid: an external reference to '[0, size)'.
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("size")
+        .named("file_size_without_offset");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(2);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsUnrecognizedField() {
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .as(LogicalTypeAnnotation.stringType())
+            .named("uri")
+            .optional(BINARY)
+            .named("unknown_field")
+            .named("file_with_bad_field"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsRequiredField() {
+    // All FILE fields must have OPTIONAL repetition under the current spec.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .required(BINARY)
+            .as(LogicalTypeAnnotation.stringType())
+            .named("uri")
+            .named("file_with_required_uri"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsGroupField() {
+    // FILE fields must be primitives, not nested groups.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optionalGroup()
+            .optional(BINARY)
+            .named("nested")
+            .named("uri")
+            .named("file_with_group_field"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsWrongStringPhysicalType() {
+    // 'uri' must be a STRING (BINARY annotated as STRING); an INT64 is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(INT64)
+            .named("uri")
+            .named("file_uri_wrong_type"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsUnannotatedStringField() {
+    // A STRING field must carry the STRING logical annotation; plain BINARY is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .named("uri")
+            .named("file_uri_unannotated"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsWrongInt64PhysicalType() {
+    // 'offset' and 'size' must be INT64; an INT32 is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .as(LogicalTypeAnnotation.stringType())
+            .named("uri")
+            .optional(INT32)
+            .named("size")
+            .named("file_size_wrong_type"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsWrongInlinePhysicalType() {
+    // 'inline' must be a BYTE_ARRAY (BINARY); an INT64 is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(INT64)
+            .named("inline")
+            .named("file_inline_wrong_type"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"offset", "size"})
+  public void testFileLogicalTypeRejectsAnnotatedRangeField(String fieldName) {
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(INT64)
+            .as(timestampType(true, MICROS))
+            .named(fieldName)
+            .named("file_with_annotated_range"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field '" + fieldName
+            + "' must be an unannotated INT64 in group 'file_with_annotated_range'");
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsAnnotatedInline() {
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .as(stringType())
+            .named("inline")
+            .named("file_with_annotated_inline"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field 'inline' must be an unannotated BYTE_ARRAY (BINARY) in group "
+            + "'file_with_annotated_inline'");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"uri", "offset", "size", "content_type", "checksum", "inline"})
+  public void testFileLogicalTypeRejectsDuplicateFields(String fieldName) {
+    PrimitiveType field;
+    if (fieldName.equals("offset") || fieldName.equals("size")) {
+      field = Types.optional(INT64).named(fieldName);
+    } else if (fieldName.equals("inline")) {
+      field = Types.optional(BINARY).named(fieldName);
+    } else {
+      field = Types.optional(BINARY).as(stringType()).named(fieldName);
     }
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .addFields(field, field)
+            .named("file_with_duplicate_field"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type group 'file_with_duplicate_field' contains duplicate field '" + fieldName + "'");
+  }
+
+  @Test
+  public void testFileLogicalTypeConstructorRejectsInvalidFields() {
+    PrimitiveType invalidUri = Types.optional(INT32).named("uri");
+
+    assertThatThrownBy(
+            () -> new GroupType(Repetition.OPTIONAL, "file", LogicalTypeAnnotation.fileType(), invalidUri))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field 'uri' must be a STRING (BINARY annotated as STRING) in group 'file'");
+  }
+
+  @Test
+  public void testFileLogicalTypeFieldsCannotChangeAfterValidation() {
+    PrimitiveType uri = Types.optional(BINARY).as(stringType()).named("uri");
+    List<Type> fields = new ArrayList<>(Arrays.asList(uri));
+    GroupType file = new GroupType(Repetition.OPTIONAL, "file", LogicalTypeAnnotation.fileType(), fields);
+
+    fields.add(Types.optional(INT32).named("unknown"));
+
+    assertThat(file.getFields()).containsExactly(uri);
+    assertThat(file.getFieldIndex("uri")).isZero();
+    assertThat(file.containsField("unknown")).isFalse();
+    // Collections.unmodifiableList throws without a message.
+    assertThatThrownBy(() -> file.getFields().clear()).isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeWithNewFieldsRejectsInvalidFields() {
+    GroupType file = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(stringType())
+        .named("uri")
+        .named("file");
+    PrimitiveType invalidUri = Types.optional(INT32).named("uri");
+
+    assertThatThrownBy(() -> file.withNewFields(invalidUri))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field 'uri' must be a STRING (BINARY annotated as STRING) in group 'file'");
+    assertThatThrownBy(() -> file.withNewFields(Arrays.asList(file.getType("uri"), file.getType("uri"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type group 'file' contains duplicate field 'uri'");
+  }
+
+  @Test
+  public void testFileLogicalTypeWithNewFieldsPreservesAttributes() {
+    GroupType file = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .id(42)
+        .optional(BINARY)
+        .as(stringType())
+        .named("uri")
+        .optional(BINARY)
+        .named("inline")
+        .named("file");
+
+    GroupType projected = file.withNewFields(file.getType("inline"));
+
+    assertThat(projected.getFields()).containsExactly(file.getType("inline"));
+    assertThat(projected.getLogicalTypeAnnotation()).isEqualTo(LogicalTypeAnnotation.fileType());
+    assertThat(projected.getName()).isEqualTo("file");
+    assertThat(projected.getRepetition()).isEqualTo(Repetition.OPTIONAL);
+    assertThat(projected.getId()).isEqualTo(file.getId());
+    assertThat(file.getFields()).hasSize(2);
   }
 }

@@ -52,7 +52,7 @@ import static org.apache.parquet.schema.Type.Repetition.OPTIONAL;
 import static org.apache.parquet.schema.Type.Repetition.REPEATED;
 import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
 import static org.apache.parquet.schema.Types.buildMessage;
-import static org.junit.Assert.assertEquals;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
@@ -63,9 +63,31 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Types;
 import org.apache.parquet.schema.Types.MessageTypeBuilder;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 public class TestParquetParser {
+  @Test
+  public void testFILEAnnotation() {
+    String schema = "message FileMessage {\n"
+        + "  optional group file (FILE) {\n"
+        + "    optional binary uri (STRING);\n"
+        + "  }\n"
+        + "}\n";
+    MessageType expected = Types.buildMessage()
+        .optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(stringType())
+        .named("uri")
+        .named("file")
+        .named("FileMessage");
+
+    MessageType parsed = parseMessageType(schema);
+
+    assertThat(parsed).isEqualTo(expected);
+    assertThat(parseMessageType(parsed.toString())).isEqualTo(expected);
+  }
+
   @Test
   public void testPaperExample() {
     String example = "message Document {\n" + "  required int64 DocId;\n"
@@ -95,11 +117,11 @@ public class TestParquetParser {
                 new PrimitiveType(REQUIRED, BINARY, "Code"),
                 new PrimitiveType(REQUIRED, BINARY, "Country")),
             new PrimitiveType(OPTIONAL, BINARY, "Url")));
-    assertEquals(manuallyMade, parsed);
+    assertThat(parsed).isEqualTo(manuallyMade);
 
     MessageType parsedThenReparsed = parseMessageType(parsed.toString());
 
-    assertEquals(manuallyMade, parsedThenReparsed);
+    assertThat(parsedThenReparsed).isEqualTo(manuallyMade);
 
     parsed = parseMessageType(
         "message m { required group a {required binary b;} required group c { required int64 d; }}");
@@ -108,11 +130,11 @@ public class TestParquetParser {
         new GroupType(REQUIRED, "a", new PrimitiveType(REQUIRED, BINARY, "b")),
         new GroupType(REQUIRED, "c", new PrimitiveType(REQUIRED, INT64, "d")));
 
-    assertEquals(manuallyMade, parsed);
+    assertThat(parsed).isEqualTo(manuallyMade);
 
     parsedThenReparsed = parseMessageType(parsed.toString());
 
-    assertEquals(manuallyMade, parsedThenReparsed);
+    assertThat(parsedThenReparsed).isEqualTo(manuallyMade);
   }
 
   @Test
@@ -139,9 +161,9 @@ public class TestParquetParser {
 
     MessageType parsed = parseMessageType(schema.toString());
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -152,9 +174,9 @@ public class TestParquetParser {
     MessageType expected =
         buildMessage().required(BINARY).as(stringType()).named("string").named("StringMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -165,9 +187,9 @@ public class TestParquetParser {
     MessageType expected =
         buildMessage().required(BINARY).as(UTF8).named("string").named("StringMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -195,9 +217,9 @@ public class TestParquetParser {
         .named("s3")
         .named("Message");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -226,9 +248,9 @@ public class TestParquetParser {
         .named("aMap")
         .named("Message");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -249,9 +271,9 @@ public class TestParquetParser {
         .named("aList")
         .named("Message");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -269,9 +291,9 @@ public class TestParquetParser {
         .named("aDecimal")
         .named("DecimalMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -287,9 +309,9 @@ public class TestParquetParser {
         .named("aDecimal")
         .named("DecimalMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -333,9 +355,9 @@ public class TestParquetParser {
         .named("nanoTimestamp")
         .named("TimeMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = MessageTypeParser.parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -378,9 +400,9 @@ public class TestParquetParser {
         .named("u64")
         .named("IntMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = MessageTypeParser.parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -423,9 +445,9 @@ public class TestParquetParser {
         .named("u64")
         .named("IntMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = MessageTypeParser.parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -444,9 +466,9 @@ public class TestParquetParser {
         .named("bson")
         .named("EmbeddedMessage");
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = MessageTypeParser.parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 
   @Test
@@ -470,8 +492,8 @@ public class TestParquetParser {
 
     MessageType parsed = parseMessageType(message);
 
-    assertEquals(expected, parsed);
+    assertThat(parsed).isEqualTo(expected);
     MessageType reparsed = parseMessageType(parsed.toString());
-    assertEquals(expected, reparsed);
+    assertThat(reparsed).isEqualTo(expected);
   }
 }

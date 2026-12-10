@@ -19,18 +19,16 @@
 package org.apache.parquet.format;
 
 import static java.util.Arrays.asList;
-import static junit.framework.Assert.assertEquals;
-import static junit.framework.Assert.assertNull;
 import static org.apache.parquet.format.Util.readFileMetaData;
 import static org.apache.parquet.format.Util.writeFileMetaData;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import org.apache.parquet.format.Util.DefaultFileMetaDataConsumer;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 public class TestUtil {
 
@@ -52,17 +50,13 @@ public class TestUtil {
     readFileMetaData(in(baos), new DefaultFileMetaDataConsumer(md4), true);
     FileMetaData md5 = readFileMetaData(in(baos), true);
     FileMetaData md6 = readFileMetaData(in(baos), false);
-    assertEquals(md, md2);
-    assertEquals(md, md3);
-    assertNull(md4.getRow_groups());
-    assertNull(md5.getRow_groups());
-    assertEquals(md4, md5);
+    assertThat(md2).isEqualTo(md3).isEqualTo(md);
+    assertThat(md4.getRow_groups()).isNull();
+    assertThat(md5.getRow_groups()).isNull();
+    assertThat(md4).isEqualTo(md5);
     md4.setRow_groups(md.getRow_groups());
     md5.setRow_groups(md.getRow_groups());
-    assertEquals(md, md4);
-    assertEquals(md, md5);
-    assertEquals(md4, md5);
-    assertEquals(md, md6);
+    assertThat(md4).isEqualTo(md5).isEqualTo(md6).isEqualTo(md);
   }
 
   @Test
@@ -71,14 +65,39 @@ public class TestUtil {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     Util.writePageHeader(ph, out);
 
-    try {
-      Util.readPageHeader(in(out));
-      fail("Expected exception but did not thrown");
-    } catch (InvalidParquetMetadataException e) {
-      assertTrue(
-          "Exception message does not contain the expected parts",
-          e.getMessage().contains("Compressed page size"));
-    }
+    assertThatThrownBy(() -> Util.readPageHeader(in(out)))
+        .isInstanceOf(InvalidParquetMetadataException.class)
+        .hasMessageContaining("Compressed page size");
+  }
+
+  @Test
+  public void testReadFileMetaDataAcceptsMinusOneAsDefaultMaxMessageSize() throws Exception {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    FileMetaData md = sampleFileMetaData();
+    writeFileMetaData(md, baos);
+
+    assertThat(readFileMetaData(in(baos), -1)).isEqualTo(md);
+  }
+
+  @Test
+  public void testReadFileMetaDataRejectsZeroMaxMessageSize() {
+    assertRejectsNonPositiveMaxMessageSize(0);
+  }
+
+  @Test
+  public void testReadFileMetaDataRejectsInvalidNegativeMaxMessageSize() {
+    assertRejectsNonPositiveMaxMessageSize(-5);
+  }
+
+  private static FileMetaData sampleFileMetaData() {
+    return new FileMetaData(
+        1, asList(new SchemaElement("foo")), 10, asList(new RowGroup(asList(new ColumnChunk(0)), 10, 5)));
+  }
+
+  private static void assertRejectsNonPositiveMaxMessageSize(int maxMessageSize) {
+    assertThatThrownBy(() -> readFileMetaData(new ByteArrayInputStream(new byte[0]), maxMessageSize))
+        .isInstanceOf(NumberFormatException.class)
+        .hasMessage("Max message size must be positive: " + maxMessageSize);
   }
 
   private ByteArrayInputStream in(ByteArrayOutputStream baos) {

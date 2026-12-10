@@ -27,7 +27,10 @@ import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_
 import static org.apache.parquet.format.converter.ParquetMetadataConverter.NO_FILTER;
 import static org.apache.parquet.hadoop.ParquetFileReader.readFooter;
 import static org.apache.parquet.hadoop.TestUtils.enforceEmptyDir;
+import static org.apache.parquet.hadoop.metadata.CompressionCodecName.GZIP;
+import static org.apache.parquet.hadoop.metadata.CompressionCodecName.SNAPPY;
 import static org.apache.parquet.hadoop.metadata.CompressionCodecName.UNCOMPRESSED;
+import static org.apache.parquet.hadoop.metadata.CompressionCodecName.ZSTD;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.stringType;
 import static org.apache.parquet.schema.MessageTypeParser.parseMessageType;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
@@ -35,32 +38,43 @@ import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BOOLEAN;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FLOAT;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.data.Offset.offset;
 
 import com.google.common.collect.ImmutableMap;
-import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Callable;
 import net.openhft.hashing.LongHashFunction;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.mapreduce.Job;
+import org.apache.hadoop.mapreduce.RecordWriter;
 import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.bytes.HeapByteBufferAllocator;
 import org.apache.parquet.bytes.TrackingByteBufferAllocator;
+import org.apache.parquet.column.ColumnDescriptor;
+import org.apache.parquet.column.Dictionary;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.page.DataPage;
+import org.apache.parquet.column.page.DataPageV2;
+import org.apache.parquet.column.page.DictionaryPage;
+import org.apache.parquet.column.page.DictionaryPageReadStore;
+import org.apache.parquet.column.page.PageReadStore;
+import org.apache.parquet.column.page.PageReader;
 import org.apache.parquet.column.values.bloomfilter.BloomFilter;
 import org.apache.parquet.crypto.AesCipher;
 import org.apache.parquet.crypto.ColumnEncryptionProperties;
@@ -81,9 +95,12 @@ import org.apache.parquet.hadoop.example.GroupWriteSupport;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.hadoop.util.HadoopOutputFile;
+import org.apache.parquet.io.DelegatingPositionOutputStream;
+import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.io.OutputFile;
 import org.apache.parquet.io.PositionOutputStream;
 import org.apache.parquet.io.api.Binary;
@@ -91,12 +108,12 @@ import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.InvalidSchemaException;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Types;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestParquetWriter {
 
@@ -134,12 +151,12 @@ public class TestParquetWriter {
 
   private TrackingByteBufferAllocator allocator;
 
-  @Before
+  @BeforeEach
   public void initAllocator() {
     allocator = TrackingByteBufferAllocator.wrap(new HeapByteBufferAllocator());
   }
 
-  @After
+  @AfterEach
   public void closeAllocator() {
     allocator.close();
   }
@@ -197,16 +214,16 @@ public class TestParquetWriter {
             .build();
         for (int i = 0; i < 1000; i++) {
           Group group = reader.read();
-          assertEquals(
-              "test" + (i % modulo),
-              group.getBinary("binary_field", 0).toStringUsingUTF8());
-          assertEquals(32, group.getInteger("int32_field", 0));
-          assertEquals(64l, group.getLong("int64_field", 0));
-          assertEquals(true, group.getBoolean("boolean_field", 0));
-          assertEquals(1.0f, group.getFloat("float_field", 0), 0.001);
-          assertEquals(2.0d, group.getDouble("double_field", 0), 0.001);
-          assertEquals("foo", group.getBinary("flba_field", 0).toStringUsingUTF8());
-          assertEquals(Binary.fromConstantByteArray(new byte[12]), group.getInt96("int96_field", 0));
+          assertThat(group.getBinary("binary_field", 0).toStringUsingUTF8())
+              .isEqualTo("test" + (i % modulo));
+          assertThat(group.getInteger("int32_field", 0)).isEqualTo(32);
+          assertThat(group.getLong("int64_field", 0)).isEqualTo(64l);
+          assertThat(group.getBoolean("boolean_field", 0)).isEqualTo(true);
+          assertThat(group.getFloat("float_field", 0)).isCloseTo(1.0f, offset(0.001f));
+          assertThat(group.getDouble("double_field", 0)).isCloseTo(2.0d, offset(0.001));
+          assertThat(group.getBinary("flba_field", 0).toStringUsingUTF8())
+              .isEqualTo("foo");
+          assertThat(group.getInt96("int96_field", 0)).isEqualTo(Binary.fromConstantByteArray(new byte[12]));
         }
         reader.close();
         ParquetMetadata footer = readFooter(conf, file, NO_FILTER);
@@ -215,40 +232,85 @@ public class TestParquetWriter {
             if (column.getPath().toDotString().equals("binary_field")) {
               String key = modulo + "-" + version;
               Encoding expectedEncoding = expected.get(key);
-              assertTrue(
-                  key + ":" + column.getEncodings() + " should contain " + expectedEncoding,
-                  column.getEncodings().contains(expectedEncoding));
+              assertThat(column.getEncodings())
+                  .as(key + ":" + column.getEncodings() + " should contain " + expectedEncoding)
+                  .contains(expectedEncoding);
             }
           }
         }
-        assertEquals(
-            "Object model property should be example",
-            "example",
-            footer.getFileMetaData().getKeyValueMetaData().get(ParquetWriter.OBJECT_MODEL_NAME_PROP));
+        assertThat(footer.getFileMetaData().getKeyValueMetaData().get(ParquetWriter.OBJECT_MODEL_NAME_PROP))
+            .as("Object model property should be example")
+            .isEqualTo("example");
       }
     }
   }
 
-  @Rule
-  public TemporaryFolder temp = new TemporaryFolder();
+  @TempDir
+  private java.nio.file.Path tempDir;
+
+  @ParameterizedTest
+  @CsvSource({"0,false", "1,false", "5,false", "0,true", "1,true", "5,true"})
+  public void testDataSizeAfterClose(int records, boolean channelBacked) throws IOException {
+    java.nio.file.Path file = tempDir.resolve("size.parquet");
+    MessageType schema = parseMessageType("message test { required int32 value; }");
+    OutputFile output = channelBacked ? channelOutputFile(file) : new LocalOutputFile(file);
+    ParquetWriter<Group> writer = ExampleParquetWriter.builder(output)
+        .withType(schema)
+        .withAllocator(allocator)
+        .withRowGroupRowCountLimit(2)
+        .build();
+    try (writer) {
+      assertThat(writer.getDataSize()).isZero();
+      SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+      for (int i = 0; i < records; i++) {
+        writer.write(factory.newGroup().append("value", i));
+      }
+    }
+
+    assertThat(writer.getDataSize()).isEqualTo(Files.size(file));
+    writer.close();
+    assertThat(writer.getDataSize()).isEqualTo(Files.size(file));
+
+    try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), new Path(file.toUri()))
+        .build()) {
+      for (int i = 0; i < records; i++) {
+        assertThat(reader.read().getInteger("value", 0)).isEqualTo(i);
+      }
+      assertThat(reader.read()).isNull();
+    }
+  }
+
+  private static OutputFile channelOutputFile(java.nio.file.Path path) {
+    return new LocalOutputFile(path) {
+      @Override
+      public PositionOutputStream create(long blockSizeHint) throws IOException {
+        FileChannel channel = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        return new DelegatingPositionOutputStream(Channels.newOutputStream(channel)) {
+          @Override
+          public long getPos() throws IOException {
+            return channel.position();
+          }
+        };
+      }
+    };
+  }
 
   @Test
   public void testBadWriteSchema() throws IOException {
-    final File file = temp.newFile("test.parquet");
-    file.delete();
+    Path path = tempPath("test.parquet");
 
-    TestUtils.assertThrows(
-        "Should reject a schema with an empty group", InvalidSchemaException.class, (Callable<Void>) () -> {
-          ExampleParquetWriter.builder(new Path(file.toString()))
-              .withAllocator(allocator)
-              .withType(Types.buildMessage()
-                  .addField(new GroupType(REQUIRED, "invalid_group"))
-                  .named("invalid_message"))
-              .build();
-          return null;
-        });
+    assertThatThrownBy(() -> ExampleParquetWriter.builder(path)
+            .withAllocator(allocator)
+            .withType(Types.buildMessage()
+                .addField(new GroupType(REQUIRED, "invalid_group"))
+                .named("invalid_message"))
+            .build())
+        .isInstanceOf(InvalidSchemaException.class)
+        .hasMessageContaining("Cannot write a schema with an empty group");
 
-    assertFalse("Should not create a file when schema is rejected", file.exists());
+    assertThat(tempDir.resolve("test.parquet"))
+        .as("Should not create a file when schema is rejected")
+        .doesNotExist();
   }
 
   // Testing the issue of PARQUET-1531 where writing null nested rows leads to empty pages if the page row count limit
@@ -268,9 +330,7 @@ public class TestParquetWriter {
     GroupFactory factory = new SimpleGroupFactory(schema);
     Group listNull = factory.newGroup();
 
-    File file = temp.newFile();
-    file.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withAllocator(allocator)
         .withPageRowCountLimit(10)
@@ -285,10 +345,12 @@ public class TestParquetWriter {
         ParquetReader.builder(new GroupReadSupport(), path).build()) {
       int readRecordCount = 0;
       for (Group group = reader.read(); group != null; group = reader.read()) {
-        assertEquals(listNull.toString(), group.toString());
+        assertThat(group).asString().isEqualTo(listNull.toString());
         ++readRecordCount;
       }
-      assertEquals("Number of written records should be equal to the read one", recordCount, readRecordCount);
+      assertThat(readRecordCount)
+          .as("Number of written records should be equal to the read one")
+          .isEqualTo(recordCount);
     }
   }
 
@@ -305,9 +367,7 @@ public class TestParquetWriter {
     GroupWriteSupport.setSchema(schema, conf);
 
     GroupFactory factory = new SimpleGroupFactory(schema);
-    File file = temp.newFile();
-    file.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withAllocator(allocator)
         .withPageRowCountLimit(10)
@@ -326,9 +386,147 @@ public class TestParquetWriter {
           .readBloomFilter(blockMetaData.getColumns().get(0));
 
       for (String name : testNames) {
-        assertTrue(bloomFilter.findHash(
-            LongHashFunction.xx(0).hashBytes(Binary.fromString(name).toByteBuffer())));
+        assertThat(bloomFilter.findHash(LongHashFunction.xx(0)
+                .hashBytes(Binary.fromString(name).toByteBuffer())))
+            .isTrue();
       }
+    }
+  }
+
+  @Test
+  public void testBloomFiltersKeepCollidingDotStringPathsDistinct() throws IOException {
+    Map<ColumnPath, BloomFilter> bloomFilters = writeBloomFiltersForCollidingPaths();
+    BloomFilter topLevelBloom = bloomFilters.get(ColumnPath.get("a.b"));
+    BloomFilter nestedBloom = bloomFilters.get(ColumnPath.get("a", "b"));
+    assertThat(topLevelBloom).isNotNull();
+    assertThat(nestedBloom).isNotNull();
+
+    for (int valueId = 0; valueId < 10; valueId++) {
+      long topLevelHash = LongHashFunction.xx(0)
+          .hashBytes(Binary.fromString("top-" + valueId).toByteBuffer());
+      long nestedHash = LongHashFunction.xx(0)
+          .hashBytes(Binary.fromString("nested-" + valueId).toByteBuffer());
+      assertThat(topLevelBloom.findHash(topLevelHash)).isTrue();
+      assertThat(nestedBloom.findHash(nestedHash)).isTrue();
+    }
+  }
+
+  private Map<ColumnPath, BloomFilter> writeBloomFiltersForCollidingPaths() throws IOException {
+    // Parquet identifies columns by path components. These two paths are different:
+    //
+    //   top-level field named "a.b" -> ["a.b"]
+    //   nested field "b" in "a"     -> ["a", "b"]
+    //
+    // Flattening either path with '.' produces the same string, "a.b". When Bloom filters are
+    // stored in a map keyed by that flattened string, the second column overwrites the first
+    // column's filter and both footer entries can be associated with the same filter.
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("a.b")
+        .requiredGroup()
+        .required(BINARY)
+        .as(stringType())
+        .named("b")
+        .named("a")
+        .named("msg");
+    Configuration conf = new Configuration();
+    GroupWriteSupport.setSchema(schema, conf);
+    GroupFactory factory = new SimpleGroupFactory(schema);
+
+    Path path = newTempPath();
+    // Disable dictionary encoding so the writer emits a Bloom filter for each column. Use
+    // disjoint value prefixes so the test can detect when one column receives the other's filter.
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withConf(conf)
+        .withDictionaryEncoding(false)
+        .withBloomFilterEnabled(true)
+        .build()) {
+      for (int i = 0; i < 100; i++) {
+        int valueId = i % 10;
+        Group group = factory.newGroup().append("a.b", "top-" + valueId);
+        group.addGroup("a").append("b", "nested-" + valueId);
+        writer.write(group);
+      }
+    }
+
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(path, conf))) {
+      BlockMetaData block = reader.getFooter().getBlocks().get(0);
+      // Locate columns by their component-based ColumnPath. Using toDotString() here would repeat
+      // the bug and make both columns indistinguishable to the test.
+      ColumnChunkMetaData topLevelColumn = block.getColumns().stream()
+          .filter(column -> column.getPath().equals(ColumnPath.get("a.b")))
+          .findFirst()
+          .orElseThrow();
+      ColumnChunkMetaData nestedColumn = block.getColumns().stream()
+          .filter(column -> column.getPath().equals(ColumnPath.get("a", "b")))
+          .findFirst()
+          .orElseThrow();
+      // Different offsets prove that the footer references two separately serialized filters rather
+      // than pointing both columns at whichever filter was inserted last.
+      assertThat(topLevelColumn.getBloomFilterOffset()).isNotEqualTo(nestedColumn.getBloomFilterOffset());
+      BloomFilter topLevelBloom = reader.readBloomFilter(topLevelColumn);
+      BloomFilter nestedBloom = reader.readBloomFilter(nestedColumn);
+      Map<ColumnPath, BloomFilter> bloomFilters = new HashMap<>();
+      bloomFilters.put(ColumnPath.get("a.b"), topLevelBloom);
+      bloomFilters.put(ColumnPath.get("a", "b"), nestedBloom);
+      return bloomFilters;
+    }
+  }
+
+  @Test
+  public void testDictionaryReaderKeepsCollidingDotStringPathsDistinct() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("a.b")
+        .requiredGroup()
+        .required(BINARY)
+        .as(stringType())
+        .named("b")
+        .named("a")
+        .named("msg");
+    Configuration conf = new Configuration();
+    GroupWriteSupport.setSchema(schema, conf);
+    GroupFactory factory = new SimpleGroupFactory(schema);
+
+    Path path = newTempPath();
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withConf(conf)
+        .withDictionaryEncoding(true)
+        .build()) {
+      for (int i = 0; i < 100; i++) {
+        String suffix = (i % 2 == 0) ? "one" : "two";
+        Group group = factory.newGroup().append("a.b", suffix);
+        group.addGroup("a").append("b", "nested-" + suffix);
+        writer.write(group);
+      }
+    }
+
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(path, conf))) {
+      ColumnDescriptor topLevelDescriptor = schema.getColumnDescription(new String[] {"a.b"});
+      ColumnDescriptor nestedDescriptor = schema.getColumnDescription(new String[] {"a", "b"});
+      DictionaryPageReadStore dictionaryReader = reader.getNextDictionaryReader();
+      DictionaryPage topLevelPage = dictionaryReader.readDictionaryPage(topLevelDescriptor);
+      DictionaryPage nestedPage = dictionaryReader.readDictionaryPage(nestedDescriptor);
+      assertThat(topLevelPage).isNotNull();
+      assertThat(nestedPage).isNotNull();
+
+      Dictionary topLevelDictionary = topLevelPage.getEncoding().initDictionary(topLevelDescriptor, topLevelPage);
+      Set<String> topLevelValues = new HashSet<>();
+      for (int id = 0; id <= topLevelDictionary.getMaxId(); id++) {
+        topLevelValues.add(topLevelDictionary.decodeToBinary(id).toStringUsingUTF8());
+      }
+      assertThat(topLevelValues).containsExactlyInAnyOrder("one", "two");
+
+      Dictionary nestedDictionary = nestedPage.getEncoding().initDictionary(nestedDescriptor, nestedPage);
+      Set<String> nestedValues = new HashSet<>();
+      for (int id = 0; id <= nestedDictionary.getMaxId(); id++) {
+        nestedValues.add(nestedDictionary.decodeToBinary(id).toStringUsingUTF8());
+      }
+      assertThat(nestedValues).containsExactlyInAnyOrder("nested-one", "nested-two");
     }
   }
 
@@ -356,9 +554,7 @@ public class TestParquetWriter {
 
     GroupFactory factory = new SimpleGroupFactory(schema);
     for (double testFpp : testFpps) {
-      File file = temp.newFile();
-      file.delete();
-      Path path = new Path(file.getAbsolutePath());
+      Path path = newTempPath();
       try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
           .withAllocator(allocator)
           .withPageRowCountLimit(10)
@@ -392,7 +588,7 @@ public class TestParquetWriter {
         }
         // The false positive should be less than totalCount * fpp. Add 15% here for error space.
         double expectedFalsePositiveMaxCount = Math.floor(testBloomFilterCount * (testFpp * 1.15));
-        assertTrue(falsePositive < expectedFalsePositiveMaxCount && falsePositive > 0);
+        assertThat(falsePositive).isGreaterThan(0).isLessThan((int) expectedFalsePositiveMaxCount);
       }
     }
   }
@@ -417,9 +613,7 @@ public class TestParquetWriter {
     Configuration conf = new Configuration();
     GroupWriteSupport.setSchema(schema, conf);
     GroupFactory factory = new SimpleGroupFactory(schema);
-    File file = temp.newFile();
-    file.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withAllocator(allocator)
         .withConf(conf)
@@ -436,7 +630,7 @@ public class TestParquetWriter {
       BlockMetaData blockMetaData = reader.getFooter().getBlocks().get(0);
       BloomFilter bloomFilter = reader.getBloomFilterDataReader(blockMetaData)
           .readBloomFilter(blockMetaData.getColumns().get(0));
-      assertEquals(bloomFilter.getBitsetSize(), maxBloomFilterBytes);
+      assertThat(bloomFilter.getBitsetSize()).isEqualTo(maxBloomFilterBytes);
     }
   }
 
@@ -461,15 +655,14 @@ public class TestParquetWriter {
   @Test
   public void testExtraMetaData() throws Exception {
     final Configuration conf = new Configuration();
-    final File testDir = temp.newFile();
-    testDir.delete();
+    final Path testDir = tempPath("extra-metadata");
 
     final MessageType schema = parseMessageType("message test { required int32 int32_field; }");
     GroupWriteSupport.setSchema(schema, conf);
     final SimpleGroupFactory f = new SimpleGroupFactory(schema);
 
     for (WriterVersion version : WriterVersion.values()) {
-      final Path filePath = new Path(testDir.getAbsolutePath(), version.name());
+      final Path filePath = new Path(testDir, version.name());
       final ParquetWriter<Group> writer = ExampleParquetWriter.builder(new TestOutputFile(filePath, conf))
           .withConf(conf)
           .withExtraMetaData(ImmutableMap.of("simple-key", "some-value-1", "nested.key", "some-value-2"))
@@ -481,16 +674,15 @@ public class TestParquetWriter {
 
       final ParquetFileReader reader =
           ParquetFileReader.open(HadoopInputFile.fromPath(filePath, new Configuration()));
-      assertEquals(1000, reader.readNextRowGroup().getRowCount());
-      assertEquals(
-          ImmutableMap.of(
+      assertThat(reader.readNextRowGroup().getRowCount()).isEqualTo(1000);
+      assertThat(reader.getFileMetaData().getKeyValueMetaData())
+          .isEqualTo(ImmutableMap.of(
               "simple-key",
               "some-value-1",
               "nested.key",
               "some-value-2",
               ParquetWriter.OBJECT_MODEL_NAME_PROP,
-              "example"),
-          reader.getFileMetaData().getKeyValueMetaData());
+              "example"));
 
       reader.close();
     }
@@ -499,20 +691,20 @@ public class TestParquetWriter {
   @Test
   public void testFailsOnConflictingExtraMetaDataKey() throws Exception {
     final Configuration conf = new Configuration();
-    final File testDir = temp.newFile();
-    testDir.delete();
+    final Path testDir = tempPath("conflicting-metadata");
 
     final MessageType schema = parseMessageType("message test { required int32 int32_field; }");
     GroupWriteSupport.setSchema(schema, conf);
 
     for (WriterVersion version : WriterVersion.values()) {
-      final Path filePath = new Path(testDir.getAbsolutePath(), version.name());
+      final Path filePath = new Path(testDir, version.name());
 
-      Assert.assertThrows(IllegalArgumentException.class, () -> ExampleParquetWriter.builder(
-              new TestOutputFile(filePath, conf))
-          .withConf(conf)
-          .withExtraMetaData(ImmutableMap.of(ParquetWriter.OBJECT_MODEL_NAME_PROP, "some-value-3"))
-          .build());
+      assertThatThrownBy(() -> ExampleParquetWriter.builder(new TestOutputFile(filePath, conf))
+              .withConf(conf)
+              .withExtraMetaData(ImmutableMap.of(ParquetWriter.OBJECT_MODEL_NAME_PROP, "some-value-3"))
+              .build())
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Cannot overwrite metadata key " + ParquetWriter.OBJECT_MODEL_NAME_PROP);
     }
   }
 
@@ -530,9 +722,7 @@ public class TestParquetWriter {
 
     GroupWriteSupport.setSchema(schema, conf);
 
-    File file = temp.newFile();
-    temp.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withAllocator(allocator)
         .withConf(conf)
@@ -552,7 +742,7 @@ public class TestParquetWriter {
 
     try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(path, conf))) {
       ParquetMetadata footer = reader.getFooter();
-      assertEquals(expectedNumberOfBlocks, footer.getBlocks().size());
+      assertThat(footer.getBlocks()).hasSize(expectedNumberOfBlocks);
     }
   }
 
@@ -576,9 +766,7 @@ public class TestParquetWriter {
         .append("int32_field", 42);
 
     // Test global disable
-    File file = temp.newFile();
-    temp.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withType(schema)
         .withSizeStatisticsEnabled(false)
@@ -591,16 +779,14 @@ public class TestParquetWriter {
       // Verify size statistics are disabled globally
       for (BlockMetaData block : reader.getFooter().getBlocks()) {
         for (ColumnChunkMetaData column : block.getColumns()) {
-          assertTrue(column.getStatistics().isEmpty()); // Make sure there is no column statistics
-          assertNull(column.getSizeStatistics());
+          assertThat(column.getStatistics().isEmpty()).isTrue(); // Make sure there is no column statistics
+          assertThat(column.getSizeStatistics()).isNull();
         }
       }
     }
 
     // Test column-specific control
-    file = temp.newFile();
-    temp.delete();
-    path = new Path(file.getAbsolutePath());
+    path = newTempPath();
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withType(schema)
         .withSizeStatisticsEnabled(true) // enable globally
@@ -615,11 +801,11 @@ public class TestParquetWriter {
       for (BlockMetaData block : reader.getFooter().getBlocks()) {
         for (ColumnChunkMetaData column : block.getColumns()) {
           if (column.getPath().toDotString().equals("boolean_field")) {
-            assertNull(column.getSizeStatistics());
-            assertTrue(column.getStatistics().isEmpty());
+            assertThat(column.getSizeStatistics()).isNull();
+            assertThat(column.getStatistics().isEmpty()).isTrue();
           } else {
-            assertTrue(column.getSizeStatistics().isValid());
-            assertFalse(column.getStatistics().isEmpty());
+            assertThat(column.getSizeStatistics().isValid()).isTrue();
+            assertThat(column.getStatistics().isEmpty()).isFalse();
           }
         }
       }
@@ -635,10 +821,7 @@ public class TestParquetWriter {
         .named("int32_field")
         .named("test_schema");
 
-    File file = temp.newFile();
-    temp.delete();
-
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     SimpleGroupFactory factory = new SimpleGroupFactory(schema);
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withType(schema)
@@ -651,7 +834,7 @@ public class TestParquetWriter {
     try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(path, new Configuration()))) {
       for (BlockMetaData block : reader.getFooter().getBlocks()) {
         for (ColumnChunkMetaData column : block.getColumns()) {
-          assertTrue(column.getEncodings().contains(Encoding.BYTE_STREAM_SPLIT));
+          assertThat(column.getEncodings()).contains(Encoding.BYTE_STREAM_SPLIT);
         }
       }
     }
@@ -659,8 +842,8 @@ public class TestParquetWriter {
     try (ParquetReader<Group> reader =
         ParquetReader.builder(new GroupReadSupport(), path).build()) {
       Group group = reader.read();
-      assertEquals(0.3f, group.getFloat("float_field", 0), 0.0);
-      assertEquals(42, group.getInteger("int32_field", 0));
+      assertThat(group.getFloat("float_field", 0)).isEqualTo(0.3f);
+      assertThat(group.getInteger("int32_field", 0)).isEqualTo(42);
     }
   }
 
@@ -708,9 +891,7 @@ public class TestParquetWriter {
     Configuration conf = new Configuration();
     GroupWriteSupport.setSchema(schema, conf);
 
-    File file = temp.newFile();
-    temp.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
 
     SimpleGroupFactory factory = new SimpleGroupFactory(schema);
     Group nullValue = factory.newGroup();
@@ -733,10 +914,12 @@ public class TestParquetWriter {
         .build()) {
       int readRecordCount = 0;
       for (Group group = reader.read(); group != null; group = reader.read()) {
-        assertEquals(nullValue.toString(), group.toString());
+        assertThat(group).asString().isEqualTo(nullValue.toString());
         ++readRecordCount;
       }
-      assertEquals("Number of written records should be equal to the read one", recordCount, readRecordCount);
+      assertThat(readRecordCount)
+          .as("Number of written records should be equal to the read one")
+          .isEqualTo(recordCount);
     }
 
     ParquetReadOptions options = ParquetReadOptions.builder()
@@ -755,10 +938,12 @@ public class TestParquetWriter {
             fileDecryptor.getFileAAD(), ModuleCipherFactory.ModuleType.DataPageHeader, 0, 0, 0);
         PageHeader pageHeader =
             Util.readPageHeader(reader.f, columnDecryptionSetup.getMetaDataDecryptor(), dataPageHeaderAAD);
-        assertFalse(pageHeader.getData_page_header_v2().isIs_compressed());
+        assertThat(pageHeader.getData_page_header_v2().isIs_compressed())
+            .isFalse();
       } else {
         PageHeader pageHeader = Util.readPageHeader(reader.f);
-        assertFalse(pageHeader.getData_page_header_v2().isIs_compressed());
+        assertThat(pageHeader.getData_page_header_v2().isIs_compressed())
+            .isFalse();
       }
     }
   }
@@ -775,9 +960,7 @@ public class TestParquetWriter {
     GroupWriteSupport.setSchema(schema, conf);
 
     GroupFactory factory = new SimpleGroupFactory(schema);
-    File file = temp.newFile();
-    file.delete();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     OutputFile outputFile = new TestOutputFile(path, conf);
 
     String[] testNames = {"new", "writer", "builder", "without", "file"};
@@ -791,42 +974,260 @@ public class TestParquetWriter {
     }
     ParquetReader<Group> reader =
         ParquetReader.builder(new GroupReadSupport(), path).build();
-    assertEquals("new", reader.read().getBinary("name", 0).toStringUsingUTF8());
-    assertEquals("writer", reader.read().getBinary("name", 0).toStringUsingUTF8());
-    assertEquals("builder", reader.read().getBinary("name", 0).toStringUsingUTF8());
-    assertEquals("without", reader.read().getBinary("name", 0).toStringUsingUTF8());
-    assertEquals("file", reader.read().getBinary("name", 0).toStringUsingUTF8());
+    assertThat(reader.read().getBinary("name", 0).toStringUsingUTF8()).isEqualTo("new");
+    assertThat(reader.read().getBinary("name", 0).toStringUsingUTF8()).isEqualTo("writer");
+    assertThat(reader.read().getBinary("name", 0).toStringUsingUTF8()).isEqualTo("builder");
+    assertThat(reader.read().getBinary("name", 0).toStringUsingUTF8()).isEqualTo("without");
+    assertThat(reader.read().getBinary("name", 0).toStringUsingUTF8()).isEqualTo("file");
   }
 
   @Test
   public void testParquetWriterBuilderOutputFileCanNotBeNull() throws IOException {
-    TestUtils.assertThrows("file cannot be null", NullPointerException.class, (Callable<ParquetWriter<Group>>)
-        () -> ExampleParquetWriter.builder().withFile(null).build());
+    assertThatThrownBy(() -> ExampleParquetWriter.builder().withFile(null).build())
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("file cannot be null");
   }
 
   @Test
   public void testParquetWriterBuilderValidatesThatOutputFileIsSet() throws IOException {
-    TestUtils.assertThrows("File or Path must be set", IllegalStateException.class, (Callable<ParquetWriter<Group>>)
-        () -> ExampleParquetWriter.builder().build());
+    assertThatThrownBy(() -> ExampleParquetWriter.builder().build())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("File or Path must be set");
   }
 
   @Test
   public void testParquetWriterBuilderCanNotConfigurePathAndFile() throws IOException {
-    File file = temp.newFile();
-    Path path = new Path(file.getAbsolutePath());
+    Path path = newTempPath();
     Configuration conf = new Configuration();
     OutputFile outputFile = new TestOutputFile(path, conf);
-    TestUtils.assertThrows(
-        "Cannot set both path and file", IllegalStateException.class, (Callable<ParquetWriter<Group>>) () ->
-            ExampleParquetWriter.builder(path).withFile(outputFile).build());
+    assertThatThrownBy(() ->
+            ExampleParquetWriter.builder(path).withFile(outputFile).build())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Cannot set both path and file");
+  }
+
+  @Test
+  public void perColumnCodecOverridesDefaultForOneColumn() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withType(schema)
+        .withCompressionCodec(SNAPPY)
+        .withCompressionCodec("col_a", ZSTD)
+        .build()) {
+      SimpleGroupFactory f = new SimpleGroupFactory(schema);
+      writer.write(f.newGroup().append("col_a", "hello").append("col_b", 1));
+    }
+
+    ParquetMetadata footer = readFooter(new Configuration(), path, NO_FILTER);
+    Map<String, CompressionCodecName> codecs = new HashMap<>();
+    for (ColumnChunkMetaData col : footer.getBlocks().get(0).getColumns()) {
+      codecs.put(col.getPath().toDotString(), col.getCodec());
+    }
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(SNAPPY);
+  }
+
+  @Test
+  public void perColumnCodecDefaultUsedWhenNoOverride() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withType(schema)
+        .withCompressionCodec(GZIP)
+        .build()) {
+      SimpleGroupFactory f = new SimpleGroupFactory(schema);
+      writer.write(f.newGroup().append("col_a", "hello").append("col_b", 1));
+    }
+
+    ParquetMetadata footer = readFooter(new Configuration(), path, NO_FILTER);
+    for (ColumnChunkMetaData col : footer.getBlocks().get(0).getColumns()) {
+      assertThat(col.getCodec())
+          .as("Column " + col.getPath().toDotString() + " should use default codec")
+          .isEqualTo(GZIP);
+    }
+  }
+
+  @Test
+  public void perColumnLevelDataRoundTrips() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withType(schema)
+        .withCompressionCodec(SNAPPY)
+        .withCompressionCodec("col_a", ZSTD)
+        .withCompressionLevel("col_a", 1)
+        .build()) {
+      SimpleGroupFactory f = new SimpleGroupFactory(schema);
+      writer.write(f.newGroup().append("col_a", "hello").append("col_b", 42));
+    }
+
+    try (ParquetReader<Group> reader =
+        ParquetReader.builder(new GroupReadSupport(), path).build()) {
+      Group group = reader.read();
+      assertThat(group.getBinary("col_a", 0).toStringUsingUTF8()).isEqualTo("hello");
+      assertThat(group.getInteger("col_b", 0)).isEqualTo(42);
+      assertThat(reader.read()).isNull();
+    }
+
+    ParquetMetadata footer = readFooter(new Configuration(), path, NO_FILTER);
+    Map<String, CompressionCodecName> codecs = new HashMap<>();
+    for (ColumnChunkMetaData col : footer.getBlocks().get(0).getColumns()) {
+      codecs.put(col.getPath().toDotString(), col.getCodec());
+    }
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(SNAPPY);
+  }
+
+  @Test
+  public void perColumnLevelInvalidZstdLevelThrows() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .named("test");
+    Path path = newTempPath();
+
+    // ZSTD only supports levels 1-22; level 23 is invalid
+    assertThatThrownBy(() -> {
+          try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+              .withAllocator(allocator)
+              .withType(schema)
+              .withCompressionCodec("col_a", ZSTD)
+              .withCompressionLevel("col_a", 23)
+              .build()) {
+            // exception expected before first write
+          }
+        })
+        .isInstanceOf(BadConfigurationException.class)
+        .hasMessageContaining("23");
+  }
+
+  @Test
+  public void perColumnLevelInvalidLevelThrows() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .named("test");
+    Path path = newTempPath();
+
+    // GZIP only supports levels -1 (default) through 9; level 10 is invalid
+    assertThatThrownBy(() -> {
+          try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+              .withAllocator(allocator)
+              .withType(schema)
+              .withCompressionCodec("col_a", GZIP)
+              .withCompressionLevel("col_a", 10)
+              .build()) {
+            // exception expected before first write
+          }
+        })
+        .isInstanceOf(BadConfigurationException.class)
+        .hasMessageContaining("10");
+  }
+
+  @Test
+  public void perColumnLevelDifferentLevelsPerColumnDataRoundTrips() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(BINARY)
+        .as(stringType())
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+
+    // Both columns use ZSTD (from default), but at different levels.
+    // This exercises the level-only override path in resolveCompressor().
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withType(schema)
+        .withCompressionCodec(ZSTD)
+        .withCompressionLevel("col_a", 1)
+        .withCompressionLevel("col_b", 10)
+        .build()) {
+      SimpleGroupFactory f = new SimpleGroupFactory(schema);
+      writer.write(f.newGroup().append("col_a", "fast").append("col_b", "best"));
+    }
+
+    // Both columns must report ZSTD in the footer
+    ParquetMetadata footer = readFooter(new Configuration(), path, NO_FILTER);
+    for (ColumnChunkMetaData col : footer.getBlocks().get(0).getColumns()) {
+      assertThat(col.getCodec())
+          .as("Column " + col.getPath().toDotString() + " should use ZSTD")
+          .isEqualTo(ZSTD);
+    }
+
+    // Data must survive the round-trip at both levels
+    try (ParquetReader<Group> reader =
+        ParquetReader.builder(new GroupReadSupport(), path).build()) {
+      Group group = reader.read();
+      assertThat(group.getBinary("col_a", 0).toStringUsingUTF8()).isEqualTo("fast");
+      assertThat(group.getBinary("col_b", 0).toStringUsingUTF8()).isEqualTo("best");
+      assertThat(reader.read()).isNull();
+    }
+  }
+
+  @Test
+  public void perColumnCodecAllColumnsOverridden() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withType(schema)
+        .withCompressionCodec(SNAPPY)
+        .withCompressionCodec("col_a", ZSTD)
+        .withCompressionCodec("col_b", GZIP)
+        .build()) {
+      SimpleGroupFactory f = new SimpleGroupFactory(schema);
+      writer.write(f.newGroup().append("col_a", "hello").append("col_b", 1));
+    }
+
+    ParquetMetadata footer = readFooter(new Configuration(), path, NO_FILTER);
+    Map<String, CompressionCodecName> codecs = new HashMap<>();
+    for (ColumnChunkMetaData col : footer.getBlocks().get(0).getColumns()) {
+      codecs.put(col.getPath().toDotString(), col.getCodec());
+    }
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(GZIP);
   }
 
   @Test
   public void testNoFlushAfterException() throws Exception {
-    final File testDir = temp.newFile();
-    testDir.delete();
-
-    final Path file = new Path(testDir.getAbsolutePath(), "test.parquet");
+    final Path file = new Path(tempPath("abort-test"), "test.parquet");
 
     MessageType schema = Types.buildMessage()
         .required(BINARY)
@@ -854,8 +1255,227 @@ public class TestParquetWriter {
       writer.close();
     }
 
-    // After closing, check whether file exists or is empty
+    // After closing, check that no data was written to the file
     FileSystem fs = file.getFileSystem(conf);
-    assertTrue(!fs.exists(file) || fs.getFileStatus(file).getLen() == 0);
+    if (fs.exists(file)) {
+      assertThat(fs.getFileStatus(file).getLen()).isZero();
+    }
+  }
+
+  @Test
+  public void outputFormatSetColumnCompressionOverridesDefaultForOneColumn() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+    Job job = Job.getInstance();
+    ParquetOutputFormat.setColumnCompression(job, "col_a", ZSTD);
+
+    Map<String, CompressionCodecName> codecs = writeAndReadCodecsViaOutputFormat(schema, SNAPPY, job, path);
+
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(SNAPPY);
+  }
+
+  @Test
+  public void outputFormatSetColumnCompressionAllColumnsOverridden() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+    Job job = Job.getInstance();
+    ParquetOutputFormat.setColumnCompression(job, "col_a", ZSTD);
+    ParquetOutputFormat.setColumnCompression(job, "col_b", GZIP);
+
+    Map<String, CompressionCodecName> codecs = writeAndReadCodecsViaOutputFormat(schema, SNAPPY, job, path);
+
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(GZIP);
+  }
+
+  @Test
+  public void outputFormatSetColumnCompressionDefaultUsedWhenNotSet() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+    Job job = Job.getInstance();
+
+    Map<String, CompressionCodecName> codecs = writeAndReadCodecsViaOutputFormat(schema, GZIP, job, path);
+
+    assertThat(codecs.get("col_a")).isEqualTo(GZIP);
+    assertThat(codecs.get("col_b")).isEqualTo(GZIP);
+  }
+
+  @Test
+  public void outputFormatSetColumnCompressionLevelWithCodecDataRoundTrips() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(INT32)
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+    Job job = Job.getInstance();
+    ParquetOutputFormat.setColumnCompression(job, "col_a", ZSTD);
+    ParquetOutputFormat.setColumnCompressionLevel(job, "col_a", 1);
+
+    Map<String, CompressionCodecName> codecs = writeAndReadCodecsViaOutputFormat(schema, SNAPPY, job, path);
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(SNAPPY);
+
+    try (ParquetReader<Group> reader =
+        ParquetReader.builder(new GroupReadSupport(), path).build()) {
+      Group group = reader.read();
+      assertThat(group.getBinary("col_a", 0).toStringUsingUTF8()).isEqualTo("hello");
+      assertThat(group.getInteger("col_b", 0)).isEqualTo(42);
+      assertThat(reader.read()).isNull();
+    }
+  }
+
+  @Test
+  public void outputFormatSetColumnCompressionLevelDifferentLevelsPerColumn() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(BINARY)
+        .as(stringType())
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+    Job job = Job.getInstance();
+    ParquetOutputFormat.setColumnCompressionLevel(job, "col_a", 1);
+    ParquetOutputFormat.setColumnCompressionLevel(job, "col_b", 10);
+
+    Map<String, CompressionCodecName> codecs = writeAndReadCodecsViaOutputFormat(schema, ZSTD, job, path);
+    assertThat(codecs.get("col_a")).isEqualTo(ZSTD);
+    assertThat(codecs.get("col_b")).isEqualTo(ZSTD);
+
+    try (ParquetReader<Group> reader =
+        ParquetReader.builder(new GroupReadSupport(), path).build()) {
+      Group group = reader.read();
+      assertThat(group.getBinary("col_a", 0).toStringUsingUTF8()).isEqualTo("hello");
+      assertThat(group.getBinary("col_b", 0).toStringUsingUTF8()).isEqualTo("fast");
+      assertThat(reader.read()).isNull();
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String, CompressionCodecName> writeAndReadCodecsViaOutputFormat(
+      MessageType schema, CompressionCodecName defaultCodec, Job job, Path file) throws Exception {
+    Configuration conf = job.getConfiguration();
+    GroupWriteSupport.setSchema(schema, conf);
+    SimpleGroupFactory f = new SimpleGroupFactory(schema);
+
+    Group group = f.newGroup();
+    for (int i = 0; i < schema.getFieldCount(); i++) {
+      String name = schema.getFieldName(i);
+      switch (schema.getType(i).asPrimitiveType().getPrimitiveTypeName()) {
+        case BINARY:
+          group.append(name, name.equals("col_a") ? "hello" : "fast");
+          break;
+        case INT32:
+          group.append(name, 42);
+          break;
+        default:
+          break;
+      }
+    }
+
+    ParquetOutputFormat<Group> outputFormat = new ParquetOutputFormat<>(new GroupWriteSupport());
+    RecordWriter<Void, Group> writer = outputFormat.getRecordWriter(conf, file, defaultCodec);
+    writer.write(null, group);
+    writer.close(null);
+
+    ParquetMetadata footer = readFooter(conf, file, NO_FILTER);
+    Map<String, CompressionCodecName> result = new HashMap<>();
+    for (ColumnChunkMetaData col : footer.getBlocks().get(0).getColumns()) {
+      result.put(col.getPath().toDotString(), col.getCodec());
+    }
+    return result;
+  }
+
+  @Test
+  public void testV2PageNullCountWithStatisticsDisabled() throws Exception {
+    // Regression test: when using PARQUET_2_0 with statistics disabled on a nullable column,
+    // DataPageHeaderV2.num_nulls must still contain the correct null count (not -1).
+    MessageType schema = Types.buildMessage()
+        .required(INT32)
+        .named("id")
+        .optional(BINARY)
+        .as(stringType())
+        .named("value")
+        .named("test_schema");
+
+    Path path = newTempPath();
+
+    int totalRecords = 10;
+    int expectedNulls = 4; // records where i % 3 == 0: i=0,3,6,9
+
+    // Write with PARQUET_2_0 and statistics disabled on the nullable "value" column
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withType(schema)
+        .withWriterVersion(PARQUET_2_0)
+        .withStatisticsEnabled("value", false)
+        .withPageSize(1024 * 1024) // large page to keep all records in one page
+        .build()) {
+      SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+      for (int i = 0; i < totalRecords; i++) {
+        Group group = factory.newGroup().append("id", i);
+        if (i % 3 != 0) {
+          group.append("value", "hello-" + i);
+        }
+        writer.write(group);
+      }
+    }
+
+    // Read back the page-level metadata and verify num_nulls
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(path, new Configuration()))) {
+      MessageType fileSchema = reader.getFooter().getFileMetaData().getSchema();
+
+      // Find the "value" column descriptor
+      ColumnDescriptor valueColumn = fileSchema.getColumns().stream()
+          .filter(c -> c.getPath()[0].equals("value"))
+          .findFirst()
+          .orElseThrow(() -> new AssertionError("Column 'value' not found"));
+
+      PageReadStore rowGroup = reader.readNextRowGroup();
+      PageReader pageReader = rowGroup.getPageReader(valueColumn);
+      DataPage page = pageReader.readPage();
+
+      // Verify it's a V2 page (because we used PARQUET_2_0)
+      assertThat(page)
+          .as("PARQUET_2_0 writer should produce DataPageV2 pages, got: "
+              + page.getClass().getSimpleName())
+          .isInstanceOf(DataPageV2.class);
+
+      DataPageV2 pageV2 = (DataPageV2) page;
+      assertThat(pageV2.getNullCount())
+          .as("DataPageV2.num_nulls should be the actual null count even when statistics are disabled")
+          .isEqualTo(expectedNulls);
+    }
+  }
+
+  private Path newTempPath() {
+    return new Path(
+        tempDir.resolve(java.util.UUID.randomUUID() + ".parquet").toUri());
+  }
+
+  private Path tempPath(String name) {
+    return new Path(tempDir.resolve(name).toUri());
   }
 }

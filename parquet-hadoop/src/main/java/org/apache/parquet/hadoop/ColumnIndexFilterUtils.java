@@ -21,16 +21,14 @@ package org.apache.parquet.hadoop;
 import static org.apache.parquet.hadoop.ParquetFileReaderMetrics.PagesIncluded;
 import static org.apache.parquet.hadoop.ParquetFileReaderMetrics.PagesSkipped;
 
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Formatter;
 import java.util.List;
 import java.util.Optional;
+import org.apache.parquet.filter2.columnindex.RowRanges;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.internal.column.columnindex.OffsetIndex;
-import org.apache.parquet.internal.filter2.columnindex.RowRanges;
 
 /**
  * Internal utility class to help at column index based filtering.
@@ -137,14 +135,13 @@ class ColumnIndexFilterUtils {
       RowRanges rowRanges,
       long totalRowCount,
       org.apache.parquet.ParquetReadOptions options) {
-    IntList indexMap = new IntArrayList();
+    int[] indexMap = new int[offsetIndex.getPageCount()];
     int pagesIncluded = 0;
     int pagesSkipped = 0;
     for (int i = 0, n = offsetIndex.getPageCount(); i < n; ++i) {
       long from = offsetIndex.getFirstRowIndex(i);
       if (rowRanges.isOverlapping(from, offsetIndex.getLastRowIndex(i, totalRowCount))) {
-        indexMap.add(i);
-        pagesIncluded++;
+        indexMap[pagesIncluded++] = i;
       } else {
         pagesSkipped++;
       }
@@ -156,7 +153,7 @@ class ColumnIndexFilterUtils {
       metricsCallback.setValueInt(PagesSkipped.name(), pagesSkipped);
     }
 
-    return new FilteredOffsetIndex(offsetIndex, indexMap.toIntArray());
+    return new FilteredOffsetIndex(offsetIndex, Arrays.copyOf(indexMap, pagesIncluded));
   }
 
   static List<OffsetRange> calculateOffsetRanges(

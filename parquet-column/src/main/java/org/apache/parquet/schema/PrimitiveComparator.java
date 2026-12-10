@@ -20,6 +20,7 @@ package org.apache.parquet.schema;
 
 import java.io.Serializable;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Comparator;
 import org.apache.parquet.io.api.Binary;
 
@@ -279,6 +280,34 @@ public abstract class PrimitiveComparator<T> implements Comparator<T>, Serializa
   };
 
   /**
+   * Comparator for timestamps encoded as 12-byte little-endian two's-complement values.
+   */
+  static final PrimitiveComparator<Binary> BINARY_AS_SIGNED_TIMESTAMP_COMPARATOR = new BinaryComparator() {
+    @Override
+    int compareBinary(Binary b1, Binary b2) {
+      if (b1.length() != 12 || b2.length() != 12) {
+        throw new IllegalArgumentException(
+            "Timestamp binary length must be 12 bytes, got " + b1.length() + " and " + b2.length());
+      }
+      ByteBuffer bb1 = b1.toByteBuffer().slice();
+      bb1.order(ByteOrder.LITTLE_ENDIAN);
+      ByteBuffer bb2 = b2.toByteBuffer().slice();
+      bb2.order(ByteOrder.LITTLE_ENDIAN);
+      // Signed comparison of the high 4 bytes followed by unsigned comparison of the low 8 bytes.
+      int hiResult = Integer.compare(bb1.getInt(8), bb2.getInt(8));
+      if (hiResult != 0) {
+        return hiResult;
+      }
+      return Long.compareUnsigned(bb1.getLong(0), bb2.getLong(0));
+    }
+
+    @Override
+    public String toString() {
+      return "BINARY_AS_SIGNED_TIMESTAMP_COMPARATOR";
+    }
+  };
+
+  /**
    * This comparator is for comparing two float16 values represented in 2 bytes binary.
    */
   static final PrimitiveComparator<Binary> BINARY_AS_FLOAT16_COMPARATOR = new BinaryComparator() {
@@ -291,6 +320,112 @@ public abstract class PrimitiveComparator<T> implements Comparator<T>, Serializa
     @Override
     public String toString() {
       return "BINARY_AS_FLOAT16_COMPARATOR";
+    }
+  };
+
+  static final PrimitiveComparator<Float> FLOAT_IEEE_754_TOTAL_ORDER_COMPARATOR = new PrimitiveComparator<Float>() {
+    @Override
+    int compareNotNulls(Float o1, Float o2) {
+      return compare(o1.floatValue(), o2.floatValue());
+    }
+
+    @Override
+    public int compare(float f1, float f2) {
+      int f1Int = Float.floatToRawIntBits(f1);
+      int f2Int = Float.floatToRawIntBits(f2);
+      f1Int ^= ((f1Int >> 31) >>> 1);
+      f2Int ^= ((f2Int >> 31) >>> 1);
+      return Integer.compare(f1Int, f2Int);
+    }
+
+    @Override
+    public String toString() {
+      return "FLOAT_IEEE_754_TOTAL_ORDER_COMPARATOR";
+    }
+  };
+
+  static final PrimitiveComparator<Double> DOUBLE_IEEE_754_TOTAL_ORDER_COMPARATOR =
+      new PrimitiveComparator<Double>() {
+        @Override
+        int compareNotNulls(Double o1, Double o2) {
+          return compare(o1.doubleValue(), o2.doubleValue());
+        }
+
+        @Override
+        public int compare(double d1, double d2) {
+          long d1Long = Double.doubleToRawLongBits(d1);
+          long d2Long = Double.doubleToRawLongBits(d2);
+          d1Long ^= ((d1Long >> 63) >>> 1);
+          d2Long ^= ((d2Long >> 63) >>> 1);
+          return Long.compare(d1Long, d2Long);
+        }
+
+        @Override
+        public String toString() {
+          return "DOUBLE_IEEE_754_TOTAL_ORDER_COMPARATOR";
+        }
+      };
+
+  static final PrimitiveComparator<Binary> BINARY_AS_FLOAT16_IEEE_754_TOTAL_ORDER_COMPARATOR =
+      new BinaryComparator() {
+
+        @Override
+        int compareBinary(Binary b1, Binary b2) {
+          int b1Short = b1.get2BytesLittleEndian();
+          int b2Short = b2.get2BytesLittleEndian();
+          b1Short ^= ((b1Short >> 15) >>> 1);
+          b2Short ^= ((b2Short >> 15) >>> 1);
+          return Integer.compare(b1Short, b2Short);
+        }
+
+        @Override
+        public String toString() {
+          return "BINARY_AS_FLOAT16_IEEE_754_TOTAL_ORDER_COMPARATOR";
+        }
+      };
+
+  /**
+   * Comparator for two timestamps encoded as INT96 (12-byte little-endian) binary.
+   * Layout: first 8 bytes = nanoseconds within the day, last 4 bytes = Julian day.
+   *
+   * Two-level comparison, matching the INT96 timestamp sort order:
+   * 1. Compare the last 4 bytes (Julian day) as a signed little-endian int32.
+   * 2. If equal, compare the first 8 bytes (nanos) as a signed little-endian int64.
+   */
+  static final PrimitiveComparator<Binary> BINARY_AS_INT96_TIMESTAMP_COMPARATOR = new BinaryComparator() {
+    private static final long NANOSECONDS_PER_DAY = 86_400_000_000_000L;
+
+    @Override
+    int compareBinary(Binary b1, Binary b2) {
+      if (b1.length() != 12 || b2.length() != 12) {
+        throw new IllegalArgumentException(
+            "INT96 binary length must be 12, got " + b1.length() + " and " + b2.length());
+      }
+
+      ByteBuffer bb1 = b1.toByteBuffer().slice();
+      ByteBuffer bb2 = b2.toByteBuffer().slice();
+      bb1.order(ByteOrder.LITTLE_ENDIAN);
+      bb2.order(ByteOrder.LITTLE_ENDIAN);
+
+      int result = Integer.compare(bb1.getInt(8), bb2.getInt(8));
+      if (result != 0) return result;
+
+      long nanos1 = bb1.getLong(0);
+      long nanos2 = bb2.getLong(0);
+      if (nanos1 < 0 || nanos1 >= NANOSECONDS_PER_DAY) {
+        throw new IllegalArgumentException(
+            "Invalid nanos value (must be positive and less than 1 day): " + nanos1);
+      }
+      if (nanos2 < 0 || nanos2 >= NANOSECONDS_PER_DAY) {
+        throw new IllegalArgumentException(
+            "Invalid nanos value (must be positive and less than 1 day): " + nanos2);
+      }
+      return Long.compare(nanos1, nanos2);
+    }
+
+    @Override
+    public String toString() {
+      return "BINARY_AS_INT96_TIMESTAMP_COMPARATOR";
     }
   };
 }

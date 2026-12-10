@@ -18,9 +18,8 @@
  */
 package org.apache.parquet.bytes;
 
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.fail;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
@@ -37,57 +36,53 @@ import java.util.List;
 import java.util.Random;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.apache.parquet.util.AutoCloseables;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
-import org.junit.runners.Parameterized.Parameters;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 
 /**
  * Unit tests for the {@link BytesInput} class and its descendants.
  */
-@RunWith(Parameterized.class)
+@ParameterizedClass(name = "{0}")
+@MethodSource("parameters")
 public class TestBytesInput {
 
   private static final Random RANDOM = new Random(2024_02_20_16_28L);
-  private TrackingByteBufferAllocator allocator;
-  private final ByteBufferAllocator innerAllocator;
 
-  @Parameters(name = "{0}")
-  public static Object[][] parameters() {
-    return new Object[][] {
-      {
-        new HeapByteBufferAllocator() {
+  @Parameter
+  private ByteBufferAllocator innerAllocator;
+
+  private TrackingByteBufferAllocator allocator;
+
+  static Stream<Arguments> parameters() {
+    return Stream.of(
+        Arguments.of(new HeapByteBufferAllocator() {
           @Override
           public String toString() {
             return "heap-allocator";
           }
-        }
-      },
-      {
-        new DirectByteBufferAllocator() {
+        }),
+        Arguments.of(new DirectByteBufferAllocator() {
           @Override
           public String toString() {
             return "direct-allocator";
           }
-        }
-      }
-    };
+        }));
   }
 
-  public TestBytesInput(ByteBufferAllocator innerAllocator) {
-    this.innerAllocator = innerAllocator;
-  }
-
-  @Before
+  @BeforeEach
   public void initAllocator() {
     allocator = TrackingByteBufferAllocator.wrap(innerAllocator);
   }
 
-  @After
+  @AfterEach
   public void closeAllocator() {
     allocator.close();
   }
@@ -126,6 +121,28 @@ public class TestBytesInput {
     Supplier<BytesInput> factory = () -> BytesInput.from(input, 10, data.length);
 
     validate(data, factory);
+  }
+
+  @Test
+  public void testCopyDoesNotAliasSourceBytes() throws IOException {
+    byte[] source = {'a'};
+    BytesInput copied = BytesInput.copy(BytesInput.from(source));
+
+    source[0] = 'b';
+
+    assertThat(copied.toByteArray()).isEqualTo(new byte[] {'a'});
+  }
+
+  @Test
+  public void testFromByteArrayToByteArraySubRange() throws IOException {
+    // Sub-range (offset != 0): toByteArray() must return a copy of the specified range
+    byte[] input = new byte[1000];
+    RANDOM.nextBytes(input);
+    BytesInput bi = BytesInput.from(input, 10, 500);
+    byte[] result = bi.toByteArray();
+    byte[] expected = new byte[500];
+    System.arraycopy(input, 10, expected, 0, 500);
+    assertThat(result).isEqualTo(expected);
   }
 
   @Test
@@ -346,7 +363,7 @@ public class TestBytesInput {
   }
 
   private void validate(byte[] data, Supplier<BytesInput> factory) throws IOException {
-    assertEquals(data.length, factory.get().size());
+    assertThat(factory.get().size()).isEqualTo(data.length);
     validateToByteBuffer(data, factory);
     validateCopy(data, factory);
     validateToInputStream(data, factory);
@@ -384,14 +401,14 @@ public class TestBytesInput {
   private void assertContentEquals(byte[] expected, InputStream is) throws IOException {
     byte[] actual = new byte[expected.length];
     is.read(actual);
-    assertArrayEquals(expected, actual);
+    assertThat(actual).isEqualTo(expected);
   }
 
   private void validateWriteAllTo(byte[] data, Supplier<BytesInput> factory) throws IOException {
     BytesInput bi = factory.get();
     try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
       bi.writeAllTo(baos);
-      assertArrayEquals(data, baos.toByteArray());
+      assertThat(baos.toByteArray()).isEqualTo(data);
     }
   }
 

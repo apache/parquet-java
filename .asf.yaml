@@ -25,19 +25,43 @@ github:
     - apache
     - parquet
     - parquet-java
-  
+
   enabled_merge_buttons:
     merge: false
     squash: true
     rebase: false
-  
+
+  pull_requests:
+    # auto-delete head branches after being merged
+    del_branch_on_merge: true
+
+  protected_branches:
+    main:
+      required_pull_request_reviews:
+        required_approving_review_count: 1
+
+      required_linear_history: true
+
   features:
     wiki: false
     issues: true
     projects: false
 
+  rulesets:
+    - name: "Default Branch Protection"
+      type: branch
+      branches:
+        includes:
+          - "~DEFAULT_BRANCH"
+          - "release/*"
+          - "rel/*"
+        excludes: []
+      bypass_teams:
+        - root
+      restrict_deletion: true
+      restrict_force_push: true
 notifications:
-  commits:      commits@parquet.apache.org
-  issues:       issues@parquet.apache.org
+  commits: commits@parquet.apache.org
+  issues: issues@parquet.apache.org
   pullrequests: issues@parquet.apache.org
   jira_options: link

@@ -20,24 +20,23 @@
 package org.apache.parquet.hadoop;
 
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
 import java.util.zip.CRC32;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.HadoopReadOptions;
 import org.apache.parquet.ParquetReadOptions;
+import org.apache.parquet.bytes.ByteBufferAllocator;
 import org.apache.parquet.bytes.BytesInput;
 import org.apache.parquet.bytes.HeapByteBufferAllocator;
 import org.apache.parquet.bytes.TrackingByteBufferAllocator;
@@ -62,36 +61,37 @@ import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.hadoop.util.HadoopOutputFile;
+import org.apache.parquet.io.DelegatingSeekableInputStream;
 import org.apache.parquet.io.InputFile;
 import org.apache.parquet.io.OutputFile;
 import org.apache.parquet.io.ParquetDecodingException;
+import org.apache.parquet.io.ParquetFileRange;
 import org.apache.parquet.io.PositionOutputStream;
 import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.Types;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests that page level checksums are correctly written and that checksum verification works as
  * expected
  */
 public class TestDataPageChecksums {
-  @Rule
-  public final TemporaryFolder tempFolder = new TemporaryFolder();
+  @TempDir
+  private java.nio.file.Path tempDir;
 
   private TrackingByteBufferAllocator allocator;
 
-  @Before
+  @BeforeEach
   public void initAllocator() {
     allocator = TrackingByteBufferAllocator.wrap(new HeapByteBufferAllocator());
   }
 
-  @After
+  @AfterEach
   public void closeAllocator() {
     allocator.close();
   }
@@ -121,9 +121,8 @@ public class TestDataPageChecksums {
   private Path writeSimpleParquetFile(
       Configuration conf, CompressionCodecName compression, ParquetProperties.WriterVersion version)
       throws IOException {
-    File file = tempFolder.newFile();
-    file.delete();
-    Path path = new Path(file.toURI());
+    Path path =
+        new Path(tempDir.resolve(java.util.UUID.randomUUID() + ".tmp").toUri());
 
     for (int i = 0; i < PAGE_SIZE; i++) {
       colAPage1Bytes[i] = (byte) i;
@@ -268,9 +267,8 @@ public class TestDataPageChecksums {
       CompressionCodecName compression,
       ParquetProperties.WriterVersion version)
       throws IOException {
-    File file = tempFolder.newFile();
-    file.delete();
-    Path path = new Path(file.toURI());
+    Path path =
+        new Path(tempDir.resolve(java.util.UUID.randomUUID() + ".tmp").toUri());
 
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
         .withConf(conf)
@@ -454,6 +452,90 @@ public class TestDataPageChecksums {
     testWriteOnVerifyOn(ParquetProperties.WriterVersion.PARQUET_2_0);
   }
 
+  private void testVectoredChecksumsRespectAllocationLimit(ParquetProperties.WriterVersion version)
+      throws IOException {
+    Configuration conf = new Configuration();
+    conf.setBoolean(ParquetOutputFormat.PAGE_WRITE_CHECKSUM_ENABLED, true);
+    Path path = writeSimpleParquetFile(conf, CompressionCodecName.UNCOMPRESSED, version);
+    InputFile inputFile = HadoopInputFile.fromPath(path, conf);
+    final int allocationLimit = 64 * 1024;
+    final int[] vectorRangeCount = {0};
+
+    ByteBufferAllocator boundedAllocator = new HeapByteBufferAllocator() {
+      @Override
+      public ByteBuffer allocate(int size) {
+        assertThat(size)
+            .as("Checksum verification must not allocate above the %s-byte limit", allocationLimit)
+            .isLessThanOrEqualTo(allocationLimit);
+        return super.allocate(size);
+      }
+    };
+
+    SeekableInputStream delegate = inputFile.newStream();
+    SeekableInputStream vectoredStream = new DelegatingSeekableInputStream(delegate) {
+      @Override
+      public long getPos() throws IOException {
+        return delegate.getPos();
+      }
+
+      @Override
+      public void seek(long position) throws IOException {
+        delegate.seek(position);
+      }
+
+      @Override
+      public boolean readVectoredAvailable(ByteBufferAllocator allocator) {
+        return true;
+      }
+
+      @Override
+      public void readVectored(List<ParquetFileRange> ranges, ByteBufferAllocator allocator) throws IOException {
+        long originalPosition = delegate.getPos();
+        try {
+          for (ParquetFileRange range : ranges) {
+            vectorRangeCount[0]++;
+            ByteBuffer buffer = allocator.allocate(range.getLength());
+            delegate.seek(range.getOffset());
+            delegate.readFully(buffer);
+            buffer.flip();
+            range.setDataReadFuture(CompletableFuture.completedFuture(buffer));
+          }
+        } finally {
+          delegate.seek(originalPosition);
+        }
+      }
+    };
+
+    ParquetReadOptions options = ParquetReadOptions.builder()
+        .withUseHadoopVectoredIo(true)
+        .withAllocator(boundedAllocator)
+        .withMaxAllocationInBytes(allocationLimit)
+        .withPageChecksumVerification(true)
+        .build();
+
+    try (ParquetFileReader reader = ParquetFileReader.open(inputFile, options, vectoredStream);
+        PageReadStore pages = reader.readNextRowGroup()) {
+      assertCorrectContent(getPageBytes(readNextPage(colADesc, pages)), colAPage1Bytes);
+      assertCorrectContent(getPageBytes(readNextPage(colADesc, pages)), colAPage2Bytes);
+      assertCorrectContent(getPageBytes(readNextPage(colBDesc, pages)), colBPage1Bytes);
+      assertCorrectContent(getPageBytes(readNextPage(colBDesc, pages)), colBPage2Bytes);
+    }
+
+    assertThat(vectorRangeCount[0])
+        .as("Expected each checksummed page to span multiple vectored ranges")
+        .isGreaterThan(4);
+  }
+
+  @Test
+  public void testVectoredChecksumsRespectAllocationLimitV1() throws IOException {
+    testVectoredChecksumsRespectAllocationLimit(ParquetProperties.WriterVersion.PARQUET_1_0);
+  }
+
+  @Test
+  public void testVectoredChecksumsRespectAllocationLimitV2() throws IOException {
+    testVectoredChecksumsRespectAllocationLimit(ParquetProperties.WriterVersion.PARQUET_2_0);
+  }
+
   /**
    * Test whether corruption in the page content is detected by checksum verification
    */
@@ -488,13 +570,15 @@ public class TestDataPageChecksums {
           PageReadStore pageReadStore = reader.readNextRowGroup();
 
           DataPage colAPage1 = readNextPage(colADesc, pageReadStore);
-          assertFalse(
-              "Data in page was not corrupted", Arrays.equals(getPageBytes(colAPage1), colAPage1Bytes));
+          assertThat(getPageBytes(colAPage1))
+              .as("Data in page was not corrupted")
+              .isNotEqualTo(colAPage1Bytes);
           readNextPage(colADesc, pageReadStore);
           readNextPage(colBDesc, pageReadStore);
           DataPage colBPage2 = readNextPage(colBDesc, pageReadStore);
-          assertFalse(
-              "Data in page was not corrupted", Arrays.equals(getPageBytes(colBPage2), colBPage2Bytes));
+          assertThat(getPageBytes(colBPage2))
+              .as("Data in page was not corrupted")
+              .isNotEqualTo(colBPage2Bytes);
         }
 
         // Now we enable checksum verification, the corruption should be detected
@@ -716,7 +800,9 @@ public class TestDataPageChecksums {
    * Compare the extracted (decompressed) bytes to the reference bytes
    */
   private void assertCorrectContent(byte[] pageBytes, byte[] referenceBytes) {
-    assertArrayEquals("Read page content was different from expected page content", referenceBytes, pageBytes);
+    assertThat(pageBytes)
+        .as("Read page content was different from expected page content")
+        .isEqualTo(referenceBytes);
   }
 
   private byte[] getPageBytes(DataPage page) throws IOException {
@@ -738,21 +824,20 @@ public class TestDataPageChecksums {
    * check that the crc's are identical.
    */
   private void assertCrcSetAndCorrect(Page page, byte[] referenceBytes) {
-    assertTrue("Checksum was not set in page", page.getCrc().isPresent());
+    assertThat(page.getCrc()).as("Checksum was not set in page").isPresent();
     int crcFromPage = page.getCrc().getAsInt();
     crc.reset();
     crc.update(referenceBytes);
-    assertEquals(
-        "Checksum found in page did not match calculated reference checksum",
-        crc.getValue(),
-        (long) crcFromPage & 0xffffffffL);
+    assertThat((long) crcFromPage & 0xffffffffL)
+        .as("Checksum found in page did not match calculated reference checksum")
+        .isEqualTo(crc.getValue());
   }
 
   /**
    * Verify that the crc is not set
    */
   private void assertCrcNotSet(Page page) {
-    assertFalse("Checksum was set in page", page.getCrc().isPresent());
+    assertThat(page.getCrc()).as("Checksum was set in page").isEmpty();
   }
 
   /**
@@ -760,14 +845,8 @@ public class TestDataPageChecksums {
    * if the read succeeds (no exception was thrown ), verify that the checksum was not set.
    */
   private void assertVerificationFailed(ParquetFileReader reader) {
-    try {
-      reader.readNextRowGroup();
-      fail("Expected checksum verification exception to be thrown");
-    } catch (Exception e) {
-      assertTrue("Thrown exception is of incorrect type", e instanceof ParquetDecodingException);
-      assertTrue(
-          "Did not catch checksum verification ParquetDecodingException",
-          e.getMessage().contains("CRC checksum verification failed"));
-    }
+    assertThatThrownBy(reader::readNextRowGroup)
+        .isInstanceOf(ParquetDecodingException.class)
+        .hasMessageContaining("CRC checksum verification failed");
   }
 }

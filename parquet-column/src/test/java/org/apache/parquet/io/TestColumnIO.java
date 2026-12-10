@@ -28,13 +28,12 @@ import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.apache.parquet.schema.Type.Repetition.OPTIONAL;
 import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.fail;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import org.apache.parquet.column.ColumnDescriptor;
@@ -54,21 +53,28 @@ import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.io.api.RecordConsumer;
 import org.apache.parquet.io.api.RecordMaterializer;
 import org.apache.parquet.schema.GroupType;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Type;
 import org.apache.parquet.schema.Type.Repetition;
-import org.junit.Assert;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.apache.parquet.schema.Types;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass(name = "useDictionary = {0}")
+@ValueSource(booleans = {true, false})
 public class TestColumnIO {
+
+  @Parameter
+  private boolean useDictionary;
+
   private static final Logger LOG = LoggerFactory.getLogger(TestColumnIO.class);
 
   private static final String oneOfEach = "message Document {\n"
@@ -141,21 +147,12 @@ public class TestColumnIO {
     "endMessage()"
   };
 
-  @Parameterized.Parameters
-  public static Collection<Object[]> data() throws IOException {
-    Object[][] data = {{true}, {false}};
-    return List.of(data);
-  }
-
-  private boolean useDictionary;
-
-  public TestColumnIO(boolean useDictionary) {
-    this.useDictionary = useDictionary;
-  }
-
   @Test
   public void testSchema() {
-    assertEquals(schemaString, schema.toString());
+    assumeThat(useDictionary)
+        .as("independent of useDictionary, so it only needs to run once")
+        .isTrue();
+    assertThat(schema).asString().isEqualTo(schemaString);
   }
 
   @Test
@@ -173,12 +170,14 @@ public class TestColumnIO {
     writeGroups(
         orginalSchema,
         memPageStoreForOriginalSchema,
+        useDictionary,
         groupFactory.newGroup().append("a", 1).append("b", 2));
 
     SimpleGroupFactory groupFactory2 = new SimpleGroupFactory(schemaWithExtraField);
     writeGroups(
         schemaWithExtraField,
         memPageStoreForSchemaWithExtraField,
+        useDictionary,
         groupFactory2.newGroup().append("a", 1).append("b", 2).append("c", 3));
 
     {
@@ -202,18 +201,15 @@ public class TestColumnIO {
     MessageType originalSchema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT32, "e"));
     MemPageStore store = new MemPageStore(1);
     SimpleGroupFactory groupFactory = new SimpleGroupFactory(originalSchema);
-    writeGroups(originalSchema, store, groupFactory.newGroup().append("e", 4));
+    writeGroups(
+        originalSchema, store, useDictionary, groupFactory.newGroup().append("e", 4));
 
-    try {
-      MessageType schemaWithIncompatibleField = new MessageType(
-          "schema", new PrimitiveType(OPTIONAL, BINARY, "e")); // Incompatible schema: different type
-      readGroups(store, originalSchema, schemaWithIncompatibleField, 1);
-      fail("should have thrown an incompatible schema exception");
-    } catch (ParquetDecodingException e) {
-      assertEquals(
-          "The requested schema is not compatible with the file schema. incompatible types: optional binary e != optional int32 e",
-          e.getMessage());
-    }
+    // Incompatible schema: different type
+    MessageType schemaWithIncompatibleField = new MessageType("schema", new PrimitiveType(OPTIONAL, BINARY, "e"));
+    assertThatThrownBy(() -> readGroups(store, originalSchema, schemaWithIncompatibleField, 1))
+        .isInstanceOf(ParquetDecodingException.class)
+        .hasMessage(
+            "The requested schema is not compatible with the file schema. incompatible types: optional binary e != optional int32 e");
   }
 
   @Test
@@ -221,19 +217,16 @@ public class TestColumnIO {
     MessageType originalSchema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT32, "e"));
     MemPageStore store = new MemPageStore(1);
     SimpleGroupFactory groupFactory = new SimpleGroupFactory(originalSchema);
-    writeGroups(originalSchema, store, groupFactory.newGroup().append("e", 4));
+    writeGroups(
+        originalSchema, store, useDictionary, groupFactory.newGroup().append("e", 4));
 
-    try {
-      MessageType schemaWithRequiredFieldThatWasOptional = new MessageType(
-          "schema",
-          new PrimitiveType(REQUIRED, INT32, "e")); // Incompatible schema: required when it was optional
-      readGroups(store, originalSchema, schemaWithRequiredFieldThatWasOptional, 1);
-      fail("should have thrown an incompatible schema exception");
-    } catch (ParquetDecodingException e) {
-      assertEquals(
-          "The requested schema is not compatible with the file schema. incompatible types: required int32 e != optional int32 e",
-          e.getMessage());
-    }
+    // Incompatible schema: required when it was optional
+    MessageType schemaWithRequiredFieldThatWasOptional =
+        new MessageType("schema", new PrimitiveType(REQUIRED, INT32, "e"));
+    assertThatThrownBy(() -> readGroups(store, originalSchema, schemaWithRequiredFieldThatWasOptional, 1))
+        .isInstanceOf(ParquetDecodingException.class)
+        .hasMessage(
+            "The requested schema is not compatible with the file schema. incompatible types: required int32 e != optional int32 e");
   }
 
   @Test
@@ -243,7 +236,11 @@ public class TestColumnIO {
     MessageType projectedSchema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT32, "b"));
     MemPageStore store = new MemPageStore(1);
     SimpleGroupFactory groupFactory = new SimpleGroupFactory(orginalSchema);
-    writeGroups(orginalSchema, store, groupFactory.newGroup().append("a", 1).append("b", 2));
+    writeGroups(
+        orginalSchema,
+        store,
+        useDictionary,
+        groupFactory.newGroup().append("a", 1).append("b", 2));
 
     {
       List<Group> groups = new ArrayList<>();
@@ -255,6 +252,44 @@ public class TestColumnIO {
     }
   }
 
+  @Test
+  public void testColumnIOAllowsProjectionWithinFileGroup() {
+    GroupType fileGroup = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .named("file");
+    GroupType projectedFileGroup = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .named("file");
+
+    MessageColumnIO columnIO = new ColumnIOFactory()
+        .getColumnIO(new MessageType("schema", projectedFileGroup), new MessageType("schema", fileGroup));
+
+    assertThat(columnIO.getLeaves()).hasSize(1);
+
+    MessageType fileSchema = new MessageType("schema", fileGroup);
+    MessageType requestedSchema = new MessageType("schema", projectedFileGroup);
+    Group record = new SimpleGroupFactory(fileSchema).newGroup();
+    record.addGroup("file").append("uri", "s3://bucket/file").append("content_type", "image/png");
+    MemPageStore pages = new MemPageStore(1);
+    writeGroups(fileSchema, pages, useDictionary, record);
+
+    List<Group> records = readGroups(pages, fileSchema, requestedSchema, 1);
+
+    assertThat(records).hasSize(1);
+    Group projected = records.get(0).getGroup("file", 0);
+    assertThat(projected.getType()).isEqualTo(projectedFileGroup);
+    assertThat(projected.getString("content_type", 0)).isEqualTo("image/png");
+  }
+
   private void validateGroups(List<Group> groups1, Object[][] e1) {
     Iterator<Group> i1 = groups1.iterator();
     for (int i = 0; i < e1.length; i++) {
@@ -263,11 +298,10 @@ public class TestColumnIO {
       for (int j = 0; j < objects.length; j++) {
         Object object = objects[j];
         if (object == null) {
-          assertEquals(0, next.getFieldRepetitionCount(j));
+          assertThat(next.getFieldRepetitionCount(j)).isEqualTo(0);
         } else {
-          assertEquals(
-              "looking for r[" + i + "][" + j + "][0]=" + object, 1, next.getFieldRepetitionCount(j));
-          assertEquals(object, next.getInteger(j, 0));
+          assertThat(next.getFieldRepetitionCount(j)).isEqualTo(1);
+          assertThat(next.getInteger(j, 0)).isEqualTo(object);
         }
       }
     }
@@ -285,9 +319,10 @@ public class TestColumnIO {
     return groups;
   }
 
-  private void writeGroups(MessageType writtenSchema, MemPageStore memPageStore, Group... groups) {
+  private void writeGroups(
+      MessageType writtenSchema, MemPageStore memPageStore, boolean useDictionary, Group... groups) {
     ColumnIOFactory columnIOFactory = new ColumnIOFactory(true);
-    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore);
+    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
     MessageColumnIO columnIO = columnIOFactory.getColumnIO(writtenSchema);
     RecordConsumer recordWriter = columnIO.getRecordWriter(columns);
     GroupWriter groupWriter = new GroupWriter(recordWriter, writtenSchema);
@@ -307,7 +342,7 @@ public class TestColumnIO {
     log(r2);
 
     MemPageStore memPageStore = new MemPageStore(2);
-    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore);
+    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
 
     ColumnIOFactory columnIOFactory = new ColumnIOFactory(true);
     {
@@ -336,14 +371,14 @@ public class TestColumnIO {
         log("r" + (++i));
         log(record);
       }
-      assertEquals(
-          "deserialization does not display the same result",
-          r1.toString(),
-          records.get(0).toString());
-      assertEquals(
-          "deserialization does not display the same result",
-          r2.toString(),
-          records.get(1).toString());
+      assertThat(records.get(0))
+          .as("deserialization does not display the same result")
+          .asString()
+          .isEqualTo(r1.toString());
+      assertThat(records.get(1))
+          .as("deserialization does not display the same result")
+          .asString()
+          .isEqualTo(r2.toString());
     }
     {
       MessageColumnIO columnIO2 = columnIOFactory.getColumnIO(schema2);
@@ -361,14 +396,14 @@ public class TestColumnIO {
         log("r" + (++i));
         log(record);
       }
-      assertEquals(
-          "deserialization does not display the expected result",
-          pr1.toString(),
-          records.get(0).toString());
-      assertEquals(
-          "deserialization does not display the expected result",
-          pr2.toString(),
-          records.get(1).toString());
+      assertThat(records.get(0))
+          .as("deserialization does not display the expected result")
+          .asString()
+          .isEqualTo(pr1.toString());
+      assertThat(records.get(1))
+          .as("deserialization does not display the expected result")
+          .asString()
+          .isEqualTo(pr2.toString());
     }
   }
 
@@ -386,7 +421,7 @@ public class TestColumnIO {
         .append("g", new NanoTime(1234, System.currentTimeMillis() * 1000))
         .append("h", Binary.fromString("abc"));
 
-    testSchema(oneOfEachSchema, List.of(g1));
+    testSchema(oneOfEachSchema, List.of(g1), useDictionary);
   }
 
   @Test
@@ -398,7 +433,7 @@ public class TestColumnIO {
     Group g1 = gf.newGroup();
     g1.addGroup("foo").append("bar", 2l);
 
-    testSchema(reqreqSchema, List.of(g1));
+    testSchema(reqreqSchema, List.of(g1), useDictionary);
   }
 
   @Test
@@ -418,7 +453,7 @@ public class TestColumnIO {
       }
       currentGroup.add(0, Binary.fromString("foo"));
       groups.add(root);
-      testSchema(groupSchema, groups);
+      testSchema(groupSchema, groups, useDictionary);
     }
     for (int i = 0; i < 6; i++) {
       Type current = new PrimitiveType(Repetition.OPTIONAL, PrimitiveTypeName.BINARY, "primitive");
@@ -439,7 +474,7 @@ public class TestColumnIO {
       currentDefinedGroup.add(0, Binary.fromString("foo"));
       groups.add(rootDefined);
       groups.add(rootUndefined);
-      testSchema(groupSchema, groups);
+      testSchema(groupSchema, groups, useDictionary);
     }
     for (int i = 0; i < 6; i++) {
       Type current = new PrimitiveType(Repetition.OPTIONAL, PrimitiveTypeName.BINARY, "primitive");
@@ -462,13 +497,13 @@ public class TestColumnIO {
       currentDefinedGroup.add(0, Binary.fromString("foo"));
       groups.add(rootDefined);
       groups.add(rootUndefined);
-      testSchema(groupSchema, groups);
+      testSchema(groupSchema, groups, useDictionary);
     }
   }
 
-  private void testSchema(MessageType messageSchema, List<Group> groups) {
+  private void testSchema(MessageType messageSchema, List<Group> groups, boolean useDictionary) {
     MemPageStore memPageStore = new MemPageStore(groups.size());
-    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore);
+    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
 
     ColumnIOFactory columnIOFactory = new ColumnIOFactory(true);
     MessageColumnIO columnIO = columnIOFactory.getColumnIO(messageSchema);
@@ -487,7 +522,10 @@ public class TestColumnIO {
     RecordReaderImplementation<Group> recordReader = getRecordReader(columnIO, messageSchema, memPageStore);
     for (Group group : groups) {
       final Group got = recordReader.read();
-      assertEquals("deserialization does not display the same result", group.toString(), got.toString());
+      assertThat(got)
+          .as("deserialization does not display the same result")
+          .asString()
+          .isEqualTo(group.toString());
     }
   }
 
@@ -516,10 +554,7 @@ public class TestColumnIO {
                 ? "end"
                 : Arrays.toString(leaves.get(next).getFieldPath())) + ": "
             + recordReader.getNextLevel(i, r));
-        assertEquals(
-            Arrays.toString(primitiveColumnIO.getFieldPath()) + ": " + r + " -> ",
-            next,
-            recordReader.getNextReader(i, r));
+        assertThat(recordReader.getNextReader(i, r)).isEqualTo(next);
       }
     }
     log("----");
@@ -528,7 +563,7 @@ public class TestColumnIO {
   @Test
   public void testPushParser() {
     MemPageStore memPageStore = new MemPageStore(1);
-    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore);
+    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
     MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(schema);
     RecordConsumer recordWriter = columnIO.getRecordWriter(columns);
     new GroupWriter(recordWriter, schema).write(r1);
@@ -540,7 +575,7 @@ public class TestColumnIO {
     recordReader.read();
   }
 
-  private ColumnWriteStoreV1 newColumnWriteStore(MemPageStore memPageStore) {
+  private ColumnWriteStoreV1 newColumnWriteStore(MemPageStore memPageStore, boolean useDictionary) {
     return new ColumnWriteStoreV1(
         memPageStore,
         ParquetProperties.builder()
@@ -553,7 +588,7 @@ public class TestColumnIO {
   @Test
   public void testEmptyField() {
     MemPageStore memPageStore = new MemPageStore(1);
-    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore);
+    ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
     MessageColumnIO columnIO = new ColumnIOFactory(true).getColumnIO(schema);
     final RecordConsumer recordWriter = columnIO.getRecordWriter(columns);
     recordWriter.startMessage();
@@ -561,17 +596,16 @@ public class TestColumnIO {
     recordWriter.addLong(0);
     recordWriter.endField("DocId", 0);
     recordWriter.startField("Links", 1);
-    try {
-      recordWriter.endField("Links", 1);
-      Assert.fail("expected exception because of empty field");
-    } catch (ParquetEncodingException e) {
-      Assert.assertEquals(
-          "empty fields are illegal, the field should be ommited completely instead", e.getMessage());
-    }
+    assertThatThrownBy(() -> recordWriter.endField("Links", 1))
+        .isInstanceOf(ParquetEncodingException.class)
+        .hasMessage("empty fields are illegal, the field should be ommited completely instead");
   }
 
   @Test
   public void testGroupWriter() {
+    assumeThat(useDictionary)
+        .as("independent of useDictionary, so it only needs to run once")
+        .isTrue();
     List<Group> result = new ArrayList<>();
     final GroupRecordConverter groupRecordConverter = new GroupRecordConverter(schema);
     RecordConsumer groupConsumer = new ConverterConsumer(groupRecordConverter.getRootConverter(), schema);
@@ -580,18 +614,21 @@ public class TestColumnIO {
     result.add(groupRecordConverter.getCurrentRecord());
     groupWriter.write(r2);
     result.add(groupRecordConverter.getCurrentRecord());
-    assertEquals(
-        "deserialization does not display the expected result",
-        result.get(0).toString(),
-        r1.toString());
-    assertEquals(
-        "deserialization does not display the expected result",
-        result.get(1).toString(),
-        r2.toString());
+    assertThat(r1)
+        .as("deserialization does not display the expected result")
+        .asString()
+        .isEqualTo(result.get(0).toString());
+    assertThat(r2)
+        .as("deserialization does not display the expected result")
+        .asString()
+        .isEqualTo(result.get(1).toString());
   }
 
   @Test
   public void testWriteWithGroupWriter() {
+    assumeThat(useDictionary)
+        .as("independent of useDictionary, so it only needs to run once")
+        .isTrue();
 
     final String[] expected = {
       "[DocId]: 10, r:0, d:0",
@@ -649,7 +686,7 @@ final class ValidatingColumnWriteStore implements ColumnWriteStore {
       private void validate(Object value, int repetitionLevel, int definitionLevel) {
         String actual = Arrays.toString(path.getPath()) + ": " + value + ", r:" + repetitionLevel + ", d:"
             + definitionLevel;
-        assertEquals("event #" + counter, expected[counter], actual);
+        assertThat(actual).isEqualTo(expected[counter]);
         ++counter;
       }
 
@@ -699,7 +736,7 @@ final class ValidatingColumnWriteStore implements ColumnWriteStore {
   }
 
   public void validate() {
-    assertEquals("read all events", expected.length, counter);
+    assertThat(counter).as("read all events").isEqualTo(expected.length);
   }
 
   @Override

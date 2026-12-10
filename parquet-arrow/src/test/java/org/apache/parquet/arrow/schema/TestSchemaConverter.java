@@ -30,8 +30,12 @@ import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FLOAT;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT64;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT96;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import org.apache.arrow.vector.types.DateUnit;
 import org.apache.arrow.vector.types.FloatingPointPrecision;
@@ -42,6 +46,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
+import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.arrow.schema.SchemaMapping.ListTypeMapping;
 import org.apache.parquet.arrow.schema.SchemaMapping.PrimitiveTypeMapping;
 import org.apache.parquet.arrow.schema.SchemaMapping.RepeatedTypeMapping;
@@ -49,18 +54,34 @@ import org.apache.parquet.arrow.schema.SchemaMapping.StructTypeMapping;
 import org.apache.parquet.arrow.schema.SchemaMapping.TypeMapping;
 import org.apache.parquet.arrow.schema.SchemaMapping.TypeMappingVisitor;
 import org.apache.parquet.arrow.schema.SchemaMapping.UnionTypeMapping;
+import org.apache.parquet.column.page.PageReadStore;
+import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.example.Paper;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.io.ColumnIOFactory;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.io.RecordReader;
+import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Types;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * @see SchemaConverter
  */
 public class TestSchemaConverter {
+
+  @TempDir
+  private Path tempDir;
 
   private static Field field(String name, boolean nullable, ArrowType type, Field... children) {
     if (nullable) {
@@ -362,54 +383,35 @@ public class TestSchemaConverter {
   @Test
   public void testComplexArrowToParquet() {
     MessageType parquet = converter.fromArrow(complexArrowSchema).getParquetSchema();
-    Assert.assertEquals(complexParquetSchema.toString(), parquet.toString()); // easier to read
-    Assert.assertEquals(complexParquetSchema, parquet);
+    assertThat(parquet).asString().isEqualTo(complexParquetSchema.toString()); // easier to read
+    assertThat(parquet).isEqualTo(complexParquetSchema);
   }
 
   @Test
   public void testAllArrowToParquet() {
     MessageType parquet = converter.fromArrow(allTypesArrowSchema).getParquetSchema();
-    Assert.assertEquals(allTypesParquetSchema.toString(), parquet.toString()); // easier to read
-    Assert.assertEquals(allTypesParquetSchema, parquet);
+    assertThat(parquet).asString().isEqualTo(allTypesParquetSchema.toString()); // easier to read
+    assertThat(parquet).isEqualTo(allTypesParquetSchema);
   }
 
   @Test
   public void testSupportedParquetToArrow() {
     Schema arrow = converter.fromParquet(supportedTypesParquetSchema).getArrowSchema();
-    assertEquals(supportedTypesArrowSchema, arrow);
+    assertThat(arrow).isEqualTo(supportedTypesArrowSchema);
   }
 
   @Test
   public void testRepeatedParquetToArrow() {
     Schema arrow = converter.fromParquet(Paper.schema).getArrowSchema();
-    assertEquals(paperArrowSchema, arrow);
-  }
-
-  public void assertEquals(Schema left, Schema right) {
-    compareFields(left.getFields(), right.getFields());
-    Assert.assertEquals(left, right);
-  }
-
-  /**
-   * for more pinpointed error on what is different
-   */
-  private void compareFields(List<Field> left, List<Field> right) {
-    Assert.assertEquals(left + "\n" + right, left.size(), right.size());
-    int size = left.size();
-    for (int i = 0; i < size; i++) {
-      Field expectedField = left.get(i);
-      Field field = right.get(i);
-      compareFields(expectedField.getChildren(), field.getChildren());
-      Assert.assertEquals(expectedField, field);
-    }
+    assertThat(arrow).isEqualTo(paperArrowSchema);
   }
 
   @Test
   public void testAllMap() {
     SchemaMapping map = converter.map(allTypesArrowSchema, allTypesParquetSchema);
-    Assert.assertEquals(
-        "p, s<p>, l<p>, l<p>, u<p>, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p",
-        toSummaryString(map));
+    assertThat(toSummaryString(map))
+        .isEqualTo(
+            "p, s<p>, l<p>, l<p>, u<p>, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p");
   }
 
   private String toSummaryString(SchemaMapping map) {
@@ -466,14 +468,16 @@ public class TestSchemaConverter {
   @Test
   public void testRepeatedMap() throws IOException {
     SchemaMapping map = converter.map(paperArrowSchema, Paper.schema);
-    Assert.assertEquals("p, s<r<p>, r<p>>, r<s<r<s<p, p>>, p>>", toSummaryString(map));
+    assertThat(toSummaryString(map)).isEqualTo("p, s<r<p>, r<p>>, r<s<r<s<p, p>>, p>>");
   }
 
-  @Test(expected = UnsupportedOperationException.class)
+  @Test
   public void testArrowTimeSecondToParquet() {
-    converter
-        .fromArrow(new Schema(asList(field("a", new ArrowType.Time(TimeUnit.SECOND, 32)))))
-        .getParquetSchema();
+    assertThatThrownBy(() -> converter
+            .fromArrow(new Schema(asList(field("a", new ArrowType.Time(TimeUnit.SECOND, 32)))))
+            .getParquetSchema())
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Unsupported type Time(SECOND, 32)");
   }
 
   @Test
@@ -481,13 +485,12 @@ public class TestSchemaConverter {
     MessageType expected = converter
         .fromArrow(new Schema(asList(field("a", new ArrowType.Time(TimeUnit.MILLISECOND, 32)))))
         .getParquetSchema();
-    Assert.assertEquals(
-        expected,
-        Types.buildMessage()
+    assertThat(Types.buildMessage()
             .addField(Types.optional(INT32)
                 .as(LogicalTypeAnnotation.timeType(false, MILLIS))
                 .named("a"))
-            .named("root"));
+            .named("root"))
+        .isEqualTo(expected);
   }
 
   @Test
@@ -495,13 +498,12 @@ public class TestSchemaConverter {
     MessageType expected = converter
         .fromArrow(new Schema(asList(field("a", new ArrowType.Time(TimeUnit.MICROSECOND, 64)))))
         .getParquetSchema();
-    Assert.assertEquals(
-        expected,
-        Types.buildMessage()
+    assertThat(Types.buildMessage()
             .addField(Types.optional(INT64)
                 .as(LogicalTypeAnnotation.timeType(false, MICROS))
                 .named("a"))
-            .named("root"));
+            .named("root"))
+        .isEqualTo(expected);
   }
 
   @Test
@@ -512,7 +514,7 @@ public class TestSchemaConverter {
             .named("a"))
         .named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Time(TimeUnit.MILLISECOND, 32))));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
   }
 
   @Test
@@ -523,7 +525,7 @@ public class TestSchemaConverter {
             .named("a"))
         .named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Time(TimeUnit.MICROSECOND, 64))));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
   }
 
   @Test
@@ -531,8 +533,70 @@ public class TestSchemaConverter {
     MessageType parquet = Types.buildMessage()
         .addField(Types.optional(FIXED_LEN_BYTE_ARRAY).length(12).named("a"))
         .named("root");
-    Schema expected = new Schema(asList(field("a", new ArrowType.Binary())));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    Schema expected = new Schema(asList(field("a", new ArrowType.FixedSizeBinary(12))));
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
+  }
+
+  @Test
+  public void testArrowFixedBinaryToParquet() {
+    for (int byteWidth : new int[] {1, 12, 16, 32}) {
+      Schema arrow = new Schema(asList(field("a", new ArrowType.FixedSizeBinary(byteWidth))));
+      MessageType expected = Types.buildMessage()
+          .addField(Types.optional(FIXED_LEN_BYTE_ARRAY)
+              .length(byteWidth)
+              .named("a"))
+          .named("root");
+      assertThat(converter.fromArrow(arrow).getParquetSchema()).isEqualTo(expected);
+    }
+  }
+
+  @Test
+  public void testArrowZeroWidthBinaryToParquet() {
+    Schema arrow = new Schema(asList(field("a", new ArrowType.FixedSizeBinary(0))));
+    MessageType expected =
+        Types.buildMessage().addField(Types.optional(BINARY).named("a")).named("root");
+    assertThat(converter.fromArrow(arrow).getParquetSchema()).isEqualTo(expected);
+  }
+
+  @Test
+  public void testFixedBinaryFileRoundTrip() throws IOException {
+    byte[] value = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+    Schema arrow = new Schema(asList(field("fingerprint", new ArrowType.FixedSizeBinary(value.length))));
+    MessageType parquet = converter.fromArrow(arrow).getParquetSchema();
+    SimpleGroupFactory groups = new SimpleGroupFactory(parquet);
+    PlainParquetConfiguration conf = new PlainParquetConfiguration();
+    Path file = tempDir.resolve("fixed-binary.parquet");
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
+        .withType(parquet)
+        .withConf(conf)
+        .build()) {
+      writer.write(groups.newGroup().append("fingerprint", Binary.fromConstantByteArray(value)));
+      writer.write(groups.newGroup());
+    }
+
+    try (ParquetFileReader reader = ParquetFileReader.open(
+        new LocalInputFile(file), ParquetReadOptions.builder(conf).build())) {
+      MessageType stored = reader.getFooter().getFileMetaData().getSchema();
+      Schema restored = converter.fromParquet(stored).getArrowSchema();
+      try (PageReadStore rows = reader.readNextRowGroup()) {
+        assertThat(rows.getRowCount()).isEqualTo(2);
+        RecordReader<Group> records = new ColumnIOFactory()
+            .getColumnIO(stored)
+            .getRecordReader(rows, new GroupRecordConverter(stored));
+        assertThat(records.read().getBinary("fingerprint", 0).getBytes())
+            .isEqualTo(value);
+        assertThat(records.read().getFieldRepetitionCount("fingerprint"))
+            .isZero();
+      }
+      System.out.println("stored_type="
+          + stored.getType("fingerprint").asPrimitiveType().getPrimitiveTypeName());
+      System.out.println("stored_width="
+          + stored.getType("fingerprint").asPrimitiveType().getTypeLength());
+      System.out.println(
+          "restored_type=" + restored.getFields().get(0).getType().getTypeID());
+      System.out.println("rows=2, payload_preserved=true, null_preserved=true");
+      assertThat(restored).isEqualTo(arrow);
+    }
   }
 
   @Test
@@ -547,7 +611,7 @@ public class TestSchemaConverter {
     SchemaMapping mapping = converter.fromParquet(parquet);
     Schema actual = mapping.getArrowSchema();
 
-    Assert.assertEquals(expected, actual);
+    assertThat(actual).isEqualTo(expected);
   }
 
   @Test
@@ -559,7 +623,7 @@ public class TestSchemaConverter {
             .named("a"))
         .named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Decimal(8, 2))));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
   }
 
   @Test
@@ -567,7 +631,7 @@ public class TestSchemaConverter {
     MessageType parquet =
         Types.buildMessage().addField(Types.optional(INT96).named("a")).named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Binary())));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
   }
 
   @Test
@@ -576,33 +640,39 @@ public class TestSchemaConverter {
     MessageType parquet =
         Types.buildMessage().addField(Types.optional(INT96).named("a")).named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.NANOSECOND, null))));
-    Assert.assertEquals(
-        expected, converterInt96ToTimestamp.fromParquet(parquet).getArrowSchema());
+    assertThat(converterInt96ToTimestamp.fromParquet(parquet).getArrowSchema())
+        .isEqualTo(expected);
   }
 
-  @Test(expected = IllegalStateException.class)
+  @Test
   public void testParquetInt64TimeMillisToArrow() {
-    converter.fromParquet(Types.buildMessage()
-        .addField(Types.optional(INT64)
-            .as(LogicalTypeAnnotation.timeType(false, MILLIS))
-            .named("a"))
-        .named("root"));
+    assertThatThrownBy(() -> converter.fromParquet(Types.buildMessage()
+            .addField(Types.optional(INT64)
+                .as(LogicalTypeAnnotation.timeType(false, MILLIS))
+                .named("a"))
+            .named("root")))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("TIME(MILLIS,false) can only annotate [INT32]");
   }
 
-  @Test(expected = IllegalStateException.class)
+  @Test
   public void testParquetInt32TimeMicrosToArrow() {
-    converter.fromParquet(Types.buildMessage()
-        .addField(Types.optional(INT32)
-            .as(LogicalTypeAnnotation.timeType(false, MICROS))
-            .named("a"))
-        .named("root"));
+    assertThatThrownBy(() -> converter.fromParquet(Types.buildMessage()
+            .addField(Types.optional(INT32)
+                .as(LogicalTypeAnnotation.timeType(false, MICROS))
+                .named("a"))
+            .named("root")))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("TIME(MICROS,false) can only annotate [INT64]");
   }
 
-  @Test(expected = UnsupportedOperationException.class)
+  @Test
   public void testArrowTimestampSecondToParquet() {
-    converter
-        .fromArrow(new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.SECOND, "UTC")))))
-        .getParquetSchema();
+    assertThatThrownBy(() -> converter
+            .fromArrow(new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.SECOND, "UTC")))))
+            .getParquetSchema())
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Unsupported type Timestamp(SECOND, UTC)");
   }
 
   @Test
@@ -610,13 +680,12 @@ public class TestSchemaConverter {
     MessageType expected = converter
         .fromArrow(new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.MILLISECOND, "UTC")))))
         .getParquetSchema();
-    Assert.assertEquals(
-        expected,
-        Types.buildMessage()
+    assertThat(Types.buildMessage()
             .addField(Types.optional(INT64)
                 .as(LogicalTypeAnnotation.timestampType(true, MILLIS))
                 .named("a"))
-            .named("root"));
+            .named("root"))
+        .isEqualTo(expected);
   }
 
   @Test
@@ -624,13 +693,12 @@ public class TestSchemaConverter {
     MessageType expected = converter
         .fromArrow(new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.MICROSECOND, "UTC")))))
         .getParquetSchema();
-    Assert.assertEquals(
-        expected,
-        Types.buildMessage()
+    assertThat(Types.buildMessage()
             .addField(Types.optional(INT64)
                 .as(LogicalTypeAnnotation.timestampType(true, MICROS))
                 .named("a"))
-            .named("root"));
+            .named("root"))
+        .isEqualTo(expected);
   }
 
   @Test
@@ -641,7 +709,7 @@ public class TestSchemaConverter {
             .named("a"))
         .named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.MILLISECOND, "UTC"))));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
   }
 
   @Test
@@ -652,24 +720,28 @@ public class TestSchemaConverter {
             .named("a"))
         .named("root");
     Schema expected = new Schema(asList(field("a", new ArrowType.Timestamp(TimeUnit.MICROSECOND, "UTC"))));
-    Assert.assertEquals(expected, converter.fromParquet(parquet).getArrowSchema());
+    assertThat(converter.fromParquet(parquet).getArrowSchema()).isEqualTo(expected);
   }
 
-  @Test(expected = IllegalStateException.class)
+  @Test
   public void testParquetInt32TimestampMillisToArrow() {
-    converter.fromParquet(Types.buildMessage()
-        .addField(Types.optional(INT32)
-            .as(LogicalTypeAnnotation.timestampType(false, MILLIS))
-            .named("a"))
-        .named("root"));
+    assertThatThrownBy(() -> converter.fromParquet(Types.buildMessage()
+            .addField(Types.optional(INT32)
+                .as(LogicalTypeAnnotation.timestampType(false, MILLIS))
+                .named("a"))
+            .named("root")))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("TIMESTAMP(MILLIS,false) can only annotate [INT64, FIXED_LEN_BYTE_ARRAY(12)]");
   }
 
-  @Test(expected = IllegalStateException.class)
+  @Test
   public void testParquetInt32TimestampMicrosToArrow() {
-    converter.fromParquet(Types.buildMessage()
-        .addField(Types.optional(INT32)
-            .as(LogicalTypeAnnotation.timestampType(false, MICROS))
-            .named("a"))
-        .named("root"));
+    assertThatThrownBy(() -> converter.fromParquet(Types.buildMessage()
+            .addField(Types.optional(INT32)
+                .as(LogicalTypeAnnotation.timestampType(false, MICROS))
+                .named("a"))
+            .named("root")))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("TIMESTAMP(MICROS,false) can only annotate [INT64, FIXED_LEN_BYTE_ARRAY(12)]");
   }
 }

@@ -18,9 +18,12 @@
  */
 package org.apache.parquet.column.impl;
 
-import static junit.framework.Assert.assertEquals;
+import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_1_0;
 import static org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_2_0;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.apache.parquet.Version;
 import org.apache.parquet.VersionParser;
@@ -28,8 +31,11 @@ import org.apache.parquet.bytes.BytesInput;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.ColumnReader;
 import org.apache.parquet.column.Dictionary;
+import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties;
+import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.column.page.DataPage;
+import org.apache.parquet.column.page.DataPageV1;
 import org.apache.parquet.column.page.DataPageV2;
 import org.apache.parquet.column.page.DictionaryPage;
 import org.apache.parquet.column.page.mem.MemPageReader;
@@ -38,8 +44,9 @@ import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.io.api.PrimitiveConverter;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestColumnReaderImpl {
 
@@ -50,7 +57,7 @@ public class TestColumnReaderImpl {
 
     @Override
     public void addBinary(Binary value) {
-      assertEquals("bar" + count % 10, value.toStringUsingUTF8());
+      assertThat(value.toStringUsingUTF8()).isEqualTo("bar" + count % 10);
       ++count;
     }
   }
@@ -66,8 +73,8 @@ public class TestColumnReaderImpl {
       valueCount += dataPage.getValueCount();
       rowCount += ((DataPageV2) dataPage).getRowCount();
     }
-    assertEquals(rows, rowCount);
-    assertEquals(rows, valueCount);
+    assertThat(rowCount).isEqualTo(rows);
+    assertThat(valueCount).isEqualTo(rows);
     MemPageReader pageReader = toReader(pageWriter);
     validateExpectedValuesAndCount(col, pageReader);
   }
@@ -109,12 +116,12 @@ public class TestColumnReaderImpl {
     ColumnReader columnReader =
         new ColumnReaderImpl(col, pageReader, converter, VersionParser.parse(Version.FULL_VERSION));
     for (int i = 0; i < rows; i++) {
-      assertEquals(0, columnReader.getCurrentRepetitionLevel());
-      assertEquals(0, columnReader.getCurrentDefinitionLevel());
+      assertThat(columnReader.getCurrentRepetitionLevel()).isEqualTo(0);
+      assertThat(columnReader.getCurrentDefinitionLevel()).isEqualTo(0);
       columnReader.writeCurrentValueToConverter();
       columnReader.consume();
     }
-    assertEquals(rows, converter.count);
+    assertThat(converter.count).isEqualTo(rows);
   }
 
   @Test
@@ -145,18 +152,18 @@ public class TestColumnReaderImpl {
       valueCount += dataPage.getValueCount();
       rowCount += ((DataPageV2) dataPage).getRowCount();
     }
-    assertEquals(rows, rowCount);
-    assertEquals(rows, valueCount);
+    assertThat(rowCount).isEqualTo(rows);
+    assertThat(valueCount).isEqualTo(rows);
     MemPageReader pageReader = toReader(pageWriter);
     ValidatingConverter converter = new ValidatingConverter();
     ColumnReader columnReader =
         new ColumnReaderImpl(col, pageReader, converter, VersionParser.parse(Version.FULL_VERSION));
     for (int i = 0; i < rows; i++) {
-      assertEquals(0, columnReader.getCurrentRepetitionLevel());
-      assertEquals(0, columnReader.getCurrentDefinitionLevel());
+      assertThat(columnReader.getCurrentRepetitionLevel()).isEqualTo(0);
+      assertThat(columnReader.getCurrentDefinitionLevel()).isEqualTo(0);
       columnReader.consume();
     }
-    assertEquals(0, converter.count);
+    assertThat(converter.count).isEqualTo(0);
   }
 
   @Test
@@ -165,7 +172,7 @@ public class TestColumnReaderImpl {
     MemPageWriter pageWriter = writeBinaryDictColumn(col);
 
     DictionaryPage dictionaryPage = pageWriter.getDictionaryPage();
-    Assert.assertNotNull("Expected a dictionary", dictionaryPage);
+    assertThat(dictionaryPage).as("Expected a dictionary").isNotNull();
 
     Dictionary dict = dictionaryPage.decode(col);
 
@@ -182,5 +189,169 @@ public class TestColumnReaderImpl {
         });
 
     validateExpectedValuesAndCount(col, pageReader);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "required, PLAIN, RLE",
+    "required, RLE, PLAIN",
+    "required, PLAIN, PLAIN",
+    "required, RLE, RLE",
+    "optional, PLAIN, RLE",
+    "repeated, RLE, RLE"
+  })
+  public void testV1AbsentLevelEncodings(String repetition, Encoding rlEncoding, Encoding dlEncoding)
+      throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType("message test { " + repetition + " double foo; }");
+    ColumnDescriptor col = schema.getColumns().get(0);
+    MemPageWriter pageWriter = new MemPageWriter();
+    ColumnWriterV1 writer = new ColumnWriterV1(
+        col,
+        pageWriter,
+        ParquetProperties.builder()
+            .withWriterVersion(PARQUET_1_0)
+            .withDictionaryEncoding(false)
+            .build());
+    for (int i = 0; i < 4; i++) {
+      writer.write(12.5 + i, (i % 2) * col.getMaxRepetitionLevel(), col.getMaxDefinitionLevel());
+      if (i % 2 == 1) {
+        writer.writePage();
+      }
+    }
+    writer.finalizeColumnChunk();
+    writer.close();
+    assertThat(pageWriter.getPages()).hasSize(2);
+    List<DataPage> pages = new ArrayList<>();
+    for (DataPage page : pageWriter.getPages()) {
+      DataPageV1 v1 = (DataPageV1) page;
+      assertThat(v1.getValueEncoding()).isEqualTo(Encoding.PLAIN);
+      if (col.getMaxDefinitionLevel() == 0) {
+        assertThat(v1.getBytes().size()).isEqualTo(2 * Double.BYTES);
+      }
+      pages.add(new DataPageV1(
+          v1.getBytes(),
+          v1.getValueCount(),
+          v1.getUncompressedSize(),
+          v1.getStatistics(),
+          rlEncoding,
+          dlEncoding,
+          v1.getValueEncoding()));
+    }
+    ColumnReader reader = new ColumnReaderImpl(
+        col,
+        new MemPageReader(4, pages.iterator(), null),
+        new PrimitiveConverter() {},
+        VersionParser.parse(Version.FULL_VERSION));
+    for (int i = 0; i < 4; i++) {
+      assertThat(reader.getCurrentRepetitionLevel()).isEqualTo((i % 2) * col.getMaxRepetitionLevel());
+      assertThat(reader.getCurrentDefinitionLevel()).isEqualTo(col.getMaxDefinitionLevel());
+      assertThat(reader.getDouble()).isEqualTo(12.5 + i);
+      reader.consume();
+    }
+  }
+
+  @Test
+  public void testSynchronizingLastRowV1() throws Exception {
+    testSynchronizingReader(PARQUET_1_0, false);
+  }
+
+  @Test
+  public void testSynchronizingLastRowV2() throws Exception {
+    testSynchronizingReader(PARQUET_2_0, false);
+  }
+
+  @Test
+  public void testSynchronizingLastRepeatedRowV1() throws Exception {
+    testSynchronizingReader(PARQUET_1_0, true);
+  }
+
+  @Test
+  public void testSynchronizingLastRepeatedRowV2() throws Exception {
+    testSynchronizingReader(PARQUET_2_0, true);
+  }
+
+  private void testSynchronizingReader(WriterVersion writerVersion, boolean repeated) throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType(
+        "message test { " + (repeated ? "repeated" : "optional") + " int32 foo; }");
+    ColumnDescriptor col = schema.getColumns().get(0);
+    MemPageWriter pageWriter = new MemPageWriter();
+    ParquetProperties properties = ParquetProperties.builder()
+        .withWriterVersion(writerVersion)
+        .withDictionaryEncoding(false)
+        .build();
+    ColumnWriterBase columnWriter = writerVersion == PARQUET_1_0
+        ? new ColumnWriterV1(col, pageWriter, properties)
+        : new ColumnWriterV2(col, pageWriter, properties);
+    int valuesPerRow = repeated ? 3 : 1;
+    for (int row = 0; row < 8; ++row) {
+      if (row == 6) {
+        columnWriter.writeNull(0, 0);
+      } else {
+        for (int value = 0; value < valuesPerRow; ++value) {
+          columnWriter.write(row * 10 + value, value == 0 ? 0 : 1, 1);
+        }
+      }
+      if (row % 2 == 1) {
+        columnWriter.writePage();
+      }
+    }
+    columnWriter.finalizeColumnChunk();
+    columnWriter.close();
+
+    // Exercise a final target in a later page, at a page boundary, and before the end of a page.
+    for (long[] rowIndexes : new long[][] {{4}, {0, 4}, {0, 5}, {0, 6}, {0, 7}, {0}, {0, 1, 2, 3, 4, 5, 6, 7}}) {
+      List<DataPage> pages = new ArrayList<>();
+      for (int i = 0; i < pageWriter.getPages().size(); ++i) {
+        long firstRowIndex = i * 2;
+        if (Arrays.stream(rowIndexes).noneMatch(row -> firstRowIndex <= row && row < firstRowIndex + 2)) {
+          continue;
+        }
+        DataPage page = pageWriter.getPages().get(i);
+        if (page instanceof DataPageV1) {
+          DataPageV1 pageV1 = (DataPageV1) page;
+          pages.add(new DataPageV1(
+              pageV1.getBytes(),
+              pageV1.getValueCount(),
+              pageV1.getUncompressedSize(),
+              firstRowIndex,
+              2,
+              pageV1.getStatistics(),
+              pageV1.getRlEncoding(),
+              pageV1.getDlEncoding(),
+              pageV1.getValueEncoding()));
+        } else {
+          DataPageV2 pageV2 = (DataPageV2) page;
+          pages.add(DataPageV2.uncompressed(
+              pageV2.getRowCount(),
+              pageV2.getNullCount(),
+              pageV2.getValueCount(),
+              firstRowIndex,
+              pageV2.getRepetitionLevels(),
+              pageV2.getDefinitionLevels(),
+              pageV2.getDataEncoding(),
+              pageV2.getData(),
+              pageV2.getStatistics()));
+        }
+      }
+      MemPageReader pageReader = new MemPageReader(
+          pages.stream().mapToLong(DataPage::getValueCount).sum(), pages.iterator(), null);
+      ColumnReader reader = new SynchronizingColumnReader(
+          col,
+          pageReader,
+          new PrimitiveConverter() {},
+          VersionParser.parse(Version.FULL_VERSION),
+          Arrays.stream(rowIndexes).iterator());
+      for (long row : rowIndexes) {
+        for (int value = 0; value < (row == 6 ? 1 : valuesPerRow); ++value) {
+          assertThat(reader.getCurrentRepetitionLevel()).isEqualTo(value == 0 ? 0 : 1);
+          assertThat(reader.getCurrentDefinitionLevel()).isEqualTo(row == 6 ? 0 : 1);
+          if (row != 6) {
+            assertThat(reader.getInteger()).isEqualTo((int) row * 10 + value);
+          }
+          reader.consume();
+        }
+      }
+      assertThat(reader.getCurrentRepetitionLevel()).isEqualTo(0);
+    }
   }
 }

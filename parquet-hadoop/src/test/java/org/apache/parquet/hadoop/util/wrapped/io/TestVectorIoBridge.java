@@ -18,11 +18,9 @@
 
 package org.apache.parquet.hadoop.util.wrapped.io;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
-import static org.junit.Assume.assumeTrue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -31,19 +29,21 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.fs.FSDataOutputStream;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.io.ByteBufferPool;
 import org.apache.hadoop.io.ElasticByteBufferPool;
 import org.apache.parquet.bytes.ByteBufferAllocator;
 import org.apache.parquet.bytes.DirectByteBufferAllocator;
 import org.apache.parquet.io.ParquetFileRange;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 /**
  * Test the vector IO bridge.
@@ -102,10 +102,12 @@ public class TestVectorIoBridge {
 
   public TestVectorIoBridge() {}
 
-  @Before
+  @BeforeEach
   public void setUp() throws IOException {
     // skip the tests if the VectorIoBridge is unavailable
-    assumeTrue("Bridge not available", VectorIoBridge.instance().available());
+    assumeThat(VectorIoBridge.instance().available())
+        .as("Bridge not available")
+        .isTrue();
 
     fileSystem = FileSystem.getLocal(new Configuration());
     testFilePath = fileSystem.makeQualified(vectoredPath);
@@ -116,7 +118,7 @@ public class TestVectorIoBridge {
     initialBytesRead = vectorIOBridge.getBytesRead();
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws IOException {
     if (fileSystem != null) {
       fileSystem.delete(testFilePath, false);
@@ -132,7 +134,9 @@ public class TestVectorIoBridge {
    */
   @Test
   public void testVectorIOBridgeAvailable() throws Throwable {
-    assertTrue("VectorIoBridge not available", VectorIoBridge.bridgeAvailable());
+    assertThat(VectorIoBridge.bridgeAvailable())
+        .as("VectorIoBridge not available")
+        .isTrue();
   }
 
   /**
@@ -197,10 +201,91 @@ public class TestVectorIoBridge {
         completableFutures[i++] = res.getDataReadFuture();
       }
       CompletableFuture<Void> combinedFuture = CompletableFuture.allOf(completableFutures);
-      combinedFuture.get();
+      // Fail fast instead of hanging the test JVM if the filesystem's read handler dies.
+      combinedFuture.get(60, TimeUnit.SECONDS);
 
       validateVectoredReadResult(fileRanges, DATASET);
     }
+  }
+
+  @Test
+  public void testPublishesFuturesAfterPartialSubmissionFailure() throws Exception {
+    List<ParquetFileRange> fileRanges = getSampleNonOverlappingRanges();
+    AtomicInteger allocations = new AtomicInteger();
+    IllegalArgumentException failure = new IllegalArgumentException("second allocation failed");
+    ByteBufferAllocator rejectingAllocator = new ByteBufferAllocator() {
+      @Override
+      public ByteBuffer allocate(int size) {
+        if (allocations.incrementAndGet() == 2) {
+          throw failure;
+        }
+        return allocate.allocate(size);
+      }
+
+      @Override
+      public void release(ByteBuffer buffer) {
+        allocate.release(buffer);
+      }
+
+      @Override
+      public boolean isDirect() {
+        return false;
+      }
+    };
+
+    // RawLocalFileSystem queues the first native read before allocating the second
+    // buffer. Its futures are created before any reads are submitted.
+    try (FSDataInputStream in =
+        ((LocalFileSystem) getFileSystem()).getRawFileSystem().open(testFilePath)) {
+      assertThatThrownBy(() -> vectorIOBridge.readVectoredRanges(in, fileRanges, rejectingAllocator))
+          .isSameAs(failure);
+      assertThat(allocations.get()).isEqualTo(2);
+      assertThat(fileRanges.get(0).getDataReadFuture()).isNotNull();
+      assertThat(fileRanges.get(1).getDataReadFuture()).isNotNull();
+      // This future belongs to a read that was never submitted. Waiting for every
+      // published future after a submission failure would not finish.
+      assertThat(fileRanges.get(1).getDataReadFuture().isDone()).isFalse();
+
+      ByteBuffer buffer = FutureIO.awaitFuture(fileRanges.get(0).getDataReadFuture(), 5, TimeUnit.SECONDS);
+      try {
+        assertDatasetEquals(0, "partially submitted vectored read", buffer, 100, DATASET);
+      } finally {
+        allocate.release(buffer);
+      }
+    }
+  }
+
+  @Test
+  public void testFuturePublicationPreservesSubmissionFailure() {
+    FileRangeBridge rangeBridge = FileRangeBridge.instance();
+    ParquetFileRange failedRange = range(0, 100);
+    RuntimeException publicationFailure = new IllegalStateException("future lookup failed");
+    FileRangeBridge.WrappedFileRange failed = rangeBridge.new WrappedFileRange(new Object()) {
+      @Override
+      public Object getReference() {
+        return failedRange;
+      }
+
+      @Override
+      public CompletableFuture<ByteBuffer> getData() {
+        throw publicationFailure;
+      }
+    };
+    ParquetFileRange pendingRange = range(110, 50);
+    FileRangeBridge.WrappedFileRange pending = rangeBridge.toFileRange(pendingRange);
+    CompletableFuture<ByteBuffer> pendingRead = new CompletableFuture<>();
+    pending.setData(pendingRead);
+    ParquetFileRange unassignedRange = range(200, 50);
+    FileRangeBridge.WrappedFileRange unassigned = rangeBridge.toFileRange(unassignedRange);
+    IOException submissionFailure = new IOException("submission failed");
+
+    VectorIoBridge.publishReadFutures(List.of(failed, pending, unassigned), submissionFailure);
+
+    assertThat(submissionFailure.getSuppressed()).containsExactly(publicationFailure);
+    assertThat(pendingRange.getDataReadFuture()).isSameAs(pendingRead);
+    assertThat(unassignedRange.getDataReadFuture()).isNull();
+    assertThatThrownBy(() -> VectorIoBridge.publishReadFutures(List.of(failed), null))
+        .isSameAs(publicationFailure);
   }
 
   /**
@@ -249,9 +334,9 @@ public class TestVectorIoBridge {
     try (FSDataInputStream in = openTestFile()) {
       final boolean streamDoesNativeVectorIo =
           VectorIoBridge.instance().hasCapability(in, VectorIoBridge.VECTOREDIO_CAPABILITY);
-      assertTrue(
-          "capability " + VectorIoBridge.VECTOREDIO_CAPABILITY + " not supported by " + in,
-          streamDoesNativeVectorIo);
+      assertThat(streamDoesNativeVectorIo)
+          .as("capability " + VectorIoBridge.VECTOREDIO_CAPABILITY + " not supported by " + in)
+          .isTrue();
     }
   }
 
@@ -289,20 +374,21 @@ public class TestVectorIoBridge {
    */
   @Test
   public void testOverlappingRanges() throws Exception {
-    verifyExceptionalVectoredRead(getSampleOverlappingRanges(), IllegalArgumentException.class);
+    verifyExceptionalVectoredRead(
+        getSampleOverlappingRanges(), IllegalArgumentException.class, "Overlapping ranges");
   }
 
   @Test
   public void testSameRanges() throws Exception {
     // Same ranges are special case of overlapping only.
-    verifyExceptionalVectoredRead(getSampleSameRanges(), IllegalArgumentException.class);
+    verifyExceptionalVectoredRead(getSampleSameRanges(), IllegalArgumentException.class, "Overlapping ranges");
   }
   /**
    * A null range is not permitted.
    */
   @Test
   public void testNullRangeList() throws Exception {
-    verifyExceptionalVectoredRead(null, NullPointerException.class);
+    verifyExceptionalVectoredRead(null, NullPointerException.class, "Null input list");
   }
 
   /**
@@ -340,7 +426,7 @@ public class TestVectorIoBridge {
 
   @Test
   public void testNegativeLengthRange() throws Exception {
-    verifyExceptionalVectoredRead(ranges(1, -50), IllegalArgumentException.class);
+    verifyExceptionalVectoredRead(ranges(1, -50), IllegalArgumentException.class, "length is negative");
   }
 
   /**
@@ -349,7 +435,7 @@ public class TestVectorIoBridge {
    */
   @Test
   public void testNegativeOffsetRange() throws Exception {
-    verifyExceptionalVectoredRead(ranges(-1, 50), IllegalArgumentException.class);
+    verifyExceptionalVectoredRead(ranges(-1, 50), IllegalArgumentException.class, "offset is negative");
   }
 
   /**
@@ -366,7 +452,9 @@ public class TestVectorIoBridge {
       in.read(res, 0, 200);
       ByteBuffer buffer = ByteBuffer.wrap(res);
       assertDatasetEquals(0, "normal_read", buffer, 200, DATASET);
-      assertEquals("Vectored read shouldn't change file pointer.", 200, in.getPos());
+      assertThat(in.getPos())
+          .as("Vectored read shouldn't change file pointer.")
+          .isEqualTo(200);
       validateVectoredReadResult(fileRanges, DATASET);
     }
   }
@@ -383,7 +471,9 @@ public class TestVectorIoBridge {
       in.read(res, 0, 200);
       ByteBuffer buffer = ByteBuffer.wrap(res);
       assertDatasetEquals(0, "normal_read", buffer, 200, DATASET);
-      assertEquals("Vectored read shouldn't change file pointer.", 200, in.getPos());
+      assertThat(in.getPos())
+          .as("Vectored read shouldn't change file pointer.")
+          .isEqualTo(200);
       readVectored(in, fileRanges);
 
       validateVectoredReadResult(fileRanges, DATASET);
@@ -413,7 +503,8 @@ public class TestVectorIoBridge {
     verifyExceptionalVectoredRead(
         getSampleNonOverlappingRanges(),
         DirectByteBufferAllocator.getInstance(),
-        UnsupportedOperationException.class);
+        UnsupportedOperationException.class,
+        "Vectored IO not available");
   }
 
   /**
@@ -422,9 +513,9 @@ public class TestVectorIoBridge {
   @Test
   public void testDirectBufferReadReportedAsUnavailable() throws Exception {
     try (FSDataInputStream in = openTestFile()) {
-      assertFalse(
-          "Direct buffer read should not be available",
-          VectorIoBridge.instance().readVectoredAvailable(in, DirectByteBufferAllocator.getInstance()));
+      assertThat(VectorIoBridge.instance().readVectoredAvailable(in, DirectByteBufferAllocator.getInstance()))
+          .as("Direct buffer read should not be available")
+          .isFalse();
     }
   }
 
@@ -456,7 +547,9 @@ public class TestVectorIoBridge {
    */
   private List<ParquetFileRange> ranges(int... args) {
     final int len = args.length;
-    assertEquals("range argument length of " + len + " is not even", 0, (len & 1));
+    assertThat((len & 1))
+        .as("range argument length of " + len + " is not even")
+        .isEqualTo(0);
     List<ParquetFileRange> fileRanges = new ArrayList<>();
     for (int i = 0; i < len; i += 2) {
       fileRanges.add(range(args[i], args[i + 1]));
@@ -502,10 +595,9 @@ public class TestVectorIoBridge {
       final int readOffset, final String operation, final ByteBuffer data, int length, byte[] originalData) {
     for (int i = 0; i < length; i++) {
       int o = readOffset + i;
-      assertEquals(
-          operation + " with read offset " + readOffset + ": data[" + i + "] != DATASET[" + o + "]",
-          originalData[o],
-          data.get());
+      assertThat(data.get())
+          .as(operation + " with read offset " + readOffset + ": data[" + i + "] != DATASET[" + o + "]")
+          .isEqualTo(originalData[o]);
     }
   }
 
@@ -542,18 +634,19 @@ public class TestVectorIoBridge {
   }
 
   /**
-   * Validate that a specific exception is be thrown during a vectored
+   * Validate that a specific exception is thrown during a vectored
    * read operation with specific input ranges.
    *
    * @param fileRanges input file ranges.
    * @param clazz type of exception expected.
+   * @param messageSubstring expected substring of the exception message
    *
    * @throws IOException any IOE raised during the read.
    */
-  protected <T extends Throwable> T verifyExceptionalVectoredRead(List<ParquetFileRange> fileRanges, Class<T> clazz)
+  protected void verifyExceptionalVectoredRead(
+      List<ParquetFileRange> fileRanges, Class<? extends Throwable> clazz, String messageSubstring)
       throws IOException {
-
-    return verifyExceptionalVectoredRead(fileRanges, allocate, clazz);
+    verifyExceptionalVectoredRead(fileRanges, allocate, clazz, messageSubstring);
   }
 
   /**
@@ -564,23 +657,20 @@ public class TestVectorIoBridge {
    * @param fileRanges input file ranges.
    * @param allocator  allocator to use.
    * @param clazz type of exception expected.
+   * @param messageSubstring expected substring of the exception message
    *
    * @throws IOException any IOE raised during the read.
    */
-  private <T extends Throwable> T verifyExceptionalVectoredRead(
-      List<ParquetFileRange> fileRanges, ByteBufferAllocator allocator, Class<T> clazz) throws IOException {
+  protected void verifyExceptionalVectoredRead(
+      List<ParquetFileRange> fileRanges,
+      ByteBufferAllocator allocator,
+      Class<? extends Throwable> clazz,
+      String messageSubstring)
+      throws IOException {
     try (FSDataInputStream in = openTestFile()) {
-      VectorIoBridge.instance().readVectoredRanges(in, fileRanges, allocator);
-      fail("expected error reading " + in);
-      // for the compiler
-      return null;
-    } catch (AssertionError e) {
-      throw e;
-    } catch (Exception e) {
-      if (!clazz.isAssignableFrom(e.getClass())) {
-        throw e;
-      }
-      return (T) e;
+      assertThatThrownBy(() -> VectorIoBridge.instance().readVectoredRanges(in, fileRanges, allocator))
+          .isInstanceOf(clazz)
+          .hasMessageContaining(messageSubstring);
     }
   }
 }

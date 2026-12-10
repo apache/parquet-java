@@ -64,7 +64,6 @@ import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.GlobalMetaData;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.hadoop.util.ConfigurationUtil;
-import org.apache.parquet.hadoop.util.ContextUtil;
 import org.apache.parquet.hadoop.util.HiddenFileFilter;
 import org.apache.parquet.hadoop.util.SerializationUtil;
 import org.apache.parquet.io.ParquetDecodingException;
@@ -173,7 +172,7 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
   public static final boolean HADOOP_VECTORED_IO_DEFAULT = true;
 
   public static void setTaskSideMetaData(Job job, boolean taskSideMetadata) {
-    ContextUtil.getConfiguration(job).setBoolean(TASK_SIDE_METADATA, taskSideMetadata);
+    job.getConfiguration().setBoolean(TASK_SIDE_METADATA, taskSideMetadata);
   }
 
   public static boolean isTaskSideMetaData(Configuration configuration) {
@@ -181,11 +180,11 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
   }
 
   public static void setReadSupportClass(Job job, Class<?> readSupportClass) {
-    ContextUtil.getConfiguration(job).set(READ_SUPPORT_CLASS, readSupportClass.getName());
+    job.getConfiguration().set(READ_SUPPORT_CLASS, readSupportClass.getName());
   }
 
   public static void setUnboundRecordFilter(Job job, Class<? extends UnboundRecordFilter> filterClass) {
-    Configuration conf = ContextUtil.getConfiguration(job);
+    Configuration conf = job.getConfiguration();
     checkArgument(
         getFilterPredicate(conf) == null,
         "You cannot provide an UnboundRecordFilter after providing a FilterPredicate");
@@ -210,8 +209,8 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
       return null;
     }
     try {
-      return (UnboundRecordFilter) clazz.newInstance();
-    } catch (InstantiationException | IllegalAccessException e) {
+      return (UnboundRecordFilter) clazz.getDeclaredConstructor().newInstance();
+    } catch (ReflectiveOperationException e) {
       throw new BadConfigurationException("could not instantiate unbound record filter class", e);
     }
   }
@@ -295,7 +294,7 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
   @Override
   public RecordReader<Void, T> createRecordReader(InputSplit inputSplit, TaskAttemptContext taskAttemptContext)
       throws IOException, InterruptedException {
-    Configuration conf = ContextUtil.getConfiguration(taskAttemptContext);
+    Configuration conf = taskAttemptContext.getConfiguration();
     ReadSupport<T> readSupport = getReadSupport(conf);
     return new ParquetRecordReader<T>(readSupport, getFilter(conf));
   }
@@ -332,15 +331,15 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
   @SuppressWarnings("unchecked")
   static <T> ReadSupport<T> getReadSupportInstance(Class<? extends ReadSupport<T>> readSupportClass) {
     try {
-      return readSupportClass.newInstance();
-    } catch (InstantiationException | IllegalAccessException e) {
+      return readSupportClass.getDeclaredConstructor().newInstance();
+    } catch (ReflectiveOperationException e) {
       throw new BadConfigurationException("could not instantiate read support class", e);
     }
   }
 
   @Override
   protected boolean isSplitable(JobContext context, Path filename) {
-    return ContextUtil.getConfiguration(context).getBoolean(SPLIT_FILES, true);
+    return context.getConfiguration().getBoolean(SPLIT_FILES, true);
   }
 
   /**
@@ -348,7 +347,7 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
    */
   @Override
   public List<InputSplit> getSplits(JobContext jobContext) throws IOException {
-    Configuration configuration = ContextUtil.getConfiguration(jobContext);
+    Configuration configuration = jobContext.getConfiguration();
     List<InputSplit> splits = new ArrayList<InputSplit>();
 
     if (isTaskSideMetaData(configuration)) {
@@ -396,7 +395,7 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
    */
   @Override
   protected List<FileStatus> listStatus(JobContext jobContext) throws IOException {
-    return getAllFileRecursively(super.listStatus(jobContext), ContextUtil.getConfiguration(jobContext));
+    return getAllFileRecursively(super.listStatus(jobContext), jobContext.getConfiguration());
   }
 
   private static List<FileStatus> getAllFileRecursively(List<FileStatus> files, Configuration conf)
@@ -436,7 +435,7 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
     if (statuses.isEmpty()) {
       return Collections.emptyList();
     }
-    Configuration config = ContextUtil.getConfiguration(jobContext);
+    Configuration config = jobContext.getConfiguration();
     // Use LinkedHashMap to preserve the insertion order and ultimately to return the list of
     // footers in the same order as the list of file statuses returned from listStatus()
     Map<FileStatusWrapper, Footer> footersMap = new LinkedHashMap<FileStatusWrapper, Footer>();
@@ -485,13 +484,40 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
 
       if (footer == null) {
         // Footer was originally missing, so get it from the cache again
-        footers.add(footersCache.getCurrentValue(footerEntry.getKey()).getFooter());
-      } else {
-        footers.add(footer);
+        footer = footersCache.getCurrentValue(footerEntry.getKey()).getFooter();
       }
+      footers.add(new FooterWithFileStatus(footer, footerEntry.getKey().status));
     }
 
     return footers;
+  }
+
+  static FileStatus getFileStatus(Footer footer) {
+    return footer instanceof FooterWithFileStatus ? ((FooterWithFileStatus) footer).fileStatus : null;
+  }
+
+  private static List<Footer> withFileStatuses(List<Footer> footers, Collection<FileStatus> statuses) {
+    Map<Path, FileStatus> statusesByPath = new HashMap<Path, FileStatus>(statuses.size());
+    for (FileStatus status : statuses) {
+      statusesByPath.put(status.getPath(), status);
+    }
+
+    List<Footer> footersWithStatuses = new ArrayList<Footer>(footers.size());
+    for (Footer footer : footers) {
+      FileStatus status = statusesByPath.get(footer.getFile());
+      footersWithStatuses.add(status == null ? footer : new FooterWithFileStatus(footer, status));
+    }
+    return footersWithStatuses;
+  }
+
+  /** Carries an already-listed status through split planning without adding it to Footer's public API. */
+  private static final class FooterWithFileStatus extends Footer {
+    private final FileStatus fileStatus;
+
+    private FooterWithFileStatus(Footer footer, FileStatus fileStatus) {
+      super(footer.getFile(), footer.getParquetMetadata());
+      this.fileStatus = fileStatus;
+    }
   }
 
   public List<Footer> getFooters(Configuration configuration, List<FileStatus> statuses) throws IOException {
@@ -509,7 +535,9 @@ public class ParquetInputFormat<T> extends FileInputFormat<Void, T> {
   public List<Footer> getFooters(Configuration configuration, Collection<FileStatus> statuses) throws IOException {
     LOG.debug("reading {} files", statuses.size());
     boolean taskSideMetaData = isTaskSideMetaData(configuration);
-    return ParquetFileReader.readAllFootersInParallelUsingSummaryFiles(configuration, statuses, taskSideMetaData);
+    List<Footer> footers =
+        ParquetFileReader.readAllFootersInParallelUsingSummaryFiles(configuration, statuses, taskSideMetaData);
+    return withFileStatuses(footers, statuses);
   }
 
   /**
@@ -732,8 +760,6 @@ class ClientSideMetadataSplitStrategy {
     for (Footer footer : footers) {
       final Path file = footer.getFile();
       LOG.debug("{}", file);
-      FileSystem fs = file.getFileSystem(configuration);
-      FileStatus fileStatus = fs.getFileStatus(file);
       ParquetMetadata parquetMetaData = footer.getParquetMetadata();
       List<BlockMetaData> blocks = parquetMetaData.getBlocks();
 
@@ -748,6 +774,11 @@ class ClientSideMetadataSplitStrategy {
         continue;
       }
 
+      FileSystem fs = file.getFileSystem(configuration);
+      FileStatus fileStatus = ParquetInputFormat.getFileStatus(footer);
+      if (fileStatus == null) {
+        fileStatus = fs.getFileStatus(file);
+      }
       BlockLocation[] fileBlockLocations = fs.getFileBlockLocations(fileStatus, 0, fileStatus.getLen());
       splits.addAll(generateSplits(
           filteredBlocks,

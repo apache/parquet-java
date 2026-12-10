@@ -21,7 +21,7 @@
     <groupId>org.apache.parquet</groupId>
     <artifactId>parquet</artifactId>
     <relativePath>../pom.xml</relativePath>
-    <version>1.18.0-SNAPSHOT</version>
+    <version>1.19.0-SNAPSHOT</version>
   </parent>
 
   <modelVersion>4.0.0</modelVersion>
@@ -141,7 +141,7 @@
            If that deprecated class is removed, so can this dependency -->
       <groupId>com.google.re2j</groupId>
       <artifactId>re2j</artifactId>
-      <version>1.8</version>
+      <version>1.9</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>

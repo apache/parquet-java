@@ -31,6 +31,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -47,6 +48,9 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.parquet.CorruptStatistics;
 import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.Preconditions;
+import org.apache.parquet.VersionParser.ParsedVersion;
+import org.apache.parquet.VersionParser.VersionParseException;
+import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.EncodingStats;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.statistics.BinaryStatistics;
@@ -86,6 +90,8 @@ import org.apache.parquet.format.FileMetaData;
 import org.apache.parquet.format.GeographyType;
 import org.apache.parquet.format.GeometryType;
 import org.apache.parquet.format.GeospatialStatistics;
+import org.apache.parquet.format.IEEE754TotalOrder;
+import org.apache.parquet.format.Int96TimestampOrder;
 import org.apache.parquet.format.IntType;
 import org.apache.parquet.format.KeyValue;
 import org.apache.parquet.format.LogicalType;
@@ -143,6 +149,8 @@ import org.slf4j.LoggerFactory;
 public class ParquetMetadataConverter {
 
   private static final TypeDefinedOrder TYPE_DEFINED_ORDER = new TypeDefinedOrder();
+  private static final IEEE754TotalOrder IEEE_754_TOTAL_ORDER = new IEEE754TotalOrder();
+  private static final Int96TimestampOrder INT96_TIMESTAMP_ORDER = new Int96TimestampOrder();
   public static final MetadataFilter NO_FILTER = new NoFilter();
   public static final MetadataFilter SKIP_ROW_GROUPS = new SkipMetadataFilter();
   public static final long MAX_STATS_SIZE = 4096; // limit stats to 4k
@@ -278,11 +286,26 @@ public class ParquetMetadataConverter {
 
   private List<ColumnOrder> getColumnOrders(MessageType schema) {
     List<ColumnOrder> columnOrders = new ArrayList<>();
-    // Currently, only TypeDefinedOrder is supported, so we create a column order for each columns with
-    // TypeDefinedOrder even if some types (e.g. INT96) have undefined column orders.
-    for (int i = 0, n = schema.getPaths().size(); i < n; ++i) {
+    for (ColumnDescriptor column : schema.getColumns()) {
       ColumnOrder columnOrder = new ColumnOrder();
-      columnOrder.setTYPE_ORDER(TYPE_DEFINED_ORDER);
+      switch (column.getPrimitiveType().columnOrder().getColumnOrderName()) {
+        case TYPE_DEFINED_ORDER:
+          columnOrder.setTYPE_ORDER(TYPE_DEFINED_ORDER);
+          break;
+        case IEEE_754_TOTAL_ORDER:
+          columnOrder.setIEEE_754_TOTAL_ORDER(IEEE_754_TOTAL_ORDER);
+          break;
+        case INT96_TIMESTAMP_ORDER:
+          columnOrder.setINT96_TIMESTAMP_ORDER(INT96_TIMESTAMP_ORDER);
+          break;
+        case UNDEFINED:
+          // Use TypeDefinedOrder if some types (e.g. INT96) have undefined column orders.
+          columnOrder.setTYPE_ORDER(TYPE_DEFINED_ORDER);
+          break;
+        default:
+          throw new IllegalArgumentException(
+              "Unknown column order: " + column.getPrimitiveType().columnOrder());
+      }
       columnOrders.add(columnOrder);
     }
     return columnOrders;
@@ -303,7 +326,14 @@ public class ParquetMetadataConverter {
         element.setRepetition_type(toParquetRepetition(primitiveType.getRepetition()));
         element.setType(getType(primitiveType.getPrimitiveTypeName()));
         if (primitiveType.getLogicalTypeAnnotation() != null) {
-          element.setConverted_type(convertToConvertedType(primitiveType.getLogicalTypeAnnotation()));
+          // The TimestampType logical type may have a converted type, but only for the INT64
+          // physical type.
+          boolean suppressConvertedType = primitiveType.getLogicalTypeAnnotation()
+                  instanceof LogicalTypeAnnotation.TimestampLogicalTypeAnnotation
+              && primitiveType.getPrimitiveTypeName() != PrimitiveTypeName.INT64;
+          if (!suppressConvertedType) {
+            element.setConverted_type(convertToConvertedType(primitiveType.getLogicalTypeAnnotation()));
+          }
           element.setLogicalType(convertToLogicalType(primitiveType.getLogicalTypeAnnotation()));
         }
         if (primitiveType.getDecimalMetadata() != null) {
@@ -361,16 +391,12 @@ public class ParquetMetadataConverter {
   }
 
   static org.apache.parquet.format.TimeUnit convertUnit(LogicalTypeAnnotation.TimeUnit unit) {
-    switch (unit) {
-      case MICROS:
-        return org.apache.parquet.format.TimeUnit.MICROS(new MicroSeconds());
-      case MILLIS:
-        return org.apache.parquet.format.TimeUnit.MILLIS(new MilliSeconds());
-      case NANOS:
-        return TimeUnit.NANOS(new NanoSeconds());
-      default:
-        throw new RuntimeException("Unknown time unit " + unit);
-    }
+    return switch (unit) {
+      case MICROS -> org.apache.parquet.format.TimeUnit.MICROS(new MicroSeconds());
+      case MILLIS -> org.apache.parquet.format.TimeUnit.MILLIS(new MilliSeconds());
+      case NANOS -> TimeUnit.NANOS(new NanoSeconds());
+      default -> throw new RuntimeException("Unknown time unit " + unit);
+    };
   }
 
   private static class ConvertedTypeConverterVisitor
@@ -407,48 +433,36 @@ public class ParquetMetadataConverter {
 
     @Override
     public Optional<ConvertedType> visit(LogicalTypeAnnotation.TimeLogicalTypeAnnotation timeLogicalType) {
-      switch (timeLogicalType.getUnit()) {
-        case MILLIS:
-          return of(ConvertedType.TIME_MILLIS);
-        case MICROS:
-          return of(ConvertedType.TIME_MICROS);
-        case NANOS:
-          return empty();
-        default:
-          throw new RuntimeException("Unknown converted type for " + timeLogicalType.toOriginalType());
-      }
+      return switch (timeLogicalType.getUnit()) {
+        case MILLIS -> of(ConvertedType.TIME_MILLIS);
+        case MICROS -> of(ConvertedType.TIME_MICROS);
+        case NANOS -> empty();
+        default -> throw new RuntimeException("Unknown converted type for " + timeLogicalType.toOriginalType());
+      };
     }
 
     @Override
     public Optional<ConvertedType> visit(
         LogicalTypeAnnotation.TimestampLogicalTypeAnnotation timestampLogicalType) {
-      switch (timestampLogicalType.getUnit()) {
-        case MICROS:
-          return of(ConvertedType.TIMESTAMP_MICROS);
-        case MILLIS:
-          return of(ConvertedType.TIMESTAMP_MILLIS);
-        case NANOS:
-          return empty();
-        default:
+      return switch (timestampLogicalType.getUnit()) {
+        case MICROS -> of(ConvertedType.TIMESTAMP_MICROS);
+        case MILLIS -> of(ConvertedType.TIMESTAMP_MILLIS);
+        case NANOS -> empty();
+        default ->
           throw new RuntimeException("Unknown converted type for " + timestampLogicalType.toOriginalType());
-      }
+      };
     }
 
     @Override
     public Optional<ConvertedType> visit(LogicalTypeAnnotation.IntLogicalTypeAnnotation intLogicalType) {
       boolean signed = intLogicalType.isSigned();
-      switch (intLogicalType.getBitWidth()) {
-        case 8:
-          return of(signed ? ConvertedType.INT_8 : ConvertedType.UINT_8);
-        case 16:
-          return of(signed ? ConvertedType.INT_16 : ConvertedType.UINT_16);
-        case 32:
-          return of(signed ? ConvertedType.INT_32 : ConvertedType.UINT_32);
-        case 64:
-          return of(signed ? ConvertedType.INT_64 : ConvertedType.UINT_64);
-        default:
-          throw new RuntimeException("Unknown original type " + intLogicalType.toOriginalType());
-      }
+      return switch (intLogicalType.getBitWidth()) {
+        case 8 -> of(signed ? ConvertedType.INT_8 : ConvertedType.UINT_8);
+        case 16 -> of(signed ? ConvertedType.INT_16 : ConvertedType.UINT_16);
+        case 32 -> of(signed ? ConvertedType.INT_32 : ConvertedType.UINT_32);
+        case 64 -> of(signed ? ConvertedType.INT_64 : ConvertedType.UINT_64);
+        default -> throw new RuntimeException("Unknown original type " + intLogicalType.toOriginalType());
+      };
     }
 
     @Override
@@ -575,6 +589,11 @@ public class ParquetMetadataConverter {
       }
       geographyType.setAlgorithm(fromParquetEdgeInterpolationAlgorithm(geographyLogicalType.getAlgorithm()));
       return of(LogicalType.GEOGRAPHY(geographyType));
+    }
+
+    @Override
+    public Optional<LogicalType> visit(LogicalTypeAnnotation.FileLogicalTypeAnnotation fileLogicalType) {
+      return of(LogicalTypes.FILE);
     }
   }
 
@@ -763,7 +782,7 @@ public class ParquetMetadataConverter {
       switch (stat.getPage_type()) {
         case DATA_PAGE_V2:
           builder.withV2Pages();
-          // falls through
+        // falls through
         case DATA_PAGE:
           builder.addDataEncoding(getEncoding(stat.getEncoding()), stat.getCount());
           break;
@@ -806,6 +825,9 @@ public class ParquetMetadataConverter {
     // value has been truncated and is a lower bound and not in the page.
     if (!stats.isEmpty() && withinLimit(stats, truncateLength)) {
       formatStats.setNull_count(stats.getNumNulls());
+      if (stats.isNanCountSet()) {
+        formatStats.setNan_count(stats.getNanCount());
+      }
       if (stats.hasNonNullValue()) {
         byte[] min;
         byte[] max;
@@ -891,7 +913,11 @@ public class ParquetMetadataConverter {
   }
 
   private static boolean isMinMaxStatsSupported(PrimitiveType type) {
-    return type.columnOrder().getColumnOrderName() == ColumnOrderName.TYPE_DEFINED_ORDER;
+    return switch (type.columnOrder().getColumnOrderName()) {
+      case TYPE_DEFINED_ORDER, IEEE_754_TOTAL_ORDER, INT96_TIMESTAMP_ORDER -> true;
+      case UNDEFINED -> false;
+      default -> throw new IllegalArgumentException("Unknown column order: " + type.columnOrder());
+    };
   }
 
   /**
@@ -926,7 +952,16 @@ public class ParquetMetadataConverter {
   // Visible for testing
   static org.apache.parquet.column.statistics.Statistics fromParquetStatisticsInternal(
       String createdBy, Statistics formatStats, PrimitiveType type, SortOrder typeSortOrder) {
-    // create stats object based on the column type
+    return fromParquetStatisticsInternal(null, createdBy, formatStats, type, typeSortOrder);
+  }
+
+  // Visible for testing
+  static org.apache.parquet.column.statistics.Statistics fromParquetStatisticsInternal(
+      ParsedVersion writerVersion,
+      String createdBy,
+      Statistics formatStats,
+      PrimitiveType type,
+      SortOrder typeSortOrder) {
     org.apache.parquet.column.statistics.Statistics.Builder statsBuilder =
         org.apache.parquet.column.statistics.Statistics.getBuilderForReading(type);
 
@@ -948,8 +983,11 @@ public class ParquetMetadataConverter {
         // valid with the type's sort order. In previous releases, all stats were
         // aggregated using a signed byte-wise ordering, which isn't valid for all the
         // types (e.g. strings, decimals etc.).
-        if (!CorruptStatistics.shouldIgnoreStatistics(createdBy, type.getPrimitiveTypeName())
-            && (sortOrdersMatch || maxEqualsMin)) {
+        boolean shouldIgnoreStatistics = writerVersion == null
+            ? CorruptStatistics.shouldIgnoreStatistics(createdBy, type.getPrimitiveTypeName())
+            : CorruptStatistics.shouldIgnoreStatistics(
+                writerVersion, createdBy, type.getPrimitiveTypeName());
+        if (!shouldIgnoreStatistics && (sortOrdersMatch || maxEqualsMin)) {
           if (isSet) {
             statsBuilder.withMin(formatStats.min.array());
             statsBuilder.withMax(formatStats.max.array());
@@ -960,6 +998,9 @@ public class ParquetMetadataConverter {
       if (formatStats.isSetNull_count()) {
         statsBuilder.withNumNulls(formatStats.null_count);
       }
+      if (formatStats.isSetNan_count()) {
+        statsBuilder.withNanCount(formatStats.getNan_count());
+      }
     }
     return statsBuilder.build();
   }
@@ -967,7 +1008,13 @@ public class ParquetMetadataConverter {
   public org.apache.parquet.column.statistics.Statistics fromParquetStatistics(
       String createdBy, Statistics statistics, PrimitiveType type) {
     SortOrder expectedOrder = overrideSortOrderToSigned(type) ? SortOrder.SIGNED : sortOrder(type);
-    return fromParquetStatisticsInternal(createdBy, statistics, type, expectedOrder);
+    return fromParquetStatisticsInternal(null, createdBy, statistics, type, expectedOrder);
+  }
+
+  public org.apache.parquet.column.statistics.Statistics fromParquetStatistics(
+      ParsedVersion writerVersion, String createdBy, Statistics statistics, PrimitiveType type) {
+    SortOrder expectedOrder = overrideSortOrderToSigned(type) ? SortOrder.SIGNED : sortOrder(type);
+    return fromParquetStatisticsInternal(writerVersion, createdBy, statistics, type, expectedOrder);
   }
 
   GeospatialStatistics toParquetGeospatialStatistics(
@@ -1086,18 +1133,11 @@ public class ParquetMetadataConverter {
    * @return the default sort order used when the logical type is not known
    */
   private static SortOrder defaultSortOrder(PrimitiveTypeName primitive) {
-    switch (primitive) {
-      case BOOLEAN:
-      case INT32:
-      case INT64:
-      case FLOAT:
-      case DOUBLE:
-        return SortOrder.SIGNED;
-      case BINARY:
-      case FIXED_LEN_BYTE_ARRAY:
-        return SortOrder.UNSIGNED;
-    }
-    return SortOrder.UNKNOWN;
+    return switch (primitive) {
+      case BOOLEAN, INT32, INT64, FLOAT, DOUBLE -> SortOrder.SIGNED;
+      case BINARY, FIXED_LEN_BYTE_ARRAY -> SortOrder.UNSIGNED;
+      default -> SortOrder.UNKNOWN;
+    };
   }
 
   /**
@@ -1217,167 +1257,127 @@ public class ParquetMetadataConverter {
   }
 
   public PrimitiveTypeName getPrimitive(Type type) {
-    switch (type) {
-      case BYTE_ARRAY: // TODO: rename BINARY and remove this switch
-        return PrimitiveTypeName.BINARY;
-      case INT64:
-        return PrimitiveTypeName.INT64;
-      case INT32:
-        return PrimitiveTypeName.INT32;
-      case BOOLEAN:
-        return PrimitiveTypeName.BOOLEAN;
-      case FLOAT:
-        return PrimitiveTypeName.FLOAT;
-      case DOUBLE:
-        return PrimitiveTypeName.DOUBLE;
-      case INT96:
-        return PrimitiveTypeName.INT96;
-      case FIXED_LEN_BYTE_ARRAY:
-        return PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY;
-      default:
-        throw new RuntimeException("Unknown type " + type);
-    }
+    return switch (type) {
+      case BYTE_ARRAY -> PrimitiveTypeName.BINARY; // TODO: rename BINARY and remove this switch
+      case INT64 -> PrimitiveTypeName.INT64;
+      case INT32 -> PrimitiveTypeName.INT32;
+      case BOOLEAN -> PrimitiveTypeName.BOOLEAN;
+      case FLOAT -> PrimitiveTypeName.FLOAT;
+      case DOUBLE -> PrimitiveTypeName.DOUBLE;
+      case INT96 -> PrimitiveTypeName.INT96;
+      case FIXED_LEN_BYTE_ARRAY -> PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY;
+      default -> throw new RuntimeException("Unknown type " + type);
+    };
   }
 
   // Visible for testing
   Type getType(PrimitiveTypeName type) {
-    switch (type) {
-      case INT64:
-        return Type.INT64;
-      case INT32:
-        return Type.INT32;
-      case BOOLEAN:
-        return Type.BOOLEAN;
-      case BINARY:
-        return Type.BYTE_ARRAY;
-      case FLOAT:
-        return Type.FLOAT;
-      case DOUBLE:
-        return Type.DOUBLE;
-      case INT96:
-        return Type.INT96;
-      case FIXED_LEN_BYTE_ARRAY:
-        return Type.FIXED_LEN_BYTE_ARRAY;
-      default:
-        throw new RuntimeException("Unknown primitive type " + type);
-    }
+    return switch (type) {
+      case INT64 -> Type.INT64;
+      case INT32 -> Type.INT32;
+      case BOOLEAN -> Type.BOOLEAN;
+      case BINARY -> Type.BYTE_ARRAY;
+      case FLOAT -> Type.FLOAT;
+      case DOUBLE -> Type.DOUBLE;
+      case INT96 -> Type.INT96;
+      case FIXED_LEN_BYTE_ARRAY -> Type.FIXED_LEN_BYTE_ARRAY;
+      default -> throw new RuntimeException("Unknown primitive type " + type);
+    };
   }
 
   // Visible for testing
   LogicalTypeAnnotation getLogicalTypeAnnotation(ConvertedType type, SchemaElement schemaElement) {
-    switch (type) {
-      case UTF8:
-        return LogicalTypeAnnotation.stringType();
-      case MAP:
-        return LogicalTypeAnnotation.mapType();
-      case MAP_KEY_VALUE:
-        return LogicalTypeAnnotation.MapKeyValueTypeAnnotation.getInstance();
-      case LIST:
-        return LogicalTypeAnnotation.listType();
-      case ENUM:
-        return LogicalTypeAnnotation.enumType();
-      case DECIMAL:
+    return switch (type) {
+      case UTF8 -> LogicalTypeAnnotation.stringType();
+      case MAP -> LogicalTypeAnnotation.mapType();
+      case MAP_KEY_VALUE -> LogicalTypeAnnotation.MapKeyValueTypeAnnotation.getInstance();
+      case LIST -> LogicalTypeAnnotation.listType();
+      case ENUM -> LogicalTypeAnnotation.enumType();
+      case DECIMAL -> {
         int scale = (schemaElement == null ? 0 : schemaElement.scale);
         int precision = (schemaElement == null ? 0 : schemaElement.precision);
-        return LogicalTypeAnnotation.decimalType(scale, precision);
-      case DATE:
-        return LogicalTypeAnnotation.dateType();
-      case TIME_MILLIS:
-        return LogicalTypeAnnotation.timeType(true, LogicalTypeAnnotation.TimeUnit.MILLIS);
-      case TIME_MICROS:
-        return LogicalTypeAnnotation.timeType(true, LogicalTypeAnnotation.TimeUnit.MICROS);
-      case TIMESTAMP_MILLIS:
-        return LogicalTypeAnnotation.timestampType(true, LogicalTypeAnnotation.TimeUnit.MILLIS);
-      case TIMESTAMP_MICROS:
-        return LogicalTypeAnnotation.timestampType(true, LogicalTypeAnnotation.TimeUnit.MICROS);
-      case INTERVAL:
-        return LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance();
-      case INT_8:
-        return LogicalTypeAnnotation.intType(8, true);
-      case INT_16:
-        return LogicalTypeAnnotation.intType(16, true);
-      case INT_32:
-        return LogicalTypeAnnotation.intType(32, true);
-      case INT_64:
-        return LogicalTypeAnnotation.intType(64, true);
-      case UINT_8:
-        return LogicalTypeAnnotation.intType(8, false);
-      case UINT_16:
-        return LogicalTypeAnnotation.intType(16, false);
-      case UINT_32:
-        return LogicalTypeAnnotation.intType(32, false);
-      case UINT_64:
-        return LogicalTypeAnnotation.intType(64, false);
-      case JSON:
-        return LogicalTypeAnnotation.jsonType();
-      case BSON:
-        return LogicalTypeAnnotation.bsonType();
-      default:
+        yield LogicalTypeAnnotation.decimalType(scale, precision);
+      }
+      case DATE -> LogicalTypeAnnotation.dateType();
+      case TIME_MILLIS -> LogicalTypeAnnotation.timeType(true, LogicalTypeAnnotation.TimeUnit.MILLIS);
+      case TIME_MICROS -> LogicalTypeAnnotation.timeType(true, LogicalTypeAnnotation.TimeUnit.MICROS);
+      case TIMESTAMP_MILLIS -> LogicalTypeAnnotation.timestampType(true, LogicalTypeAnnotation.TimeUnit.MILLIS);
+      case TIMESTAMP_MICROS -> LogicalTypeAnnotation.timestampType(true, LogicalTypeAnnotation.TimeUnit.MICROS);
+      case INTERVAL -> LogicalTypeAnnotation.IntervalLogicalTypeAnnotation.getInstance();
+      case INT_8 -> LogicalTypeAnnotation.intType(8, true);
+      case INT_16 -> LogicalTypeAnnotation.intType(16, true);
+      case INT_32 -> LogicalTypeAnnotation.intType(32, true);
+      case INT_64 -> LogicalTypeAnnotation.intType(64, true);
+      case UINT_8 -> LogicalTypeAnnotation.intType(8, false);
+      case UINT_16 -> LogicalTypeAnnotation.intType(16, false);
+      case UINT_32 -> LogicalTypeAnnotation.intType(32, false);
+      case UINT_64 -> LogicalTypeAnnotation.intType(64, false);
+      case JSON -> LogicalTypeAnnotation.jsonType();
+      case BSON -> LogicalTypeAnnotation.bsonType();
+      default ->
         throw new RuntimeException(
             "Can't convert converted type to logical type, unknown converted type " + type);
-    }
+    };
   }
 
   LogicalTypeAnnotation getLogicalTypeAnnotation(LogicalType type) {
-    switch (type.getSetField()) {
-      case MAP:
-        return LogicalTypeAnnotation.mapType();
-      case BSON:
-        return LogicalTypeAnnotation.bsonType();
-      case DATE:
-        return LogicalTypeAnnotation.dateType();
-      case ENUM:
-        return LogicalTypeAnnotation.enumType();
-      case JSON:
-        return LogicalTypeAnnotation.jsonType();
-      case LIST:
-        return LogicalTypeAnnotation.listType();
-      case TIME:
-        TimeType time = type.getTIME();
-        return LogicalTypeAnnotation.timeType(time.isAdjustedToUTC, convertTimeUnit(time.unit));
-      case STRING:
-        return LogicalTypeAnnotation.stringType();
-      case DECIMAL:
-        DecimalType decimal = type.getDECIMAL();
-        return LogicalTypeAnnotation.decimalType(decimal.scale, decimal.precision);
-      case INTEGER:
-        IntType integer = type.getINTEGER();
-        return LogicalTypeAnnotation.intType(integer.bitWidth, integer.isSigned);
-      case UNKNOWN:
-        return LogicalTypeAnnotation.unknownType();
-      case TIMESTAMP:
-        TimestampType timestamp = type.getTIMESTAMP();
-        return LogicalTypeAnnotation.timestampType(timestamp.isAdjustedToUTC, convertTimeUnit(timestamp.unit));
-      case UUID:
-        return LogicalTypeAnnotation.uuidType();
-      case FLOAT16:
-        return LogicalTypeAnnotation.float16Type();
-      case GEOMETRY:
-        GeometryType geometry = type.getGEOMETRY();
-        return LogicalTypeAnnotation.geometryType(geometry.getCrs());
-      case GEOGRAPHY:
-        GeographyType geography = type.getGEOGRAPHY();
-        return LogicalTypeAnnotation.geographyType(
-            geography.getCrs(), toParquetEdgeInterpolationAlgorithm(geography.getAlgorithm()));
-      case VARIANT:
-        VariantType variant = type.getVARIANT();
-        return LogicalTypeAnnotation.variantType(variant.getSpecification_version());
-      default:
-        throw new RuntimeException("Unknown logical type " + type);
+    LogicalType._Fields setField = type.getSetField();
+    if (setField == null) {
+      // Ignore unknown logical types to preserve the physical type.
+      return null;
     }
+    return switch (setField) {
+      case MAP -> LogicalTypeAnnotation.mapType();
+      case BSON -> LogicalTypeAnnotation.bsonType();
+      case DATE -> LogicalTypeAnnotation.dateType();
+      case ENUM -> LogicalTypeAnnotation.enumType();
+      case JSON -> LogicalTypeAnnotation.jsonType();
+      case LIST -> LogicalTypeAnnotation.listType();
+      case TIME -> {
+        TimeType time = type.getTIME();
+        yield LogicalTypeAnnotation.timeType(time.isAdjustedToUTC, convertTimeUnit(time.unit));
+      }
+      case STRING -> LogicalTypeAnnotation.stringType();
+      case DECIMAL -> {
+        DecimalType decimal = type.getDECIMAL();
+        yield LogicalTypeAnnotation.decimalType(decimal.scale, decimal.precision);
+      }
+      case INTEGER -> {
+        IntType integer = type.getINTEGER();
+        yield LogicalTypeAnnotation.intType(integer.bitWidth, integer.isSigned);
+      }
+      case UNKNOWN -> LogicalTypeAnnotation.unknownType();
+      case TIMESTAMP -> {
+        TimestampType timestamp = type.getTIMESTAMP();
+        yield LogicalTypeAnnotation.timestampType(timestamp.isAdjustedToUTC, convertTimeUnit(timestamp.unit));
+      }
+      case UUID -> LogicalTypeAnnotation.uuidType();
+      case FLOAT16 -> LogicalTypeAnnotation.float16Type();
+      case GEOMETRY -> {
+        GeometryType geometry = type.getGEOMETRY();
+        yield LogicalTypeAnnotation.geometryType(geometry.getCrs());
+      }
+      case GEOGRAPHY -> {
+        GeographyType geography = type.getGEOGRAPHY();
+        yield LogicalTypeAnnotation.geographyType(
+            geography.getCrs(), toParquetEdgeInterpolationAlgorithm(geography.getAlgorithm()));
+      }
+      case VARIANT -> {
+        VariantType variant = type.getVARIANT();
+        yield LogicalTypeAnnotation.variantType(variant.getSpecification_version());
+      }
+      case FILE -> LogicalTypeAnnotation.fileType();
+      default -> throw new RuntimeException("Unknown logical type " + type);
+    };
   }
 
   private LogicalTypeAnnotation.TimeUnit convertTimeUnit(TimeUnit unit) {
-    switch (unit.getSetField()) {
-      case MICROS:
-        return LogicalTypeAnnotation.TimeUnit.MICROS;
-      case MILLIS:
-        return LogicalTypeAnnotation.TimeUnit.MILLIS;
-      case NANOS:
-        return LogicalTypeAnnotation.TimeUnit.NANOS;
-      default:
-        throw new RuntimeException("Unknown time unit " + unit);
-    }
+    return switch (unit.getSetField()) {
+      case MICROS -> LogicalTypeAnnotation.TimeUnit.MICROS;
+      case MILLIS -> LogicalTypeAnnotation.TimeUnit.MILLIS;
+      case NANOS -> LogicalTypeAnnotation.TimeUnit.NANOS;
+      default -> throw new RuntimeException("Unknown time unit " + unit);
+    };
   }
 
   private static void addKeyValue(FileMetaData fileMetaData, String key, String value) {
@@ -1659,7 +1659,9 @@ public class ParquetMetadataConverter {
         calculatedTag,
         0,
         AesCipher.GCM_TAG_LENGTH);
-    if (!Arrays.equals(gcmTag, calculatedTag)) {
+    // Use a constant-time comparison for the authentication tag to avoid leaking
+    // timing information about the correct value (CWE-208).
+    if (!MessageDigest.isEqual(gcmTag, calculatedTag)) {
       throw new TagVerificationException("Signature mismatch in plaintext footer");
     }
   }
@@ -1794,13 +1796,22 @@ public class ParquetMetadataConverter {
 
   public ColumnChunkMetaData buildColumnChunkMetaData(
       ColumnMetaData metaData, ColumnPath columnPath, PrimitiveType type, String createdBy) {
+    return buildColumnChunkMetaData(metaData, columnPath, type, null, createdBy);
+  }
+
+  public ColumnChunkMetaData buildColumnChunkMetaData(
+      ColumnMetaData metaData,
+      ColumnPath columnPath,
+      PrimitiveType type,
+      ParsedVersion writerVersion,
+      String createdBy) {
     return ColumnChunkMetaData.get(
         columnPath,
         type,
         fromFormatCodec(metaData.codec),
         convertEncodingStats(metaData.getEncoding_stats()),
         fromFormatEncodings(metaData.encodings),
-        fromParquetStatistics(createdBy, metaData.statistics, type),
+        fromParquetStatistics(writerVersion, createdBy, metaData.statistics, type),
         metaData.data_page_offset,
         metaData.dictionary_page_offset,
         metaData.num_values,
@@ -1827,6 +1838,15 @@ public class ParquetMetadataConverter {
       Map<RowGroup, Long> rowGroupToRowIndexOffsetMap)
       throws IOException {
     MessageType messageType = fromParquetSchema(parquetMetadata.getSchema(), parquetMetadata.getColumn_orders());
+    org.apache.parquet.hadoop.metadata.FileMetaData fileMetaData =
+        buildFileMetaData(parquetMetadata, messageType, encryptedFooter, fileDecryptor);
+    String createdBy = fileMetaData.getCreatedBy();
+    ParsedVersion writerVersion = null;
+    try {
+      writerVersion = fileMetaData.getWriterVersion();
+    } catch (VersionParseException e) {
+      // Fall back to String-based path which logs the parse error with full context
+    }
     List<BlockMetaData> blocks = new ArrayList<BlockMetaData>();
     List<RowGroup> row_groups = parquetMetadata.getRow_groups();
 
@@ -1903,13 +1923,11 @@ public class ParquetMetadataConverter {
             }
           }
 
-          String createdBy = parquetMetadata.getCreated_by();
           if (!lazyMetadataDecryption) { // full column metadata (with stats) is available
-            column = buildColumnChunkMetaData(
-                metaData,
-                columnPath,
-                messageType.getType(columnPath.toArray()).asPrimitiveType(),
-                createdBy);
+            PrimitiveType primitiveType =
+                messageType.getType(columnPath.toArray()).asPrimitiveType();
+            column =
+                buildColumnChunkMetaData(metaData, columnPath, primitiveType, writerVersion, createdBy);
             column.setRowGroupOrdinal(rowGroup.getOrdinal());
             if (metaData.isSetBloom_filter_offset()) {
               column.setBloomFilterOffset(metaData.getBloom_filter_offset());
@@ -1948,6 +1966,15 @@ public class ParquetMetadataConverter {
         blocks.add(blockMetaData);
       }
     }
+    return new ParquetMetadata(fileMetaData, blocks);
+  }
+
+  private static org.apache.parquet.hadoop.metadata.FileMetaData buildFileMetaData(
+      FileMetaData parquetMetadata,
+      MessageType messageType,
+      boolean encryptedFooter,
+      InternalFileDecryptor fileDecryptor) {
+    String createdBy = parquetMetadata.getCreated_by();
     Map<String, String> keyValueMetaData = new HashMap<String, String>();
     List<KeyValue> key_value_metadata = parquetMetadata.getKey_value_metadata();
     if (key_value_metadata != null) {
@@ -1963,10 +1990,8 @@ public class ParquetMetadataConverter {
     } else {
       encryptionType = EncryptionType.UNENCRYPTED;
     }
-    return new ParquetMetadata(
-        new org.apache.parquet.hadoop.metadata.FileMetaData(
-            messageType, keyValueMetaData, parquetMetadata.getCreated_by(), encryptionType, fileDecryptor),
-        blocks);
+    return new org.apache.parquet.hadoop.metadata.FileMetaData(
+        messageType, keyValueMetaData, createdBy, encryptionType, fileDecryptor);
   }
 
   private static IndexReference toColumnIndexReference(ColumnChunk columnChunk) {
@@ -1996,7 +2021,8 @@ public class ParquetMetadataConverter {
     if (root.isSetField_id()) {
       builder.id(root.field_id);
     }
-    buildChildren(builder, iterator, root.getNum_children(), columnOrders, 0);
+    Iterator<ColumnOrder> columnOrderIterator = columnOrders == null ? null : columnOrders.iterator();
+    buildChildren(builder, iterator, root.getNum_children(), columnOrderIterator);
     return builder.named(root.name);
   }
 
@@ -2004,8 +2030,7 @@ public class ParquetMetadataConverter {
       Types.GroupBuilder builder,
       Iterator<SchemaElement> schema,
       int childrenCount,
-      List<ColumnOrder> columnOrders,
-      int columnCount) {
+      Iterator<ColumnOrder> columnOrders) {
     for (int i = 0; i < childrenCount; i++) {
       SchemaElement schemaElement = schema.next();
 
@@ -2024,8 +2049,7 @@ public class ParquetMetadataConverter {
           primitiveBuilder.scale(schemaElement.scale);
         }
         if (columnOrders != null) {
-          org.apache.parquet.schema.ColumnOrder columnOrder =
-              fromParquetColumnOrder(columnOrders.get(columnCount));
+          org.apache.parquet.schema.ColumnOrder columnOrder = fromParquetColumnOrder(columnOrders.next());
           // As per parquet format 2.4.0 no UNDEFINED order is supported. So, set undefined column order for
           // the types
           // where ordering is not supported.
@@ -2034,21 +2058,38 @@ public class ParquetMetadataConverter {
                   || schemaElement.converted_type == ConvertedType.INTERVAL)) {
             columnOrder = org.apache.parquet.schema.ColumnOrder.undefined();
           }
+          // INT96_TIMESTAMP_ORDER is only valid for INT96 columns, ignore it anywhere else.
+          if (columnOrder.getColumnOrderName() == ColumnOrderName.INT96_TIMESTAMP_ORDER
+              && schemaElement.type != Type.INT96) {
+            columnOrder = org.apache.parquet.schema.ColumnOrder.undefined();
+          }
           primitiveBuilder.columnOrder(columnOrder);
+        } else if (schemaElement.type == Type.FLOAT
+            || schemaElement.type == Type.DOUBLE
+            || (schemaElement.isSetLogicalType() && schemaElement.logicalType.isSetFLOAT16())) {
+          // A footer without column orders predates IEEE_754_TOTAL_ORDER, so a floating-point column
+          // here must not inherit the (IEEE 754 total order) construction-time default: its stats, if
+          // any, were written under the legacy type-defined order and must be read under it.
+          primitiveBuilder.columnOrder(org.apache.parquet.schema.ColumnOrder.typeDefined());
+        } else if (schemaElement.type == Type.INT96) {
+          // A footer without column orders predates INT96_TIMESTAMP_ORDER, so an INT96 column here
+          // must not inherit the (chronological) construction-time default: its stats, if any, were
+          // written under the legacy order and must be ignored.
+          primitiveBuilder.columnOrder(org.apache.parquet.schema.ColumnOrder.undefined());
         }
+        // Gracefully handle unsupported logical type combinations on the read path.
+        primitiveBuilder.ignoreUnsupportedLogicalAnnotations();
         childBuilder = primitiveBuilder;
       } else {
         childBuilder = builder.group(fromParquetRepetition(schemaElement.repetition_type));
-        buildChildren(
-            (Types.GroupBuilder) childBuilder,
-            schema,
-            schemaElement.num_children,
-            columnOrders,
-            columnCount);
+        buildChildren((Types.GroupBuilder) childBuilder, schema, schemaElement.num_children, columnOrders);
       }
 
       if (schemaElement.isSetLogicalType()) {
-        childBuilder.as(getLogicalTypeAnnotation(schemaElement.logicalType));
+        LogicalTypeAnnotation logicalTypeAnnotation = getLogicalTypeAnnotation(schemaElement.logicalType);
+        if (logicalTypeAnnotation != null) {
+          childBuilder.as(logicalTypeAnnotation);
+        }
       }
       if (schemaElement.isSetConverted_type()) {
         OriginalType originalType = getLogicalTypeAnnotation(schemaElement.converted_type, schemaElement)
@@ -2072,7 +2113,6 @@ public class ParquetMetadataConverter {
       }
 
       childBuilder.named(schemaElement.name);
-      ++columnCount;
     }
   }
 
@@ -2089,6 +2129,12 @@ public class ParquetMetadataConverter {
   private static org.apache.parquet.schema.ColumnOrder fromParquetColumnOrder(ColumnOrder columnOrder) {
     if (columnOrder.isSetTYPE_ORDER()) {
       return org.apache.parquet.schema.ColumnOrder.typeDefined();
+    }
+    if (columnOrder.isSetIEEE_754_TOTAL_ORDER()) {
+      return org.apache.parquet.schema.ColumnOrder.ieee754TotalOrder();
+    }
+    if (columnOrder.isSetINT96_TIMESTAMP_ORDER()) {
+      return org.apache.parquet.schema.ColumnOrder.int96TimestampOrder();
     }
     // The column order is not yet supported by this API
     return org.apache.parquet.schema.ColumnOrder.undefined();
@@ -2512,30 +2558,22 @@ public class ParquetMetadataConverter {
 
   private static BoundaryOrder toParquetBoundaryOrder(
       org.apache.parquet.internal.column.columnindex.BoundaryOrder boundaryOrder) {
-    switch (boundaryOrder) {
-      case ASCENDING:
-        return BoundaryOrder.ASCENDING;
-      case DESCENDING:
-        return BoundaryOrder.DESCENDING;
-      case UNORDERED:
-        return BoundaryOrder.UNORDERED;
-      default:
-        throw new IllegalArgumentException("Unsupported boundary order: " + boundaryOrder);
-    }
+    return switch (boundaryOrder) {
+      case ASCENDING -> BoundaryOrder.ASCENDING;
+      case DESCENDING -> BoundaryOrder.DESCENDING;
+      case UNORDERED -> BoundaryOrder.UNORDERED;
+      default -> throw new IllegalArgumentException("Unsupported boundary order: " + boundaryOrder);
+    };
   }
 
   private static org.apache.parquet.internal.column.columnindex.BoundaryOrder fromParquetBoundaryOrder(
       BoundaryOrder boundaryOrder) {
-    switch (boundaryOrder) {
-      case ASCENDING:
-        return org.apache.parquet.internal.column.columnindex.BoundaryOrder.ASCENDING;
-      case DESCENDING:
-        return org.apache.parquet.internal.column.columnindex.BoundaryOrder.DESCENDING;
-      case UNORDERED:
-        return org.apache.parquet.internal.column.columnindex.BoundaryOrder.UNORDERED;
-      default:
-        throw new IllegalArgumentException("Unsupported boundary order: " + boundaryOrder);
-    }
+    return switch (boundaryOrder) {
+      case ASCENDING -> org.apache.parquet.internal.column.columnindex.BoundaryOrder.ASCENDING;
+      case DESCENDING -> org.apache.parquet.internal.column.columnindex.BoundaryOrder.DESCENDING;
+      case UNORDERED -> org.apache.parquet.internal.column.columnindex.BoundaryOrder.UNORDERED;
+      default -> throw new IllegalArgumentException("Unsupported boundary order: " + boundaryOrder);
+    };
   }
 
   public static ColumnIndex toParquetColumnIndex(
@@ -2549,6 +2587,10 @@ public class ParquetMetadataConverter {
         columnIndex.getMaxValues(),
         toParquetBoundaryOrder(columnIndex.getBoundaryOrder()));
     parquetColumnIndex.setNull_counts(columnIndex.getNullCounts());
+    List<Long> nanCounts = columnIndex.getNanCounts();
+    if (nanCounts != null && !nanCounts.isEmpty()) {
+      parquetColumnIndex.setNan_counts(nanCounts);
+    }
     List<Long> repLevelHistogram = columnIndex.getRepetitionLevelHistogram();
     if (repLevelHistogram != null && !repLevelHistogram.isEmpty()) {
       parquetColumnIndex.setRepetition_level_histograms(repLevelHistogram);
@@ -2570,6 +2612,7 @@ public class ParquetMetadataConverter {
         fromParquetBoundaryOrder(parquetColumnIndex.getBoundary_order()),
         parquetColumnIndex.getNull_pages(),
         parquetColumnIndex.getNull_counts(),
+        parquetColumnIndex.getNan_counts(),
         parquetColumnIndex.getMin_values(),
         parquetColumnIndex.getMax_values(),
         parquetColumnIndex.getRepetition_level_histograms(),

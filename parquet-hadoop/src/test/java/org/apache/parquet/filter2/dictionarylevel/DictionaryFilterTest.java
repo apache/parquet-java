@@ -42,8 +42,7 @@ import static org.apache.parquet.filter2.predicate.FilterApi.or;
 import static org.apache.parquet.filter2.predicate.FilterApi.userDefined;
 import static org.apache.parquet.hadoop.metadata.CompressionCodecName.GZIP;
 import static org.apache.parquet.schema.MessageTypeParser.parseMessageType;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -53,6 +52,8 @@ import com.google.common.primitives.Ints;
 import java.io.IOException;
 import java.io.Serializable;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -61,11 +62,15 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.FixedBinaryTestUtils;
+import org.apache.parquet.bytes.BytesInput;
+import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.EncodingStats;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.page.DictionaryPage;
 import org.apache.parquet.column.page.DictionaryPageReadStore;
 import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.NanoTime;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.filter2.predicate.FilterPredicate;
 import org.apache.parquet.filter2.predicate.LogicalInverseRewriter;
@@ -82,25 +87,41 @@ import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupWriteSupport;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
+import org.apache.parquet.hadoop.metadata.ColumnPath;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.ColumnOrder;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
-import org.junit.After;
-import org.junit.AfterClass;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
-import org.junit.runners.Parameterized.Parameters;
+import org.apache.parquet.schema.PrimitiveType;
+import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
+import org.apache.parquet.schema.Types;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.EnumSource;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass
+@EnumSource(WriterVersion.class)
 public class DictionaryFilterTest {
 
   private static final int nElements = 1000;
   private static final Configuration conf = new Configuration();
   private static final Path FILE_V1 = new Path("target/test/TestDictionaryFilter/testParquetFileV1.parquet");
   private static final Path FILE_V2 = new Path("target/test/TestDictionaryFilter/testParquetFileV2.parquet");
+  private static final double DOUBLE_NAN_A = Double.longBitsToDouble(0x7ff8000000000001L);
+  private static final double DOUBLE_NAN_B = Double.longBitsToDouble(0x7ff8000000000002L);
+  private static final double NEGATIVE_DOUBLE_NAN = Double.longBitsToDouble(0xfff8000000000001L);
+  private static final float FLOAT_NAN_A = Float.intBitsToFloat(0x7fc00001);
+  private static final float FLOAT_NAN_B = Float.intBitsToFloat(0x7fc00002);
+  private static final float NEGATIVE_FLOAT_NAN = Float.intBitsToFloat(0xffc00001);
+  private static final Binary FLOAT16_NAN_A = Binary.fromConstantByteArray(new byte[] {0x01, 0x7e});
+  private static final Binary FLOAT16_NAN_B = Binary.fromConstantByteArray(new byte[] {0x02, 0x7e});
   private static final MessageType schema = parseMessageType("message test { "
       + "required binary binary_field; "
       + "required binary single_value_field; "
@@ -116,7 +137,6 @@ public class DictionaryFilterTest {
       + "required int96 int96_field; "
       + "repeated binary repeated_binary_field;"
       + "} ");
-
   private static final String ALPHABET = "abcdefghijklmnopqrstuvwxyz";
   private static final int[] intValues = new int[] {
     -100, 302, 3333333, 7654321, 1234567, -2000, -77775, 0, 75, 22223,
@@ -143,15 +163,15 @@ public class DictionaryFilterTest {
     toBinary("9999999999999999999999999999999999999999", 17)
   };
   private static final Binary[] INT96_VALUES = new Binary[] {
-    toBinary("-9999999999999999999999999999", 12),
-    toBinary("-9999999999999999999999999998", 12),
-    toBinary("-1234567890", 12),
-    toBinary("-1", 12),
-    toBinary("-0", 12),
-    toBinary("1", 12),
-    toBinary("1234567890", 12),
-    toBinary("-9999999999999999999999999998", 12),
-    toBinary("9999999999999999999999999999", 12)
+    new NanoTime(2440587, 86_399_999_999_999L).toBinary(),
+    new NanoTime(2440588, 0L).toBinary(),
+    new NanoTime(2440588, 1L).toBinary(),
+    new NanoTime(2440588, 1_234_567_890L).toBinary(),
+    new NanoTime(2440588, 43_200_000_000_000L).toBinary(),
+    new NanoTime(2440588, 86_399_999_999_999L).toBinary(),
+    new NanoTime(2440589, 0L).toBinary(),
+    new NanoTime(2440589, 1L).toBinary(),
+    new NanoTime(2440589, 1_234_567_890L).toBinary()
   };
 
   private static Binary toBinary(String decimalWithoutScale, int byteCount) {
@@ -202,7 +222,7 @@ public class DictionaryFilterTest {
     writer.close();
   }
 
-  @BeforeClass
+  @BeforeAll
   public static void prepareFile() throws IOException {
     cleanup();
     prepareFile(PARQUET_1_0, FILE_V1);
@@ -224,7 +244,7 @@ public class DictionaryFilterTest {
     writeData(f, writer);
   }
 
-  @AfterClass
+  @AfterAll
   public static void cleanup() throws IOException {
     deleteFile(FILE_V1);
     deleteFile(FILE_V2);
@@ -237,40 +257,37 @@ public class DictionaryFilterTest {
     }
   }
 
-  @Parameters
-  public static Object[] params() {
-    return new Object[] {PARQUET_1_0, PARQUET_2_0};
-  }
-
   List<ColumnChunkMetaData> ccmd;
   ParquetFileReader reader;
   DictionaryPageReadStore dictionaries;
-  private Path file;
-  private WriterVersion version;
 
-  public DictionaryFilterTest(WriterVersion version) {
-    this.version = version;
+  private static Path fileForWriterVersion(WriterVersion version) {
     switch (version) {
       case PARQUET_1_0:
-        file = FILE_V1;
-        break;
+        return FILE_V1;
       case PARQUET_2_0:
-        file = FILE_V2;
-        break;
+        return FILE_V2;
+      default:
+        throw new IllegalArgumentException("Unexpected writer version: " + version);
     }
   }
 
-  @Before
+  @Parameter
+  private WriterVersion version;
+
+  @BeforeEach
   public void setUp() throws Exception {
-    reader = ParquetFileReader.open(conf, file);
+    reader = ParquetFileReader.open(conf, fileForWriterVersion(version));
     ParquetMetadata meta = reader.getFooter();
     ccmd = meta.getBlocks().get(0).getColumns();
     dictionaries = reader.getDictionaryReader(meta.getBlocks().get(0));
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception {
-    reader.close();
+    if (reader != null) {
+      reader.close();
+    }
   }
 
   @Test
@@ -286,7 +303,7 @@ public class DictionaryFilterTest {
   }
 
   @SuppressWarnings("deprecation")
-  private void testDictionaryEncodedColumnsV1() throws Exception {
+  private void testDictionaryEncodedColumnsV1() {
     Set<String> dictionaryEncodedColumns = new HashSet<String>(List.of(
         "binary_field",
         "single_value_field",
@@ -301,30 +318,30 @@ public class DictionaryFilterTest {
     for (ColumnChunkMetaData column : ccmd) {
       String name = column.getPath().toDotString();
       if (dictionaryEncodedColumns.contains(name)) {
-        assertTrue(
-            "Column should be dictionary encoded: " + name,
-            column.getEncodings().contains(Encoding.PLAIN_DICTIONARY));
-        assertFalse(
-            "Column should not have plain data pages" + name,
-            column.getEncodings().contains(Encoding.PLAIN));
+        assertThat(column.getEncodings())
+            .as("Column should be dictionary encoded: " + name)
+            .contains(Encoding.PLAIN_DICTIONARY);
+        assertThat(column.getEncodings())
+            .as("Column should not have plain data pages" + name)
+            .doesNotContain(Encoding.PLAIN);
       } else {
-        assertTrue(
-            "Column should have plain encoding: " + name,
-            column.getEncodings().contains(Encoding.PLAIN));
+        assertThat(column.getEncodings())
+            .as("Column should have plain encoding: " + name)
+            .contains(Encoding.PLAIN);
         if (name.startsWith("fallback")) {
-          assertTrue(
-              "Column should have some dictionary encoding: " + name,
-              column.getEncodings().contains(Encoding.PLAIN_DICTIONARY));
+          assertThat(column.getEncodings())
+              .as("Column should have some dictionary encoding: " + name)
+              .contains(Encoding.PLAIN_DICTIONARY);
         } else {
-          assertFalse(
-              "Column should have no dictionary encoding: " + name,
-              column.getEncodings().contains(Encoding.PLAIN_DICTIONARY));
+          assertThat(column.getEncodings())
+              .as("Column should have no dictionary encoding: " + name)
+              .doesNotContain(Encoding.PLAIN_DICTIONARY);
         }
       }
     }
   }
 
-  private void testDictionaryEncodedColumnsV2() throws Exception {
+  private void testDictionaryEncodedColumnsV2() {
     Set<String> dictionaryEncodedColumns = new HashSet<String>(List.of(
         "binary_field",
         "single_value_field",
@@ -341,26 +358,33 @@ public class DictionaryFilterTest {
       EncodingStats encStats = column.getEncodingStats();
       String name = column.getPath().toDotString();
       if (dictionaryEncodedColumns.contains(name)) {
-        assertTrue("Column should have dictionary pages: " + name, encStats.hasDictionaryPages());
-        assertTrue(
-            "Column should have dictionary encoded pages: " + name, encStats.hasDictionaryEncodedPages());
-        assertFalse(
-            "Column should not have non-dictionary encoded pages: " + name,
-            encStats.hasNonDictionaryEncodedPages());
+        assertThat(encStats.hasDictionaryPages())
+            .as("Column should have dictionary pages: " + name)
+            .isTrue();
+        assertThat(encStats.hasDictionaryEncodedPages())
+            .as("Column should have dictionary encoded pages: " + name)
+            .isTrue();
+        assertThat(encStats.hasNonDictionaryEncodedPages())
+            .as("Column should not have non-dictionary encoded pages: " + name)
+            .isFalse();
       } else {
-        assertTrue(
-            "Column should have non-dictionary encoded pages: " + name,
-            encStats.hasNonDictionaryEncodedPages());
+        assertThat(encStats.hasNonDictionaryEncodedPages())
+            .as("Column should have non-dictionary encoded pages: " + name)
+            .isTrue();
         if (name.startsWith("fallback")) {
-          assertTrue("Column should have dictionary pages: " + name, encStats.hasDictionaryPages());
-          assertTrue(
-              "Column should have dictionary encoded pages: " + name,
-              encStats.hasDictionaryEncodedPages());
+          assertThat(encStats.hasDictionaryPages())
+              .as("Column should have dictionary pages: " + name)
+              .isTrue();
+          assertThat(encStats.hasDictionaryEncodedPages())
+              .as("Column should have dictionary encoded pages: " + name)
+              .isTrue();
         } else {
-          assertFalse("Column should not have dictionary pages: " + name, encStats.hasDictionaryPages());
-          assertFalse(
-              "Column should not have dictionary encoded pages: " + name,
-              encStats.hasDictionaryEncodedPages());
+          assertThat(encStats.hasDictionaryPages())
+              .as("Column should not have dictionary pages: " + name)
+              .isFalse();
+          assertThat(encStats.hasDictionaryEncodedPages())
+              .as("Column should not have dictionary encoded pages: " + name)
+              .isFalse();
         }
       }
     }
@@ -371,12 +395,17 @@ public class DictionaryFilterTest {
     BinaryColumn b = binaryColumn("binary_field");
     FilterPredicate pred = eq(b, Binary.fromString("c"));
 
-    assertFalse("Should not drop block for lower case letters", canDrop(pred, ccmd, dictionaries));
+    assertThat(canDrop(pred, ccmd, dictionaries))
+        .as("Should not drop block for lower case letters")
+        .isFalse();
 
-    assertTrue(
-        "Should drop block for upper case letters", canDrop(eq(b, Binary.fromString("A")), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, Binary.fromString("A")), ccmd, dictionaries))
+        .as("Should drop block for upper case letters")
+        .isTrue();
 
-    assertFalse("Should not drop block for null", canDrop(eq(b, null), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, null), ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
   }
 
   @Test
@@ -385,12 +414,18 @@ public class DictionaryFilterTest {
 
     // Only V2 supports dictionary encoding for FIXED_LEN_BYTE_ARRAY values
     if (version == PARQUET_2_0) {
-      assertTrue("Should drop block for -2", canDrop(eq(b, toBinary("-2", 17)), ccmd, dictionaries));
+      assertThat(canDrop(eq(b, toBinary("-2", 17)), ccmd, dictionaries))
+          .as("Should drop block for -2")
+          .isTrue();
     }
 
-    assertFalse("Should not drop block for -1", canDrop(eq(b, toBinary("-1", 17)), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, toBinary("-1", 17)), ccmd, dictionaries))
+        .as("Should not drop block for -1")
+        .isFalse();
 
-    assertFalse("Should not drop block for null", canDrop(eq(b, null), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, null), ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
   }
 
   @Test
@@ -398,11 +433,17 @@ public class DictionaryFilterTest {
     BinaryColumn b = binaryColumn("int96_field");
 
     // INT96 ordering is undefined => no filtering shall be done
-    assertFalse("Should not drop block for -2", canDrop(eq(b, toBinary("-2", 12)), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, toBinary("-2", 12)), ccmd, dictionaries))
+        .as("Should not drop block for -2")
+        .isFalse();
 
-    assertFalse("Should not drop block for -1", canDrop(eq(b, toBinary("-1", 12)), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, toBinary("-1", 12)), ccmd, dictionaries))
+        .as("Should not drop block for -1")
+        .isFalse();
 
-    assertFalse("Should not drop block for null", canDrop(eq(b, null), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, null), ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
   }
 
   @Test
@@ -411,31 +452,33 @@ public class DictionaryFilterTest {
     BinaryColumn sharpAndNull = binaryColumn("optional_single_value_field");
     BinaryColumn b = binaryColumn("binary_field");
 
-    assertTrue(
-        "Should drop block with only the excluded value",
-        canDrop(notEq(sharp, Binary.fromString("sharp")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(sharp, Binary.fromString("sharp")), ccmd, dictionaries))
+        .as("Should drop block with only the excluded value")
+        .isTrue();
 
-    assertFalse(
-        "Should not drop block with any other value",
-        canDrop(notEq(sharp, Binary.fromString("applause")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(sharp, Binary.fromString("applause")), ccmd, dictionaries))
+        .as("Should not drop block with any other value")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop block with only the excluded value and null",
-        canDrop(notEq(sharpAndNull, Binary.fromString("sharp")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(sharpAndNull, Binary.fromString("sharp")), ccmd, dictionaries))
+        .as("Should not drop block with only the excluded value and null")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop block with any other value",
-        canDrop(notEq(sharpAndNull, Binary.fromString("applause")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(sharpAndNull, Binary.fromString("applause")), ccmd, dictionaries))
+        .as("Should not drop block with any other value")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop block with a known value",
-        canDrop(notEq(b, Binary.fromString("x")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(b, Binary.fromString("x")), ccmd, dictionaries))
+        .as("Should not drop block with a known value")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop block with a known value",
-        canDrop(notEq(b, Binary.fromString("B")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(b, Binary.fromString("B")), ccmd, dictionaries))
+        .as("Should not drop block with a known value")
+        .isFalse();
 
-    assertFalse("Should not drop block for null", canDrop(notEq(b, null), ccmd, dictionaries));
+    assertThat(canDrop(notEq(b, null), ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
   }
 
   @Test
@@ -446,11 +489,16 @@ public class DictionaryFilterTest {
       lowest = Math.min(lowest, value);
     }
 
-    assertTrue("Should drop: < lowest value", canDrop(lt(i32, lowest), ccmd, dictionaries));
-    assertFalse("Should not drop: < (lowest value + 1)", canDrop(lt(i32, lowest + 1), ccmd, dictionaries));
+    assertThat(canDrop(lt(i32, lowest), ccmd, dictionaries))
+        .as("Should drop: < lowest value")
+        .isTrue();
+    assertThat(canDrop(lt(i32, lowest + 1), ccmd, dictionaries))
+        .as("Should not drop: < (lowest value + 1)")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop: contains matching values", canDrop(lt(i32, Integer.MAX_VALUE), ccmd, dictionaries));
+    assertThat(canDrop(lt(i32, Integer.MAX_VALUE), ccmd, dictionaries))
+        .as("Should not drop: contains matching values")
+        .isFalse();
   }
 
   @Test
@@ -459,10 +507,14 @@ public class DictionaryFilterTest {
 
     // Only V2 supports dictionary encoding for FIXED_LEN_BYTE_ARRAY values
     if (version == PARQUET_2_0) {
-      assertTrue("Should drop: < lowest value", canDrop(lt(fixed, DECIMAL_VALUES[0]), ccmd, dictionaries));
+      assertThat(canDrop(lt(fixed, DECIMAL_VALUES[0]), ccmd, dictionaries))
+          .as("Should drop: < lowest value")
+          .isTrue();
     }
 
-    assertFalse("Should not drop: < 2nd lowest value", canDrop(lt(fixed, DECIMAL_VALUES[1]), ccmd, dictionaries));
+    assertThat(canDrop(lt(fixed, DECIMAL_VALUES[1]), ccmd, dictionaries))
+        .as("Should not drop: < 2nd lowest value")
+        .isFalse();
   }
 
   @Test
@@ -473,11 +525,16 @@ public class DictionaryFilterTest {
       lowest = Math.min(lowest, value);
     }
 
-    assertTrue("Should drop: <= lowest - 1", canDrop(ltEq(i64, lowest - 1), ccmd, dictionaries));
-    assertFalse("Should not drop: <= lowest", canDrop(ltEq(i64, lowest), ccmd, dictionaries));
+    assertThat(canDrop(ltEq(i64, lowest - 1), ccmd, dictionaries))
+        .as("Should drop: <= lowest - 1")
+        .isTrue();
+    assertThat(canDrop(ltEq(i64, lowest), ccmd, dictionaries))
+        .as("Should not drop: <= lowest")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop: contains matching values", canDrop(ltEq(i64, Long.MAX_VALUE), ccmd, dictionaries));
+    assertThat(canDrop(ltEq(i64, Long.MAX_VALUE), ccmd, dictionaries))
+        .as("Should not drop: contains matching values")
+        .isFalse();
   }
 
   @Test
@@ -488,10 +545,16 @@ public class DictionaryFilterTest {
       highest = Math.max(highest, toFloat(value));
     }
 
-    assertTrue("Should drop: > highest value", canDrop(gt(f, highest), ccmd, dictionaries));
-    assertFalse("Should not drop: > (highest value - 1.0)", canDrop(gt(f, highest - 1.0f), ccmd, dictionaries));
+    assertThat(canDrop(gt(f, highest), ccmd, dictionaries))
+        .as("Should drop: > highest value")
+        .isTrue();
+    assertThat(canDrop(gt(f, highest - 1.0f), ccmd, dictionaries))
+        .as("Should not drop: > (highest value - 1.0)")
+        .isFalse();
 
-    assertFalse("Should not drop: contains matching values", canDrop(gt(f, Float.MIN_VALUE), ccmd, dictionaries));
+    assertThat(canDrop(gt(f, Float.MIN_VALUE), ccmd, dictionaries))
+        .as("Should not drop: contains matching values")
+        .isFalse();
   }
 
   @Test
@@ -502,11 +565,247 @@ public class DictionaryFilterTest {
       highest = Math.max(highest, toDouble(value));
     }
 
-    assertTrue("Should drop: >= highest + 0.00000001", canDrop(gtEq(d, highest + 0.00000001), ccmd, dictionaries));
-    assertFalse("Should not drop: >= highest", canDrop(gtEq(d, highest), ccmd, dictionaries));
+    assertThat(canDrop(gtEq(d, highest + 0.00000001), ccmd, dictionaries))
+        .as("Should drop: >= highest + 0.00000001")
+        .isTrue();
+    assertThat(canDrop(gtEq(d, highest), ccmd, dictionaries))
+        .as("Should not drop: >= highest")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop: contains matching values", canDrop(gtEq(d, Double.MIN_VALUE), ccmd, dictionaries));
+    assertThat(canDrop(gtEq(d, Double.MIN_VALUE), ccmd, dictionaries))
+        .as("Should not drop: contains matching values")
+        .isFalse();
+  }
+
+  @Test
+  public void testNaNDictionaryFilterIsConservative() throws Exception {
+    List<ColumnChunkMetaData> nanColumns = nanColumns();
+    DictionaryPageReadStore nanDictionaries = nanDictionaries();
+    DoubleColumn doubleColumn = doubleColumn("double_nan_field");
+    FloatColumn floatColumn = floatColumn("float_nan_field");
+    BinaryColumn float16Column = binaryColumn("float16_nan_field");
+
+    assertThat(canDrop(eq(doubleColumn, DOUBLE_NAN_A), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(eq(doubleColumn, DOUBLE_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notEq(doubleColumn, DOUBLE_NAN_A), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notEq(doubleColumn, DOUBLE_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(lt(doubleColumn, DOUBLE_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(gt(doubleColumn, DOUBLE_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+
+    assertThat(canDrop(eq(floatColumn, FLOAT_NAN_A), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(eq(floatColumn, FLOAT_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notEq(floatColumn, FLOAT_NAN_A), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notEq(floatColumn, FLOAT_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(lt(floatColumn, FLOAT_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(gt(floatColumn, FLOAT_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+
+    Set<Double> doubleSet = new HashSet<>();
+    doubleSet.add(DOUBLE_NAN_B);
+    assertThat(canDrop(in(doubleColumn, doubleSet), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notIn(doubleColumn, doubleSet), nanColumns, nanDictionaries))
+        .isFalse();
+
+    Set<Float> floatSet = new HashSet<>();
+    floatSet.add(FLOAT_NAN_B);
+    assertThat(canDrop(in(floatColumn, floatSet), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notIn(floatColumn, floatSet), nanColumns, nanDictionaries))
+        .isFalse();
+
+    Set<Binary> float16Set = new HashSet<>();
+    float16Set.add(FLOAT16_NAN_B);
+    assertThat(canDrop(in(float16Column, float16Set), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notIn(float16Column, float16Set), nanColumns, nanDictionaries))
+        .isFalse();
+
+    assertThat(canDrop(eq(float16Column, FLOAT16_NAN_A), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(eq(float16Column, FLOAT16_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notEq(float16Column, FLOAT16_NAN_A), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(notEq(float16Column, FLOAT16_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(lt(float16Column, FLOAT16_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+    assertThat(canDrop(gt(float16Column, FLOAT16_NAN_B), nanColumns, nanDictionaries))
+        .isFalse();
+  }
+
+  @Test
+  public void testNaNDictionaryValuesMakeRangeFiltersConservative() throws Exception {
+    DictionaryPageReadStore dictionariesWithNaNs = dictionariesWithNaNs();
+    assertNaNDictionaryRangeFiltersAreConservative(nanColumns(), dictionariesWithNaNs);
+    assertNaNDictionaryRangeFiltersAreConservative(ieeeNaNColumns(), dictionariesWithNaNs);
+  }
+
+  private static void assertNaNDictionaryRangeFiltersAreConservative(
+      List<ColumnChunkMetaData> nanColumns, DictionaryPageReadStore dictionariesWithNaNs) throws IOException {
+    DoubleColumn doubleColumn = doubleColumn("double_nan_field");
+    FloatColumn floatColumn = floatColumn("float_nan_field");
+    BinaryColumn float16Column = binaryColumn("float16_nan_field");
+
+    assertThat(canDrop(gt(doubleColumn, 0.0D), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(gtEq(doubleColumn, 0.0D), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(lt(doubleColumn, 0.0D), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(ltEq(doubleColumn, 0.0D), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+
+    assertThat(canDrop(gt(floatColumn, 0.0F), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(gtEq(floatColumn, 0.0F), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(lt(floatColumn, 0.0F), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(ltEq(floatColumn, 0.0F), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+
+    Binary zero = Binary.fromConstantByteArray(new byte[] {0x00, 0x00});
+    assertThat(canDrop(gt(float16Column, zero), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(gtEq(float16Column, zero), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(lt(float16Column, zero), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+    assertThat(canDrop(ltEq(float16Column, zero), nanColumns, dictionariesWithNaNs))
+        .isFalse();
+  }
+
+  private static List<ColumnChunkMetaData> nanColumns() {
+    return List.of(
+        nanColumn(
+            "double_nan_field",
+            Types.required(PrimitiveTypeName.DOUBLE)
+                .columnOrder(ColumnOrder.typeDefined())
+                .named("double_nan_field")),
+        nanColumn(
+            "float_nan_field",
+            Types.required(PrimitiveTypeName.FLOAT)
+                .columnOrder(ColumnOrder.typeDefined())
+                .named("float_nan_field")),
+        nanColumn(
+            "float16_nan_field",
+            Types.required(PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY)
+                .length(2)
+                .as(LogicalTypeAnnotation.float16Type())
+                .columnOrder(ColumnOrder.typeDefined())
+                .named("float16_nan_field")));
+  }
+
+  private static List<ColumnChunkMetaData> ieeeNaNColumns() {
+    return List.of(
+        nanColumn(
+            "double_nan_field",
+            Types.required(PrimitiveTypeName.DOUBLE)
+                .columnOrder(ColumnOrder.ieee754TotalOrder())
+                .named("double_nan_field")),
+        nanColumn(
+            "float_nan_field",
+            Types.required(PrimitiveTypeName.FLOAT)
+                .columnOrder(ColumnOrder.ieee754TotalOrder())
+                .named("float_nan_field")),
+        nanColumn(
+            "float16_nan_field",
+            Types.required(PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY)
+                .length(2)
+                .as(LogicalTypeAnnotation.float16Type())
+                .columnOrder(ColumnOrder.ieee754TotalOrder())
+                .named("float16_nan_field")));
+  }
+
+  private static ColumnChunkMetaData nanColumn(String name, PrimitiveType type) {
+    EncodingStats encodingStats = new EncodingStats.Builder()
+        .addDictEncoding(Encoding.PLAIN)
+        .addDataEncoding(Encoding.RLE_DICTIONARY)
+        .build();
+    org.apache.parquet.column.statistics.Statistics<?> stats =
+        org.apache.parquet.column.statistics.Statistics.getBuilderForReading(type)
+            .build();
+    stats.setNumNulls(0);
+    return ColumnChunkMetaData.get(
+        ColumnPath.get(name),
+        type,
+        CompressionCodecName.UNCOMPRESSED,
+        encodingStats,
+        new HashSet<>(List.of(Encoding.PLAIN, Encoding.RLE_DICTIONARY)),
+        stats,
+        0L,
+        0L,
+        1L,
+        0L,
+        0L);
+  }
+
+  private static DictionaryPageReadStore nanDictionaries() {
+    return new DictionaryPageReadStore() {
+      @Override
+      public DictionaryPage readDictionaryPage(ColumnDescriptor descriptor) {
+        throw new AssertionError("NaN literals should not read dictionary pages");
+      }
+    };
+  }
+
+  private static DictionaryPageReadStore dictionariesWithNaNs() {
+    return new DictionaryPageReadStore() {
+      @Override
+      public DictionaryPage readDictionaryPage(ColumnDescriptor descriptor) {
+        PrimitiveTypeName type = descriptor.getPrimitiveType().getPrimitiveTypeName();
+        switch (type) {
+          case DOUBLE:
+            return new DictionaryPage(
+                BytesInput.from(littleEndianLongs(
+                    Double.doubleToRawLongBits(NEGATIVE_DOUBLE_NAN),
+                    Double.doubleToRawLongBits(DOUBLE_NAN_A))),
+                2,
+                Encoding.PLAIN);
+          case FLOAT:
+            return new DictionaryPage(
+                BytesInput.from(littleEndianInts(
+                    Float.floatToRawIntBits(NEGATIVE_FLOAT_NAN),
+                    Float.floatToRawIntBits(FLOAT_NAN_A))),
+                2,
+                Encoding.PLAIN);
+          case FIXED_LEN_BYTE_ARRAY:
+            return new DictionaryPage(
+                BytesInput.from(new byte[] {(byte) 0x01, (byte) 0xfe, 0x01, 0x7e}), 2, Encoding.PLAIN);
+          default:
+            throw new AssertionError("Unexpected dictionary type: " + type);
+        }
+      }
+    };
+  }
+
+  private static byte[] littleEndianLongs(long... values) {
+    ByteBuffer buffer = ByteBuffer.allocate(Long.BYTES * values.length).order(ByteOrder.LITTLE_ENDIAN);
+    for (long value : values) {
+      buffer.putLong(value);
+    }
+    return buffer.array();
+  }
+
+  private static byte[] littleEndianInts(int... values) {
+    ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES * values.length).order(ByteOrder.LITTLE_ENDIAN);
+    for (int value : values) {
+      buffer.putInt(value);
+    }
+    return buffer.array();
   }
 
   @Test
@@ -520,8 +819,12 @@ public class DictionaryFilterTest {
     set1.add(Binary.fromString("E"));
     FilterPredicate predIn1 = in(b, set1);
     FilterPredicate predNotIn1 = notIn(b, set1);
-    assertFalse("Should not drop block", canDrop(predIn1, ccmd, dictionaries));
-    assertFalse("Should not drop block", canDrop(predNotIn1, ccmd, dictionaries));
+    assertThat(canDrop(predIn1, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isFalse();
+    assertThat(canDrop(predNotIn1, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isFalse();
 
     Set<Binary> set2 = new HashSet<>();
     for (int i = 0; i < 26; i++) {
@@ -530,8 +833,12 @@ public class DictionaryFilterTest {
     set2.add(Binary.fromString("A"));
     FilterPredicate predIn2 = in(b, set2);
     FilterPredicate predNotIn2 = notIn(b, set2);
-    assertFalse("Should not drop block", canDrop(predIn2, ccmd, dictionaries));
-    assertTrue("Should not drop block", canDrop(predNotIn2, ccmd, dictionaries));
+    assertThat(canDrop(predIn2, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isFalse();
+    assertThat(canDrop(predNotIn2, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isTrue();
 
     Set<Binary> set3 = new HashSet<>();
     set3.add(Binary.fromString("F"));
@@ -540,15 +847,21 @@ public class DictionaryFilterTest {
     set3.add(Binary.fromString("E"));
     FilterPredicate predIn3 = in(b, set3);
     FilterPredicate predNotIn3 = notIn(b, set3);
-    assertTrue("Should drop block", canDrop(predIn3, ccmd, dictionaries));
-    assertFalse("Should not drop block", canDrop(predNotIn3, ccmd, dictionaries));
+    assertThat(canDrop(predIn3, ccmd, dictionaries)).as("Should drop block").isTrue();
+    assertThat(canDrop(predNotIn3, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isFalse();
 
     Set<Binary> set4 = new HashSet<>();
     set4.add(null);
     FilterPredicate predIn4 = in(b, set4);
     FilterPredicate predNotIn4 = notIn(b, set4);
-    assertFalse("Should not drop block for null", canDrop(predIn4, ccmd, dictionaries));
-    assertFalse("Should not drop block for null", canDrop(predNotIn4, ccmd, dictionaries));
+    assertThat(canDrop(predIn4, ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
+    assertThat(canDrop(predNotIn4, ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
 
     BinaryColumn sharpAndNull = binaryColumn("optional_single_value_field");
 
@@ -557,8 +870,12 @@ public class DictionaryFilterTest {
     set5.add(Binary.fromString("sharp"));
     FilterPredicate predNotIn5 = notIn(sharpAndNull, set5);
     FilterPredicate predIn5 = in(sharpAndNull, set5);
-    assertFalse("Should not drop block", canDrop(predNotIn5, ccmd, dictionaries));
-    assertFalse("Should not drop block", canDrop(predIn5, ccmd, dictionaries));
+    assertThat(canDrop(predNotIn5, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isFalse();
+    assertThat(canDrop(predIn5, ccmd, dictionaries))
+        .as("Should not drop block")
+        .isFalse();
   }
 
   @Test
@@ -573,23 +890,35 @@ public class DictionaryFilterTest {
       set1.add(toBinary("12345", 17));
       FilterPredicate predIn1 = in(b, set1);
       FilterPredicate predNotIn1 = notIn(b, set1);
-      assertTrue("Should drop block for in (-2, -22, 12345)", canDrop(predIn1, ccmd, dictionaries));
-      assertFalse("Should not drop block for notIn (-2, -22, 12345)", canDrop(predNotIn1, ccmd, dictionaries));
+      assertThat(canDrop(predIn1, ccmd, dictionaries))
+          .as("Should drop block for in (-2, -22, 12345)")
+          .isTrue();
+      assertThat(canDrop(predNotIn1, ccmd, dictionaries))
+          .as("Should not drop block for notIn (-2, -22, 12345)")
+          .isFalse();
 
       Set<Binary> set2 = new HashSet<>();
       set2.add(toBinary("-1", 17));
       set2.add(toBinary("0", 17));
       set2.add(toBinary("12345", 17));
-      assertFalse("Should not drop block for in (-1, 0, 12345)", canDrop(in(b, set2), ccmd, dictionaries));
-      assertFalse("Should not drop block for in (-1, 0, 12345)", canDrop(notIn(b, set2), ccmd, dictionaries));
+      assertThat(canDrop(in(b, set2), ccmd, dictionaries))
+          .as("Should not drop block for in (-1, 0, 12345)")
+          .isFalse();
+      assertThat(canDrop(notIn(b, set2), ccmd, dictionaries))
+          .as("Should not drop block for in (-1, 0, 12345)")
+          .isFalse();
     }
 
     Set<Binary> set3 = new HashSet<>();
     set3.add(null);
     FilterPredicate predIn3 = in(b, set3);
     FilterPredicate predNotIn3 = notIn(b, set3);
-    assertFalse("Should not drop block for null", canDrop(predIn3, ccmd, dictionaries));
-    assertFalse("Should not drop block for null", canDrop(predNotIn3, ccmd, dictionaries));
+    assertThat(canDrop(predIn3, ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
+    assertThat(canDrop(predNotIn3, ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
   }
 
   @Test
@@ -603,8 +932,12 @@ public class DictionaryFilterTest {
     set1.add(toBinary("12345", 12));
     FilterPredicate predIn1 = in(b, set1);
     FilterPredicate predNotIn1 = notIn(b, set1);
-    assertFalse("Should not drop block for in (-2, -0, 12345)", canDrop(predIn1, ccmd, dictionaries));
-    assertFalse("Should not drop block for notIn (-2, -0, 12345)", canDrop(predNotIn1, ccmd, dictionaries));
+    assertThat(canDrop(predIn1, ccmd, dictionaries))
+        .as("Should not drop block for in (-2, -0, 12345)")
+        .isFalse();
+    assertThat(canDrop(predNotIn1, ccmd, dictionaries))
+        .as("Should not drop block for notIn (-2, -0, 12345)")
+        .isFalse();
 
     Set<Binary> set2 = new HashSet<>();
     set2.add(toBinary("-2", 17));
@@ -612,15 +945,23 @@ public class DictionaryFilterTest {
     set2.add(toBinary("-789", 17));
     FilterPredicate predIn2 = in(b, set2);
     FilterPredicate predNotIn2 = notIn(b, set2);
-    assertFalse("Should not drop block for in (-2, 12345, -789)", canDrop(predIn2, ccmd, dictionaries));
-    assertFalse("Should not drop block for notIn (-2, 12345, -789)", canDrop(predNotIn2, ccmd, dictionaries));
+    assertThat(canDrop(predIn2, ccmd, dictionaries))
+        .as("Should not drop block for in (-2, 12345, -789)")
+        .isFalse();
+    assertThat(canDrop(predNotIn2, ccmd, dictionaries))
+        .as("Should not drop block for notIn (-2, 12345, -789)")
+        .isFalse();
 
     Set<Binary> set3 = new HashSet<>();
     set3.add(null);
     FilterPredicate predIn3 = in(b, set3);
     FilterPredicate predNotIn3 = notIn(b, set3);
-    assertFalse("Should not drop block for null", canDrop(predIn3, ccmd, dictionaries));
-    assertFalse("Should not drop block for null", canDrop(predNotIn3, ccmd, dictionaries));
+    assertThat(canDrop(predIn3, ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
+    assertThat(canDrop(predNotIn3, ccmd, dictionaries))
+        .as("Should not drop block for null")
+        .isFalse();
   }
 
   @Test
@@ -635,10 +976,18 @@ public class DictionaryFilterTest {
     FilterPredicate x = eq(col, Binary.fromString("x"));
     FilterPredicate y = eq(col, Binary.fromString("y"));
 
-    assertTrue("Should drop when either predicate must be false", canDrop(and(B, y), ccmd, dictionaries));
-    assertTrue("Should drop when either predicate must be false", canDrop(and(x, C), ccmd, dictionaries));
-    assertTrue("Should drop when either predicate must be false", canDrop(and(B, C), ccmd, dictionaries));
-    assertFalse("Should not drop when either predicate could be true", canDrop(and(x, y), ccmd, dictionaries));
+    assertThat(canDrop(and(B, y), ccmd, dictionaries))
+        .as("Should drop when either predicate must be false")
+        .isTrue();
+    assertThat(canDrop(and(x, C), ccmd, dictionaries))
+        .as("Should drop when either predicate must be false")
+        .isTrue();
+    assertThat(canDrop(and(B, C), ccmd, dictionaries))
+        .as("Should drop when either predicate must be false")
+        .isTrue();
+    assertThat(canDrop(and(x, y), ccmd, dictionaries))
+        .as("Should not drop when either predicate could be true")
+        .isFalse();
   }
 
   @Test
@@ -653,10 +1002,18 @@ public class DictionaryFilterTest {
     FilterPredicate x = eq(col, Binary.fromString("x"));
     FilterPredicate y = eq(col, Binary.fromString("y"));
 
-    assertFalse("Should not drop when one predicate could be true", canDrop(or(B, y), ccmd, dictionaries));
-    assertFalse("Should not drop when one predicate could be true", canDrop(or(x, C), ccmd, dictionaries));
-    assertTrue("Should drop when both predicates must be false", canDrop(or(B, C), ccmd, dictionaries));
-    assertFalse("Should not drop when one predicate could be true", canDrop(or(x, y), ccmd, dictionaries));
+    assertThat(canDrop(or(B, y), ccmd, dictionaries))
+        .as("Should not drop when one predicate could be true")
+        .isFalse();
+    assertThat(canDrop(or(x, C), ccmd, dictionaries))
+        .as("Should not drop when one predicate could be true")
+        .isFalse();
+    assertThat(canDrop(or(B, C), ccmd, dictionaries))
+        .as("Should drop when both predicates must be false")
+        .isTrue();
+    assertThat(canDrop(or(x, y), ccmd, dictionaries))
+        .as("Should not drop when one predicate could be true")
+        .isFalse();
   }
 
   @Test
@@ -664,13 +1021,13 @@ public class DictionaryFilterTest {
     InInt32UDP dropabble = new InInt32UDP(ImmutableSet.of(42));
     InInt32UDP undroppable = new InInt32UDP(ImmutableSet.of(205));
 
-    assertTrue(
-        "Should drop block for non-matching UDP",
-        canDrop(userDefined(intColumn("int32_field"), dropabble), ccmd, dictionaries));
+    assertThat(canDrop(userDefined(intColumn("int32_field"), dropabble), ccmd, dictionaries))
+        .as("Should drop block for non-matching UDP")
+        .isTrue();
 
-    assertFalse(
-        "Should not drop block for matching UDP",
-        canDrop(userDefined(intColumn("int32_field"), undroppable), ccmd, dictionaries));
+    assertThat(canDrop(userDefined(intColumn("int32_field"), undroppable), ccmd, dictionaries))
+        .as("Should not drop block for matching UDP")
+        .isFalse();
   }
 
   @Test
@@ -681,10 +1038,12 @@ public class DictionaryFilterTest {
     // A column with value 42 and 10% nulls
     IntColumn intColumnWithNulls = intColumn("optional_single_value_int32_field");
 
-    assertTrue("Should drop block", canDrop(userDefined(intColumnWithNulls, drop42DenyNulls), ccmd, dictionaries));
-    assertFalse(
-        "Should not drop block for null accepting udp",
-        canDrop(userDefined(intColumnWithNulls, drop42AcceptNulls), ccmd, dictionaries));
+    assertThat(canDrop(userDefined(intColumnWithNulls, drop42DenyNulls), ccmd, dictionaries))
+        .as("Should drop block")
+        .isTrue();
+    assertThat(canDrop(userDefined(intColumnWithNulls, drop42AcceptNulls), ccmd, dictionaries))
+        .as("Should not drop block for null accepting udp")
+        .isFalse();
   }
 
   @Test
@@ -700,12 +1059,17 @@ public class DictionaryFilterTest {
     FilterPredicate inverse2 =
         LogicalInverseRewriter.rewrite(not(userDefined(intColumn("int32_field"), completeMatch)));
 
-    assertFalse("Should not drop block for inverse of non-matching UDP", canDrop(inverse, ccmd, dictionaries));
+    assertThat(canDrop(inverse, ccmd, dictionaries))
+        .as("Should not drop block for inverse of non-matching UDP")
+        .isFalse();
 
-    assertFalse(
-        "Should not drop block for inverse of UDP with some matches", canDrop(inverse1, ccmd, dictionaries));
+    assertThat(canDrop(inverse1, ccmd, dictionaries))
+        .as("Should not drop block for inverse of UDP with some matches")
+        .isFalse();
 
-    assertTrue("Should drop block for inverse of UDP with all matches", canDrop(inverse2, ccmd, dictionaries));
+    assertThat(canDrop(inverse2, ccmd, dictionaries))
+        .as("Should drop block for inverse of UDP with all matches")
+        .isTrue();
   }
 
   @Test
@@ -713,23 +1077,29 @@ public class DictionaryFilterTest {
     IntColumn plain = intColumn("plain_int32_field");
     DictionaryPageReadStore dictionaryStore = mock(DictionaryPageReadStore.class);
 
-    assertFalse("Should never drop block using plain encoding", canDrop(eq(plain, -10), ccmd, dictionaryStore));
+    assertThat(canDrop(eq(plain, -10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse("Should never drop block using plain encoding", canDrop(lt(plain, -10), ccmd, dictionaryStore));
+    assertThat(canDrop(lt(plain, -10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse("Should never drop block using plain encoding", canDrop(ltEq(plain, -10), ccmd, dictionaryStore));
+    assertThat(canDrop(ltEq(plain, -10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse(
-        "Should never drop block using plain encoding",
-        canDrop(gt(plain, nElements + 10), ccmd, dictionaryStore));
+    assertThat(canDrop(gt(plain, nElements + 10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse(
-        "Should never drop block using plain encoding",
-        canDrop(gtEq(plain, nElements + 10), ccmd, dictionaryStore));
+    assertThat(canDrop(gtEq(plain, nElements + 10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse(
-        "Should never drop block using plain encoding",
-        canDrop(notEq(plain, nElements + 10), ccmd, dictionaryStore));
+    assertThat(canDrop(notEq(plain, nElements + 10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
     verifyNoInteractions(dictionaryStore);
   }
@@ -739,23 +1109,29 @@ public class DictionaryFilterTest {
     IntColumn plain = intColumn("fallback_binary_field");
     DictionaryPageReadStore dictionaryStore = mock(DictionaryPageReadStore.class);
 
-    assertFalse("Should never drop block using plain encoding", canDrop(eq(plain, -10), ccmd, dictionaryStore));
+    assertThat(canDrop(eq(plain, -10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse("Should never drop block using plain encoding", canDrop(lt(plain, -10), ccmd, dictionaryStore));
+    assertThat(canDrop(lt(plain, -10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse("Should never drop block using plain encoding", canDrop(ltEq(plain, -10), ccmd, dictionaryStore));
+    assertThat(canDrop(ltEq(plain, -10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse(
-        "Should never drop block using plain encoding",
-        canDrop(gt(plain, nElements + 10), ccmd, dictionaryStore));
+    assertThat(canDrop(gt(plain, nElements + 10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse(
-        "Should never drop block using plain encoding",
-        canDrop(gtEq(plain, nElements + 10), ccmd, dictionaryStore));
+    assertThat(canDrop(gtEq(plain, nElements + 10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
-    assertFalse(
-        "Should never drop block using plain encoding",
-        canDrop(notEq(plain, nElements + 10), ccmd, dictionaryStore));
+    assertThat(canDrop(notEq(plain, nElements + 10), ccmd, dictionaryStore))
+        .as("Should never drop block using plain encoding")
+        .isFalse();
 
     verifyNoInteractions(dictionaryStore);
   }
@@ -764,57 +1140,62 @@ public class DictionaryFilterTest {
   public void testEqMissingColumn() throws Exception {
     BinaryColumn b = binaryColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for non-null query", canDrop(eq(b, Binary.fromString("any")), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, Binary.fromString("any")), ccmd, dictionaries))
+        .as("Should drop block for non-null query")
+        .isTrue();
 
-    assertFalse("Should not drop block null query", canDrop(eq(b, null), ccmd, dictionaries));
+    assertThat(canDrop(eq(b, null), ccmd, dictionaries))
+        .as("Should not drop block null query")
+        .isFalse();
   }
 
   @Test
   public void testNotEqMissingColumn() throws Exception {
     BinaryColumn b = binaryColumn("missing_column");
 
-    assertFalse(
-        "Should not drop block for non-null query",
-        canDrop(notEq(b, Binary.fromString("any")), ccmd, dictionaries));
+    assertThat(canDrop(notEq(b, Binary.fromString("any")), ccmd, dictionaries))
+        .as("Should not drop block for non-null query")
+        .isFalse();
 
-    assertTrue("Should not drop block null query", canDrop(notEq(b, null), ccmd, dictionaries));
+    assertThat(canDrop(notEq(b, null), ccmd, dictionaries))
+        .as("Should not drop block null query")
+        .isTrue();
   }
 
   @Test
   public void testLtMissingColumn() throws Exception {
     BinaryColumn b = binaryColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for any non-null query",
-        canDrop(lt(b, Binary.fromString("any")), ccmd, dictionaries));
+    assertThat(canDrop(lt(b, Binary.fromString("any")), ccmd, dictionaries))
+        .as("Should drop block for any non-null query")
+        .isTrue();
   }
 
   @Test
   public void testLtEqMissingColumn() throws Exception {
     BinaryColumn b = binaryColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for any non-null query",
-        canDrop(ltEq(b, Binary.fromString("any")), ccmd, dictionaries));
+    assertThat(canDrop(ltEq(b, Binary.fromString("any")), ccmd, dictionaries))
+        .as("Should drop block for any non-null query")
+        .isTrue();
   }
 
   @Test
   public void testGtMissingColumn() throws Exception {
     BinaryColumn b = binaryColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for any non-null query",
-        canDrop(gt(b, Binary.fromString("any")), ccmd, dictionaries));
+    assertThat(canDrop(gt(b, Binary.fromString("any")), ccmd, dictionaries))
+        .as("Should drop block for any non-null query")
+        .isTrue();
   }
 
   @Test
   public void testGtEqMissingColumn() throws Exception {
     BinaryColumn b = binaryColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for any non-null query",
-        canDrop(gtEq(b, Binary.fromString("any")), ccmd, dictionaries));
+    assertThat(canDrop(gtEq(b, Binary.fromString("any")), ccmd, dictionaries))
+        .as("Should drop block for any non-null query")
+        .isTrue();
   }
 
   @Test
@@ -823,12 +1204,12 @@ public class DictionaryFilterTest {
     InInt32UDP nullAccepting = new InInt32UDP(Sets.newHashSet((Integer) null));
     IntColumn fake = intColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for null rejecting udp",
-        canDrop(userDefined(fake, nullRejecting), ccmd, dictionaries));
-    assertFalse(
-        "Should not drop block for null accepting udp",
-        canDrop(userDefined(fake, nullAccepting), ccmd, dictionaries));
+    assertThat(canDrop(userDefined(fake, nullRejecting), ccmd, dictionaries))
+        .as("Should drop block for null rejecting udp")
+        .isTrue();
+    assertThat(canDrop(userDefined(fake, nullAccepting), ccmd, dictionaries))
+        .as("Should not drop block for null accepting udp")
+        .isFalse();
   }
 
   @Test
@@ -837,12 +1218,12 @@ public class DictionaryFilterTest {
     InInt32UDP nullAccepting = new InInt32UDP(Sets.newHashSet((Integer) null));
     IntColumn fake = intColumn("missing_column");
 
-    assertTrue(
-        "Should drop block for null accepting udp",
-        canDrop(LogicalInverseRewriter.rewrite(not(userDefined(fake, nullAccepting))), ccmd, dictionaries));
-    assertFalse(
-        "Should not drop block for null rejecting udp",
-        canDrop(LogicalInverseRewriter.rewrite(not(userDefined(fake, nullRejecting))), ccmd, dictionaries));
+    assertThat(canDrop(LogicalInverseRewriter.rewrite(not(userDefined(fake, nullAccepting))), ccmd, dictionaries))
+        .as("Should drop block for null accepting udp")
+        .isTrue();
+    assertThat(canDrop(LogicalInverseRewriter.rewrite(not(userDefined(fake, nullRejecting))), ccmd, dictionaries))
+        .as("Should not drop block for null rejecting udp")
+        .isFalse();
   }
 
   @Test
@@ -857,10 +1238,18 @@ public class DictionaryFilterTest {
     Operators.Contains<Binary> x = contains(eq(col, Binary.fromString("x")));
     Operators.Contains<Binary> y = contains(eq(col, Binary.fromString("y")));
 
-    assertTrue("Should drop when either predicate must be false", canDrop(and(B, y), ccmd, dictionaries));
-    assertTrue("Should drop when either predicate must be false", canDrop(and(x, C), ccmd, dictionaries));
-    assertTrue("Should drop when either predicate must be false", canDrop(and(B, C), ccmd, dictionaries));
-    assertFalse("Should not drop when either predicate could be true", canDrop(and(x, y), ccmd, dictionaries));
+    assertThat(canDrop(and(B, y), ccmd, dictionaries))
+        .as("Should drop when either predicate must be false")
+        .isTrue();
+    assertThat(canDrop(and(x, C), ccmd, dictionaries))
+        .as("Should drop when either predicate must be false")
+        .isTrue();
+    assertThat(canDrop(and(B, C), ccmd, dictionaries))
+        .as("Should drop when either predicate must be false")
+        .isTrue();
+    assertThat(canDrop(and(x, y), ccmd, dictionaries))
+        .as("Should not drop when either predicate could be true")
+        .isFalse();
   }
 
   @Test
@@ -875,10 +1264,18 @@ public class DictionaryFilterTest {
     Operators.Contains<Binary> x = contains(eq(col, Binary.fromString("x")));
     Operators.Contains<Binary> y = contains(eq(col, Binary.fromString("y")));
 
-    assertFalse("Should not drop when one predicate could be true", canDrop(or(B, y), ccmd, dictionaries));
-    assertFalse("Should not drop when one predicate could be true", canDrop(or(x, C), ccmd, dictionaries));
-    assertTrue("Should drop when both predicates must be false", canDrop(or(B, C), ccmd, dictionaries));
-    assertFalse("Should not drop when one predicate could be true", canDrop(or(x, y), ccmd, dictionaries));
+    assertThat(canDrop(or(B, y), ccmd, dictionaries))
+        .as("Should not drop when one predicate could be true")
+        .isFalse();
+    assertThat(canDrop(or(x, C), ccmd, dictionaries))
+        .as("Should not drop when one predicate could be true")
+        .isFalse();
+    assertThat(canDrop(or(B, C), ccmd, dictionaries))
+        .as("Should drop when both predicates must be false")
+        .isTrue();
+    assertThat(canDrop(or(x, y), ccmd, dictionaries))
+        .as("Should not drop when one predicate could be true")
+        .isFalse();
   }
 
   private static final class InInt32UDP extends UserDefinedPredicate<Integer> implements Serializable {

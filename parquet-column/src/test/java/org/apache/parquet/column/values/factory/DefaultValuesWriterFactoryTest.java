@@ -23,8 +23,7 @@ import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BOOLEAN;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FLOAT;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.apache.parquet.schema.Types.required;
-import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Field;
 import org.apache.parquet.bytes.ByteBufferAllocator;
@@ -33,6 +32,7 @@ import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.column.values.ValuesWriter;
+import org.apache.parquet.column.values.alp.AlpValuesWriter;
 import org.apache.parquet.column.values.bytestreamsplit.ByteStreamSplitValuesWriter;
 import org.apache.parquet.column.values.delta.DeltaBinaryPackingValuesWriter;
 import org.apache.parquet.column.values.delta.DeltaBinaryPackingValuesWriterForLong;
@@ -52,7 +52,7 @@ import org.apache.parquet.column.values.rle.RunLengthBitPackingHybridValuesWrite
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 public class DefaultValuesWriterFactoryTest {
 
@@ -462,6 +462,30 @@ public class DefaultValuesWriterFactoryTest {
   }
 
   @Test
+  public void testFloat_V1_WithAlp() {
+    testFloatingPoint_WithAlp(
+        PrimitiveTypeName.FLOAT, WriterVersion.PARQUET_1_0, AlpValuesWriter.FloatAlpValuesWriter.class);
+  }
+
+  @Test
+  public void testDouble_V1_WithAlp() {
+    testFloatingPoint_WithAlp(
+        PrimitiveTypeName.DOUBLE, WriterVersion.PARQUET_1_0, AlpValuesWriter.DoubleAlpValuesWriter.class);
+  }
+
+  @Test
+  public void testFloat_V2_WithAlp() {
+    testFloatingPoint_WithAlp(
+        PrimitiveTypeName.FLOAT, WriterVersion.PARQUET_2_0, AlpValuesWriter.FloatAlpValuesWriter.class);
+  }
+
+  @Test
+  public void testDouble_V2_WithAlp() {
+    testFloatingPoint_WithAlp(
+        PrimitiveTypeName.DOUBLE, WriterVersion.PARQUET_2_0, AlpValuesWriter.DoubleAlpValuesWriter.class);
+  }
+
+  @Test
   public void testColumnWiseDictionaryWithFalseDefault() {
     ValuesWriterFactory factory = getDefaultFactory(
         WriterVersion.PARQUET_2_0, false, "binary_dict", "boolean_dict", "float_dict", "int32_dict");
@@ -632,6 +656,36 @@ public class DefaultValuesWriterFactoryTest {
         PlainValuesWriter.class);
   }
 
+  private void testFloatingPoint_WithAlp(
+      PrimitiveTypeName typeName, WriterVersion writerVersion, Class<? extends ValuesWriter> alpWriterClass) {
+    // Cross-column ALP without a dictionary: the ALP writer is produced directly.
+    doTestValueWriter(
+        createColumnDescriptor(typeName),
+        ParquetProperties.builder()
+            .withWriterVersion(writerVersion)
+            .withDictionaryEncoding(false)
+            .withAlp()
+            .build(),
+        alpWriterClass);
+    // Cross-column ALP with a dictionary: the ALP writer is the dictionary's fallback.
+    doTestValueWriter(
+        createColumnDescriptor(typeName),
+        ParquetProperties.builder()
+            .withWriterVersion(writerVersion)
+            .withAlp()
+            .build(),
+        DictionaryValuesWriter.class,
+        alpWriterClass);
+    // Per-column ALP: only colA opts in, colB keeps the plain fallback.
+    ParquetProperties properties = ParquetProperties.builder()
+        .withWriterVersion(writerVersion)
+        .withDictionaryEncoding(false)
+        .withAlp("colA")
+        .build();
+    doTestValueWriter(createColumnDescriptor(typeName, "colA"), properties, alpWriterClass);
+    doTestValueWriter(createColumnDescriptor(typeName, "colB"), properties, PlainValuesWriter.class);
+  }
+
   private void validateFactory(
       ValuesWriterFactory factory,
       PrimitiveTypeName typeName,
@@ -795,10 +849,7 @@ public class DefaultValuesWriterFactoryTest {
   }
 
   private void validateWriterType(ValuesWriter writer, Class<? extends ValuesWriter> valuesWriterClass) {
-    assertTrue(
-        "Not instance of " + valuesWriterClass.getName() + ": actual class is "
-            + writer.getClass().getName(),
-        valuesWriterClass.isInstance(writer));
+    assertThat(writer).isInstanceOf(valuesWriterClass);
   }
 
   private void validateFallbackWriter(
@@ -841,14 +892,17 @@ public class DefaultValuesWriterFactoryTest {
     ValuesWriter writerA2 = propsA.getValuesWriterFactory().newValuesWriter(col);
 
     // All writers from propsA should use allocatorA
-    assertSame("writerA should use allocatorA", allocatorA, getDictionaryWriterAllocator(writerA));
-    assertSame(
-        "writerA2 should use allocatorA (not allocatorB from later initialization)",
-        allocatorA,
-        getDictionaryWriterAllocator(writerA2));
+    assertThat(getDictionaryWriterAllocator(writerA))
+        .as("writerA should use allocatorA")
+        .isSameAs(allocatorA);
+    assertThat(getDictionaryWriterAllocator(writerA2))
+        .as("writerA2 should use allocatorA (not allocatorB from later initialization)")
+        .isSameAs(allocatorA);
 
     // Writers from propsB should use allocatorB
-    assertSame("writerB should use allocatorB", allocatorB, getDictionaryWriterAllocator(writerB));
+    assertThat(getDictionaryWriterAllocator(writerB))
+        .as("writerB should use allocatorB")
+        .isSameAs(allocatorB);
   }
 
   private static ByteBufferAllocator getDictionaryWriterAllocator(ValuesWriter writer) throws Exception {

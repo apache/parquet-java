@@ -18,78 +18,41 @@
  */
 package org.apache.parquet.hadoop.codec;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A Helper class which use reflections to clean up DirectBuffer. It's implemented for
- * better compatibility with both java8 and java9+, because the Cleaner class is moved to
- * another place since java9+.
+ * A helper class which uses {@code sun.misc.Unsafe.invokeCleaner} to explicitly free
+ * direct ByteBuffers.
  * <p>
- * Strongly inspired by:
- * https://github.com/apache/tomcat/blob/master/java/org/apache/tomcat/util/buf/ByteBufferUtils.java
+ * {@code sun.misc.Unsafe} is looked up reflectively to avoid a compile-time dependency on the
+ * {@code jdk.unsupported} module. If it is not available (for example, on JVMs that block access
+ * to it), cleaning is a no-op and direct buffers are freed by the garbage collector instead.
  */
 public class CleanUtil {
   private static final Logger logger = LoggerFactory.getLogger(CleanUtil.class);
 
-  private static final Object unsafe;
-  private static final Method cleanerMethod;
-  private static final Method cleanMethod;
-  private static final Method invokeCleanerMethod;
-
-  private static final int majorVersion =
-      Integer.parseInt(System.getProperty("java.version").split("\\D+")[0]);
+  // Unsafe.invokeCleaner(ByteBuffer) bound to the Unsafe instance, or null if unavailable
+  private static final MethodHandle INVOKE_CLEANER;
 
   static {
-    final ByteBuffer tempBuffer = ByteBuffer.allocateDirect(0);
-    Method cleanerMethodLocal = null;
-    Method cleanMethodLocal = null;
-    Object unsafeLocal = null;
-    Method invokeCleanerMethodLocal = null;
-    if (majorVersion >= 9) {
-      try {
-        final Class<?> clazz = Class.forName("sun.misc.Unsafe");
-        final Field theUnsafe = clazz.getDeclaredField("theUnsafe");
-        theUnsafe.setAccessible(true);
-        unsafeLocal = theUnsafe.get(null);
-        invokeCleanerMethodLocal = clazz.getMethod("invokeCleaner", ByteBuffer.class);
-        invokeCleanerMethodLocal.invoke(unsafeLocal, tempBuffer);
-      } catch (IllegalAccessException
-          | IllegalArgumentException
-          | InvocationTargetException
-          | NoSuchMethodException
-          | SecurityException
-          | ClassNotFoundException
-          | NoSuchFieldException e) {
-        logger.warn("Cannot use direct ByteBuffer cleaner, memory leaking may occur", e);
-        unsafeLocal = null;
-        invokeCleanerMethodLocal = null;
-      }
-    } else {
-      try {
-        cleanerMethodLocal = tempBuffer.getClass().getMethod("cleaner");
-        cleanerMethodLocal.setAccessible(true);
-        final Object cleanerObject = cleanerMethodLocal.invoke(tempBuffer);
-        cleanMethodLocal = cleanerObject.getClass().getMethod("clean");
-        cleanMethodLocal.invoke(cleanerObject);
-      } catch (NoSuchMethodException
-          | SecurityException
-          | IllegalAccessException
-          | IllegalArgumentException
-          | InvocationTargetException e) {
-        logger.warn("Cannot use direct ByteBuffer cleaner, memory leaking may occur", e);
-        cleanerMethodLocal = null;
-        cleanMethodLocal = null;
-      }
+    MethodHandle invokeCleaner = null;
+    try {
+      final Class<?> clazz = Class.forName("sun.misc.Unsafe");
+      final Field theUnsafe = clazz.getDeclaredField("theUnsafe");
+      theUnsafe.setAccessible(true);
+      invokeCleaner = MethodHandles.lookup()
+          .findVirtual(clazz, "invokeCleaner", MethodType.methodType(void.class, ByteBuffer.class))
+          .bindTo(theUnsafe.get(null));
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      logger.warn("Cannot use direct ByteBuffer cleaner, memory leaking may occur", e);
     }
-    cleanerMethod = cleanerMethodLocal;
-    cleanMethod = cleanMethodLocal;
-    unsafe = unsafeLocal;
-    invokeCleanerMethod = invokeCleanerMethodLocal;
+    INVOKE_CLEANER = invokeCleaner;
   }
 
   private CleanUtil() {
@@ -97,23 +60,14 @@ public class CleanUtil {
   }
 
   public static void cleanDirectBuffer(ByteBuffer buf) {
-    if (cleanMethod != null) {
+    if (INVOKE_CLEANER != null) {
       try {
-        cleanMethod.invoke(cleanerMethod.invoke(buf));
-      } catch (IllegalAccessException
-          | IllegalArgumentException
-          | InvocationTargetException
-          | SecurityException e) {
-        logger.warn("Error while cleaning up the DirectBuffer", e);
-      }
-    } else if (invokeCleanerMethod != null) {
-      try {
-        invokeCleanerMethod.invoke(unsafe, buf);
-      } catch (IllegalAccessException
-          | IllegalArgumentException
-          | InvocationTargetException
-          | SecurityException e) {
-        logger.warn("Error while cleaning up the DirectBuffer", e);
+        INVOKE_CLEANER.invokeExact(buf);
+      } catch (Error e) {
+        throw e;
+      } catch (Throwable t) {
+        // e.g. IllegalArgumentException if buf is not direct, or is a slice or duplicate
+        logger.warn("Error while cleaning up the DirectBuffer", t);
       }
     }
   }
