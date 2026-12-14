@@ -19,11 +19,10 @@
 package org.apache.parquet.hadoop;
 
 import static org.apache.parquet.filter.ColumnPredicates.equalTo;
-import static org.apache.parquet.filter2.predicate.FilterApi.and;
+import static org.apache.parquet.filter2.predicate.FilterApi.contains;
 import static org.apache.parquet.filter2.predicate.FilterApi.eq;
-import static org.apache.parquet.filter2.predicate.FilterApi.gtEq;
 import static org.apache.parquet.filter2.predicate.FilterApi.intColumn;
-import static org.apache.parquet.filter2.predicate.FilterApi.ltEq;
+import static org.apache.parquet.filter2.predicate.FilterApi.or;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FLOAT;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,11 +33,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.bytes.BytesUtils;
+import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.column.page.DataPage;
 import org.apache.parquet.column.page.DataPageV1;
@@ -101,59 +103,86 @@ public class TestVectorReadWrite {
 
   private static MessageType mixedSchema() {
     return MessageTypeParser.parseMessageType("message m {"
-        + " required int32 id;"
-        + " required group f (FINITE_VECTOR(5)) { repeated group list { required float element; } }"
-        + " optional group o (FINITE_VECTOR(2)) { repeated group list { required int32 element; } }"
-        + " optional group a { required group h (FINITE_VECTOR(2)) { repeated group list {"
-        + " required fixed_len_byte_array(2) element (FLOAT16); } } }"
-        + " repeated group outer { required group d (FINITE_VECTOR(2)) { repeated group list {"
-        + " required double element; } } }"
-        + " required group b (FINITE_VECTOR(2)) { repeated group list { required boolean element; } }"
-        + " required group l (FINITE_VECTOR(1)) { repeated group list { required int64 element; } }"
-        + " required group s (FINITE_VECTOR(1)) { repeated group list {"
+        + " required group vector_float (FINITE_VECTOR(5)) { repeated group list {"
+        + " required float element; } }"
+        + " required group vector_double (FINITE_VECTOR(3)) { repeated group list {"
+        + " required double element; } }"
+        + " required group vector_flba (FINITE_VECTOR(2)) { repeated group list {"
+        + " required fixed_len_byte_array(2) element (FLOAT16); } }"
+        + " required group vector_i64 (FINITE_VECTOR(2)) { repeated group list {"
+        + " required int64 element; } }"
+        + " required group vector_i32 (FINITE_VECTOR(1)) { repeated group list {"
+        + " required int32 element; } }"
+        + " required group vector_short (FINITE_VECTOR(1)) { repeated group list {"
         + " required int32 element (INTEGER(16,true)); } }"
-        + " required group u (FINITE_VECTOR(1)) { repeated group list {"
+        + " required group vector_unsigned_long (FINITE_VECTOR(1)) { repeated group list {"
         + " required int64 element (INTEGER(64,false)); } }"
-        + " required group dec (FINITE_VECTOR(1)) { repeated group list {"
+        + " required group vector_int_decimal (FINITE_VECTOR(1)) { repeated group list {"
         + " required int32 element (DECIMAL(9,2)); } }"
-        + " required group bytes (FINITE_VECTOR(1)) { repeated group list {"
-        + " required fixed_len_byte_array(4) element (DECIMAL(9,2)); } } }");
+        + " required group vector_flba_decimal (FINITE_VECTOR(1)) { repeated group list {"
+        + " required fixed_len_byte_array(4) element (DECIMAL(9,2)); } }"
+        + " required group vector_decimal64 (FINITE_VECTOR(1)) { repeated group list {"
+        + " required int64 element (DECIMAL(18,2)); } }"
+        + " required group vector_boolean (FINITE_VECTOR(2)) { repeated group list {"
+        + " required boolean element; } }"
+        + " optional group vector_nested { required group vec (FINITE_VECTOR(2)) {"
+        + " repeated group list { required int32 element; } } }"
+        + " optional group vector_nullable (FINITE_VECTOR(2)) { repeated group list {"
+        + " required int32 element; } }"
+        + " required group vector_list (LIST) { repeated group list {"
+        + " optional group element (FINITE_VECTOR(2)) { repeated group list {"
+        + " required int32 element; } } } } }");
   }
 
   private static List<Group> mixedRows() {
     List<Group> rows = new ArrayList<>();
     SimpleGroupFactory factory = new SimpleGroupFactory(mixedSchema());
+    int[][][] lists = {{}, {null}, {{1, 2}}, {{3, 4}, {5, 6}}, {null, {7, 8}}, {{9, 10}, null, {11, 12}}};
     for (int i = 0; i < 6; i++) {
-      Group row = factory.newGroup().append("id", i);
-      Group f = row.addGroup("f");
+      Group row = factory.newGroup();
+      Group vector = row.addGroup("vector_float");
       for (float value : new float[] {i + 0.5f, -0.0f, Float.MIN_VALUE, -0.25f, 100.0f}) {
-        f.addGroup("list").append("element", value);
+        vector.addGroup("list").append("element", value);
       }
-      if (i % 2 != 0) {
-        Group o = row.addGroup("o");
-        o.addGroup("list").append("element", 7);
-        o.addGroup("list").append("element", 8);
+      Group doubles = row.addGroup("vector_double");
+      for (double value : new double[] {i + 0.25d, -0.0d, Double.MIN_VALUE}) {
+        doubles.addGroup("list").append("element", value);
       }
-      if (i != 1 && i != 4) {
-        Group h = row.addGroup("a").addGroup("h");
-        h.addGroup("list").append("element", Binary.fromConstantByteArray(new byte[] {0, (byte) 0x80}));
-        h.addGroup("list").append("element", Binary.fromConstantByteArray(new byte[] {1, 0}));
-      }
-      for (int j = 0; j < i % 3; j++) {
-        Group d = row.addGroup("outer").addGroup("d");
-        d.addGroup("list").append("element", -0.0d);
-        d.addGroup("list").append("element", Double.MIN_VALUE);
-      }
-      Group b = row.addGroup("b");
-      b.addGroup("list").append("element", true);
-      b.addGroup("list").append("element", false);
-      row.addGroup("l").addGroup("list").append("element", 9L);
-      row.addGroup("s").addGroup("list").append("element", -7);
-      row.addGroup("u").addGroup("list").append("element", 9L);
-      row.addGroup("dec").addGroup("list").append("element", 125);
-      row.addGroup("bytes")
+      Group half = row.addGroup("vector_flba");
+      half.addGroup("list").append("element", Binary.fromConstantByteArray(new byte[] {0, (byte) 0x80}));
+      half.addGroup("list").append("element", Binary.fromConstantByteArray(new byte[] {1, 0}));
+      Group longs = row.addGroup("vector_i64");
+      longs.addGroup("list").append("element", 9L);
+      longs.addGroup("list").append("element", 10L);
+      row.addGroup("vector_i32").addGroup("list").append("element", i);
+      row.addGroup("vector_short").addGroup("list").append("element", -7);
+      row.addGroup("vector_unsigned_long").addGroup("list").append("element", -1L);
+      row.addGroup("vector_int_decimal").addGroup("list").append("element", 125);
+      row.addGroup("vector_flba_decimal")
           .addGroup("list")
           .append("element", Binary.fromConstantByteArray(new byte[] {0, 0, 0x7c, 0}));
+      row.addGroup("vector_decimal64").addGroup("list").append("element", 123456789012345678L);
+      Group bool = row.addGroup("vector_boolean");
+      bool.addGroup("list").append("element", true);
+      bool.addGroup("list").append("element", false);
+      if (i != 1 && i != 4) {
+        Group nested = row.addGroup("vector_nested").addGroup("vec");
+        nested.addGroup("list").append("element", 7);
+        nested.addGroup("list").append("element", 8);
+      }
+      if (i >= 2) {
+        Group nullable = row.addGroup("vector_nullable");
+        nullable.addGroup("list").append("element", 7);
+        nullable.addGroup("list").append("element", 8);
+      }
+      Group list = row.addGroup("vector_list");
+      for (int[] values : lists[i]) {
+        Group entry = list.addGroup("list");
+        if (values != null) {
+          Group element = entry.addGroup("element");
+          for (int value : values) element.addGroup("list").append("element", value);
+        }
+      }
       rows.add(row);
     }
     return rows;
@@ -181,10 +210,9 @@ public class TestVectorReadWrite {
     Files.write(local, rewritten.toByteArray());
   }
 
-  private static Path referenceFile(String name) throws java.net.URISyntaxException {
-    return new Path(java.nio.file.Path.of(
-            TestVectorReadWrite.class.getResource("/vector/" + name).toURI())
-        .toUri());
+  private static Path referenceFile(String name) throws IOException {
+    Path path = new InterOpTester().GetInterOpFile(name, "dd09f3582a7aa86ad6cc6d8445972c845b7b9698");
+    return new Path(java.nio.file.Path.of(path.toString()).toUri());
   }
 
   private static List<Group> listRows(MessageType schema, int... lengths) {
@@ -249,7 +277,7 @@ public class TestVectorReadWrite {
       List<org.apache.parquet.format.SchemaElement> vectors = readFooter(legacy).getSchema().stream()
           .filter(element -> element.getConverted_type() == org.apache.parquet.format.ConvertedType.LIST)
           .toList();
-      assertThat(vectors).hasSize(10);
+      assertThat(vectors).hasSize(15);
       try (ParquetReader<Group> reader =
           ParquetReader.builder(new GroupReadSupport(), legacy).build()) {
         for (Group expected : mixedRows()) assertRow(reader.read(), expected);
@@ -290,7 +318,7 @@ public class TestVectorReadWrite {
       assertThat(reader.getFooter().getBlocks()).hasSize(1);
       assertThat(reader.getFooter().getBlocks().get(0).getRowCount()).isEqualTo(6);
       try (PageReadStore pages = reader.readRowGroup(0)) {
-        PageReader f = pages.getPageReader(schema.getColumns().get(1));
+        PageReader f = pages.getPageReader(schema.getColumns().get(0));
         if (dictionary) {
           assertThat(f.readDictionaryPage()).isNotNull();
         } else {
@@ -306,7 +334,7 @@ public class TestVectorReadWrite {
             element.isSetLogicalType() && element.getLogicalType().isSetFINITE_VECTOR())
         .toList();
     assertThat(vectors)
-        .hasSize(10)
+        .hasSize(14)
         .extracting(element -> element.getConverted_type())
         .containsOnly(ConvertedType.LIST);
     assertThat((int) vectors.get(0).getLogicalType().getSetField().getThriftFieldId())
@@ -316,7 +344,8 @@ public class TestVectorReadWrite {
   private static void verifyFilteredRows(Path path) throws IOException {
     MessageType schema = mixedSchema();
     List<Group> expected = mixedRows();
-    var predicate = and(gtEq(intColumn("id"), 2), ltEq(intColumn("id"), 3));
+    var column = intColumn("vector_i32.list.element");
+    var predicate = or(contains(eq(column, 2)), contains(eq(column, 3)));
     try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), path)
         .withFilter(FilterCompat.get(predicate))
         .useColumnIndexFilter(true)
@@ -341,7 +370,8 @@ public class TestVectorReadWrite {
       RecordReader<Group> records = columns.getRecordReader(
           pages,
           new GroupRecordConverter(schema),
-          FilterCompat.get(org.apache.parquet.filter.ColumnRecordFilter.column("id", equalTo(3))));
+          FilterCompat.get(org.apache.parquet.filter.ColumnRecordFilter.column(
+              "vector_i32.list.element", equalTo(3))));
       assertRow(records.read(), expected.get(3));
       assertThat(records.read()).isNull();
     }
@@ -396,22 +426,46 @@ public class TestVectorReadWrite {
   }
 
   @ParameterizedTest
-  @CsvSource({"vector_mixed_v1_plain.parquet,PARQUET_1_0,false", "vector_mixed_v2_dictionary.parquet,PARQUET_2_0,true"
-  })
-  public void testVectorReferenceFile(String name, WriterVersion version, boolean dictionary) throws Exception {
-    verifyMixedFile(referenceFile(name), version, dictionary);
+  @CsvSource({"finite_vector_v1.parquet,PARQUET_1_0", "finite_vector_v2.parquet,PARQUET_2_0"})
+  public void testVectorReferenceFile(String name, WriterVersion version) throws Exception {
+    Path path = referenceFile(name);
+    verifyMixedFile(path, version, false);
+    Set<Encoding> encodings = EnumSet.noneOf(Encoding.class);
+    try (ParquetFileReader reader =
+            ParquetFileReader.open(new LocalInputFile(java.nio.file.Path.of(path.toUri())));
+        PageReadStore pages = reader.readRowGroup(0)) {
+      var stats =
+          reader.getFooter().getBlocks().get(0).getColumns().get(0).getSizeStatistics();
+      assertThat(stats.getRepetitionLevelHistogram()).containsExactly(6L, 24L);
+      for (var column : mixedSchema().getColumns()) {
+        PageReader pageReader = pages.getPageReader(column);
+        DataPage page;
+        while ((page = pageReader.readPage()) != null) {
+          encodings.add(
+              page instanceof DataPageV1
+                  ? ((DataPageV1) page).getValueEncoding()
+                  : ((DataPageV2) page).getDataEncoding());
+        }
+      }
+    }
+    assertThat(encodings)
+        .contains(
+            Encoding.PLAIN,
+            version == WriterVersion.PARQUET_1_0 ? Encoding.PLAIN_DICTIONARY : Encoding.RLE_DICTIONARY);
+    if (version == WriterVersion.PARQUET_2_0) {
+      assertThat(encodings).contains(Encoding.DELTA_BINARY_PACKED);
+    }
   }
 
   @Test
   public void testSplitVectorFile() throws Exception {
-    Path path = referenceFile("vector_split_v1.parquet");
-    MessageType schema = schema("required", 5, false);
-    assertVectorRows(readGroups(path, schema), 5, 5);
+    Path path = referenceFile("finite_vector_v1.parquet");
+    MessageType schema = mixedSchema();
     try (ParquetFileReader reader =
             ParquetFileReader.open(new LocalInputFile(java.nio.file.Path.of(path.toUri())));
         PageReadStore pages = reader.readRowGroup(0)) {
       PageReader column = pages.getPageReader(schema.getColumns().get(0));
-      for (int count : new int[] {3, 4, 3}) {
+      for (int count : new int[] {3, 4, 23}) {
         DataPageV1 page = (DataPageV1) column.readPage();
         assertThat(page.getValueCount()).isEqualTo(count);
       }
@@ -428,7 +482,8 @@ public class TestVectorReadWrite {
             .setNum_elements(6));
     assertThatThrownBy(() -> readGroups(invalid, schema))
         .isInstanceOf(ParquetDecodingException.class)
-        .hasMessage("Invalid FINITE_VECTOR length for [v, list, element]: expected 6 elements, got 5");
+        .hasMessage(
+            "Invalid FINITE_VECTOR length for [vector_float, list, element]: expected 6 elements, got 5");
   }
 
   @ParameterizedTest
