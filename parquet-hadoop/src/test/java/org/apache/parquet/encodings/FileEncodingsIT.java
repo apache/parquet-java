@@ -61,8 +61,10 @@ import org.apache.parquet.statistics.TestStatistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.Logger;
@@ -73,6 +75,8 @@ import org.slf4j.LoggerFactory;
  * Each test runs against all Parquet writer versions.
  * All data types are validating with and without dictionary encoding.
  */
+@ParameterizedClass(name = "{0}/{1}")
+@MethodSource("getParameters")
 public class FileEncodingsIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(FileEncodingsIT.class);
@@ -95,6 +99,12 @@ public class FileEncodingsIT {
   private static RandomValues.FixedGenerator fixedBinaryGenerator;
 
   // Parameters
+  @Parameter(0)
+  private PrimitiveTypeName paramTypeName;
+
+  @Parameter(1)
+  private CompressionCodecName compression;
+
   private TrackingByteBufferAllocator allocator;
 
   static Stream<Arguments> getParameters() {
@@ -147,10 +157,8 @@ public class FileEncodingsIT {
     allocator.close();
   }
 
-  @ParameterizedTest(name = "{0}/{1}")
-  @MethodSource("getParameters")
-  public void testFileEncodingsWithoutDictionary(PrimitiveTypeName paramTypeName, CompressionCodecName compression)
-      throws Exception {
+  @Test
+  public void testFileEncodingsWithoutDictionary() throws Exception {
     final boolean DISABLE_DICTIONARY = false;
     List<?> randomValues;
     randomValues = generateRandomValues(paramTypeName, RECORD_COUNT);
@@ -177,10 +185,8 @@ public class FileEncodingsIT {
     }
   }
 
-  @ParameterizedTest(name = "{0}/{1}")
-  @MethodSource("getParameters")
-  public void testFileEncodingsWithDictionary(PrimitiveTypeName paramTypeName, CompressionCodecName compression)
-      throws Exception {
+  @Test
+  public void testFileEncodingsWithDictionary() throws Exception {
     final boolean ENABLE_DICTIONARY = true;
     List<?> dictionaryValues = generateDictionaryValues(paramTypeName, RECORD_COUNT);
 

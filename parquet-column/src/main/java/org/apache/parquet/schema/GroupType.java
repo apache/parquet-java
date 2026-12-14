@@ -130,6 +130,17 @@ public class GroupType extends Type {
     }
   }
 
+  GroupType(GroupType toCopy, String newName) {
+    super(toCopy, newName);
+    this.fields = toCopy.fields;
+    this.indexByName = toCopy.indexByName;
+  }
+
+  @Override
+  public GroupType withName(String newName) {
+    return new GroupType(this, newName);
+  }
+
   /**
    * @param id the field id
    * @return a new GroupType with the same fields and a new id
@@ -393,18 +404,8 @@ public class GroupType extends Type {
         toMerge.getRepetition(),
         getName(),
         toMerge.getLogicalTypeAnnotation(),
-        mergeFields(toMerge.asGroupType()),
+        mergeFields(toMerge.asGroupType(), strict),
         getId());
-  }
-
-  /**
-   * produces the list of fields resulting from merging toMerge into the fields of this
-   *
-   * @param toMerge the group containing the fields to merge
-   * @return the merged list
-   */
-  List<Type> mergeFields(GroupType toMerge) {
-    return mergeFields(toMerge, true);
   }
 
   /**

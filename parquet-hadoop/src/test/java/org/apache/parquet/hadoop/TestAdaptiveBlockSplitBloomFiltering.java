@@ -31,13 +31,30 @@ import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.io.InputFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass
+@MethodSource("fileAndEncryption")
 public class TestAdaptiveBlockSplitBloomFiltering {
 
+  @Parameter(0)
+  private Path file;
+
+  @Parameter(1)
+  private boolean isEncrypted;
+
   private final TestBloomFiltering bloomTests = new TestBloomFiltering();
+
+  @BeforeEach
+  public void setUpBloomTests() {
+    bloomTests.file = file;
+    bloomTests.isEncrypted = isEncrypted;
+  }
 
   @BeforeAll
   public static void createFiles() throws IOException {
@@ -53,21 +70,18 @@ public class TestAdaptiveBlockSplitBloomFiltering {
     return TestBloomFiltering.fileAndEncryption();
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testSimpleFiltering(Path file, boolean isEncrypted) throws IOException {
-    bloomTests.testSimpleFiltering(file, isEncrypted);
+  @Test
+  public void testSimpleFiltering() throws IOException {
+    bloomTests.testSimpleFiltering();
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void testNestedFiltering(Path file, boolean isEncrypted) throws IOException {
-    bloomTests.testNestedFiltering(file, isEncrypted);
+  @Test
+  public void testNestedFiltering() throws IOException {
+    bloomTests.testNestedFiltering();
   }
 
-  @ParameterizedTest
-  @MethodSource("fileAndEncryption")
-  public void checkBloomFilterSize(Path file, boolean isEncrypted) throws IOException {
+  @Test
+  public void checkBloomFilterSize() throws IOException {
     FileDecryptionProperties fileDecryptionProperties = bloomTests.getFileDecryptionProperties(isEncrypted);
     final ParquetReadOptions readOptions = ParquetReadOptions.builder()
         .withDecryption(fileDecryptionProperties)
