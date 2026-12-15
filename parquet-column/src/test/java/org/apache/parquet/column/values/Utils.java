@@ -20,7 +20,6 @@ package org.apache.parquet.column.values;
 
 import java.io.IOException;
 import java.util.Random;
-import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.parquet.bytes.ByteBufferInputStream;
 import org.apache.parquet.io.api.Binary;
 
@@ -28,13 +27,19 @@ import org.apache.parquet.io.api.Binary;
  * Test Utility class
  */
 public class Utils {
+  private static final String ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   private static Random randomLen = new Random();
 
   public static String[] getRandomStringSamples(int numSamples, int maxLength) {
     String[] samples = new String[numSamples];
     for (int i = 0; i < numSamples; i++) {
       int maxLen = randomLen.nextInt(maxLength);
-      samples[i] = RandomStringUtils.randomAlphanumeric(0, maxLen);
+      int length = maxLen == 0 ? 0 : randomLen.nextInt(maxLen);
+      char[] chars = new char[length];
+      for (int j = 0; j < length; j++) {
+        chars[j] = ALPHANUMERIC.charAt(randomLen.nextInt(ALPHANUMERIC.length()));
+      }
+      samples[i] = new String(chars);
     }
     return samples;
   }
