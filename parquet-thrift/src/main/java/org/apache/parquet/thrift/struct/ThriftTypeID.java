@@ -111,7 +111,8 @@ public enum ThriftTypeID {
   }
 
   public static ThriftTypeID fromByte(byte type) {
-    return types[type];
+    // Thrift's Java-only ENUM value is -1, stored at the end of the array.
+    return types[type == TType.ENUM ? 17 : type];
   }
 
   public byte getSerializedThriftType() {

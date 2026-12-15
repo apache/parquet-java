@@ -42,7 +42,6 @@ import com.google.protobuf.UInt64Value;
 import com.google.protobuf.util.Timestamps;
 import com.google.type.Date;
 import com.google.type.TimeOfDay;
-import com.twitter.elephantbird.util.Protobufs;
 import java.lang.reflect.Array;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -174,7 +173,7 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
           throw new BadConfigurationException(msg + hint);
         }
       }
-      descriptor = Protobufs.getMessageDescriptor(protoMessage);
+      descriptor = ProtoUtils.getMessageDescriptor(protoMessage);
       extraMetaData.put(ProtoReadSupport.PB_CLASS, protoMessage.getName());
     }
 

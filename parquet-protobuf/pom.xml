@@ -30,7 +30,6 @@
   <packaging>jar</packaging>
 
   <properties>
-    <elephant-bird.version>4.4</elephant-bird.version>
     <protobuf.version>4.36.2</protobuf.version>
     <common-protos.version>2.82.0</common-protos.version>  <!-- make sure it's compatible with protobuf.version -->
     <truth-proto-extension.version>1.4.5</truth-proto-extension.version>
@@ -94,18 +93,6 @@
       <version>${project.version}</version>
     </dependency>
     <dependency>
-      <groupId>com.twitter.elephantbird</groupId>
-      <artifactId>elephant-bird-core</artifactId>
-      <version>${elephant-bird.version}</version>
-      <exclusions>
-        <!-- hadoop-lzo is not required for parquet build/tests and there are issues downloading it -->
-        <exclusion>
-          <groupId>com.hadoop.gplcompression</groupId>
-          <artifactId>hadoop-lzo</artifactId>
-        </exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-client</artifactId>
       <scope>provided</scope>
@@ -132,17 +119,6 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
-
-  <dependencyManagement>
-    <dependencies>
-      <!-- com.twitter.elephantbird brings in an older version of libthrift so we force to use our own one -->
-      <dependency>
-        <groupId>org.apache.thrift</groupId>
-        <artifactId>libthrift</artifactId>
-        <version>${format.thrift.version}</version>
-      </dependency>
-    </dependencies>
-  </dependencyManagement>
 
   <developers>
     <developer>

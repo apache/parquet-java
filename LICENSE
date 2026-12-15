@@ -201,6 +201,14 @@ This product includes code from Twitter's ElephantBird project.
 
 * parquet-hadoop's UnmaterializableRecordCounter.java includes code from
   ElephantBird's LzoRecordReader.java
+* parquet-hadoop's SerializationUtil.java includes code from
+  ElephantBird's HadoopUtils.java
+* parquet-thrift's ThriftStructDescriptor.java includes code from
+  ElephantBird's TStructDescriptor.java
+* parquet-protobuf's ProtoUtils.java includes code from ElephantBird's
+  Protobufs.java
+* parquet-thrift's address_book.thrift and nested_containers.thrift include
+  code from ElephantBird's address_book.thrift and test.thrift
 
 Copyright: 2012-2014 Twitter
 Home page: https://github.com/twitter/elephant-bird
