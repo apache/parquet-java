@@ -204,7 +204,6 @@
               <includeMavenTypes>direct</includeMavenTypes>
               <addSources>test</addSources>
               <addProtoSources>all</addProtoSources>
-              <includeMavenTypes>direct</includeMavenTypes>
               <outputDirectory>${project.build.directory}/generated-test-sources/java</outputDirectory>
               <inputDirectories>
                 <include>src/test/resources</include>
