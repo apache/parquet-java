@@ -24,9 +24,11 @@ import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.NANOS;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.bsonType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.dateType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.decimalType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.finiteVectorType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.float16Type;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.intType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.jsonType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.listType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.stringType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.timeType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.timestampType;
@@ -43,11 +45,166 @@ import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Type.Repetition;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestTypeBuildersWithLogicalTypes {
+  private static GroupType vector(Type element) {
+    return new GroupType(REQUIRED, "v", finiteVectorType(5), new GroupType(Repetition.REPEATED, "list", element));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, Integer.MAX_VALUE})
+  public void testVectorAnnotation(int length) {
+    GroupType vector = new GroupType(
+        REQUIRED,
+        "v",
+        finiteVectorType(length),
+        new GroupType(Repetition.REPEATED, "list", Types.required(FLOAT).named("element")));
+    MessageType schema = Types.buildMessage().addField(vector).named("m");
+    TypeUtil.checkValidWriteSchema(schema);
+    assertThat(MessageTypeParser.parseMessageType(schema.toString())).isEqualTo(schema);
+    assertThat(finiteVectorType(length)).asString().isEqualTo("FINITE_VECTOR(" + length + ")");
+    assertThat(finiteVectorType(length).getNumElements()).isEqualTo(length);
+    assertThat(finiteVectorType(length).toOriginalType()).isEqualTo(OriginalType.LIST);
+    assertThat(finiteVectorType(length)).isInstanceOf(LogicalTypeAnnotation.ListLogicalTypeAnnotation.class);
+    assertThat(finiteVectorType(length))
+        .isEqualTo(finiteVectorType(length))
+        .hasSameHashCodeAs(finiteVectorType(length));
+    assertThat(finiteVectorType(length)).isNotEqualTo(finiteVectorType(length == 1 ? 5 : 1));
+    assertThat(finiteVectorType(length)).isNotEqualTo(LogicalTypeAnnotation.listType());
+    assertThat(listType()).isNotEqualTo(finiteVectorType(length));
+  }
+
+  @Test
+  public void testVectorVisitorDispatch() {
+    LogicalTypeAnnotation.LogicalTypeAnnotationVisitor<String> listVisitor =
+        new LogicalTypeAnnotation.LogicalTypeAnnotationVisitor<String>() {
+          @Override
+          public Optional<String> visit(LogicalTypeAnnotation.ListLogicalTypeAnnotation list) {
+            return Optional.of("list");
+          }
+        };
+    assertThat(listType().accept(listVisitor)).contains("list");
+    assertThat(finiteVectorType(5).accept(listVisitor)).contains("list");
+
+    LogicalTypeAnnotation.LogicalTypeAnnotationVisitor<Integer> vectorVisitor =
+        new LogicalTypeAnnotation.LogicalTypeAnnotationVisitor<Integer>() {
+          @Override
+          public Optional<Integer> visit(LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation vector) {
+            return Optional.of(vector.getNumElements());
+          }
+        };
+    assertThat(finiteVectorType(5).accept(vectorVisitor)).contains(5);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  public void testInvalidVectorLength(int length) {
+    assertThatThrownBy(() -> finiteVectorType(length))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid FINITE_VECTOR length: " + length);
+  }
+
+  private static Stream<Arguments> invalidVectors() {
+    PrimitiveType element = Types.required(FLOAT).named("element");
+    GroupType list = new GroupType(Repetition.REPEATED, "list", element);
+    return Stream.of(
+        Arguments.of(new GroupType(Repetition.REPEATED, "v", finiteVectorType(5), list)),
+        Arguments.of(new GroupType(
+            REQUIRED, "v", finiteVectorType(5), new GroupType(Repetition.REPEATED, "items", element))),
+        Arguments.of(new GroupType(REQUIRED, "v", finiteVectorType(5), list, list)),
+        Arguments.of(
+            new GroupType(REQUIRED, "v", finiteVectorType(5), new GroupType(REQUIRED, "list", element))),
+        Arguments.of(new GroupType(
+            REQUIRED,
+            "v",
+            finiteVectorType(5),
+            new GroupType(Repetition.REPEATED, "list", LogicalTypeAnnotation.listType(), element))),
+        Arguments.of(new GroupType(
+            REQUIRED,
+            "v",
+            finiteVectorType(5),
+            new GroupType(Repetition.REPEATED, "list", element, element))),
+        Arguments.of(vector(Types.required(FLOAT).named("item"))),
+        Arguments.of(vector(Types.optional(FLOAT).named("element"))),
+        Arguments.of(vector(Types.repeated(FLOAT).named("element"))),
+        Arguments.of(vector(new GroupType(REQUIRED, "element", element))),
+        Arguments.of(vector(Types.required(BINARY).as(decimalType(2, 9)).named("element"))),
+        Arguments.of(
+            vector(Types.required(FIXED_LEN_BYTE_ARRAY).length(2).named("element"))),
+        Arguments.of(vector(Types.required(INT96).named("element"))),
+        Arguments.of(vector(Types.required(BINARY).as(stringType()).named("element"))),
+        Arguments.of(vector(Types.required(INT32).as(dateType()).named("element"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidVectors")
+  public void testInvalidVectorSchema(GroupType vector) {
+    assertThatThrownBy(() -> Types.buildGroup(vector.getRepetition())
+            .as(vector.getLogicalTypeAnnotation())
+            .addFields(vector.getFields().toArray(new Type[0]))
+            .named(vector.getName()))
+        .isInstanceOf(InvalidSchemaException.class)
+        .hasMessage("Invalid FINITE_VECTOR schema: " + vector);
+  }
+
+  private static Stream<Executable> vectorConstructionBoundaries() {
+    GroupType list =
+        new GroupType(Repetition.REPEATED, "list", Types.optional(FLOAT).named("element"));
+    return Stream.of(
+        () -> Types.requiredGroup()
+            .as(finiteVectorType(5))
+            .addField(list)
+            .named("v"),
+        () -> Types.buildMessage()
+            .requiredGroup()
+            .as(finiteVectorType(5))
+            .repeatedGroup()
+            .optional(FLOAT)
+            .named("element")
+            .named("list")
+            .named("v")
+            .named("m"),
+        () -> Types.buildMessage()
+            .requiredGroup()
+            .addField(vector(Types.required(FLOAT).named("element")))
+            .requiredGroup()
+            .as(finiteVectorType(5))
+            .addField(list)
+            .named("bad")
+            .named("parent")
+            .named("m"),
+        () -> MessageTypeParser.parseMessageType("message m { required group v (FINITE_VECTOR(5)) { "
+            + "repeated group list { optional float element; } } }"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("vectorConstructionBoundaries")
+  public void testVectorConstructionBoundaries(Executable construction) {
+    assertThatThrownBy(construction::execute)
+        .isInstanceOf(InvalidSchemaException.class)
+        .hasMessageContaining("Invalid FINITE_VECTOR schema");
+  }
+
+  @Test
+  public void testVectorOnPrimitive() {
+    assertThatThrownBy(() -> Types.required(FLOAT).as(finiteVectorType(5)).named("v"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("FINITE_VECTOR(5) can not be applied to a primitive type");
+  }
+
   @Test
   public void testGroupTypeConstruction() {
     PrimitiveType f1 = Types.required(BINARY).as(stringType()).named("f1");
@@ -586,5 +743,375 @@ public class TestTypeBuildersWithLogicalTypes {
     assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.VariantLogicalTypeAnnotation.class);
     assertThat(((LogicalTypeAnnotation.VariantLogicalTypeAnnotation) annotation).getSpecVersion())
         .isEqualTo(specVersion);
+  }
+
+  @Test
+  public void testFileLogicalTypeUriOnly() {
+    String name = "file_field";
+    GroupType file = new GroupType(
+        REQUIRED,
+        name,
+        LogicalTypeAnnotation.fileType(),
+        Types.optional(BINARY).as(LogicalTypeAnnotation.stringType()).named("uri"));
+
+    assertThat(file.toString())
+        .isEqualTo("required group file_field (FILE) {\n" + "  optional binary uri (STRING);\n" + "}");
+
+    LogicalTypeAnnotation annotation = file.getLogicalTypeAnnotation();
+    assertThat(annotation.getType()).isEqualTo(LogicalTypeAnnotation.LogicalTypeToken.FILE);
+    assertThat(annotation.toOriginalType()).isNull();
+    assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllFields() {
+    String name = "file_field";
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("checksum")
+        .optional(BINARY)
+        .named("inline")
+        .named(name);
+
+    LogicalTypeAnnotation annotation = file.getLogicalTypeAnnotation();
+    assertThat(annotation).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(6);
+    assertThat(file.getType("uri").getName()).isEqualTo("uri");
+    assertThat(file.getType("offset").getName()).isEqualTo("offset");
+    assertThat(file.getType("size").getName()).isEqualTo("size");
+    assertThat(file.getType("content_type").getName()).isEqualTo("content_type");
+    assertThat(file.getType("checksum").getName()).isEqualTo("checksum");
+    assertThat(file.getType("inline").getName()).isEqualTo("inline");
+  }
+
+  @Test
+  public void testFileLogicalTypeInlineOnly() {
+    // Every field is optional, so an inline-only group is valid (spec inline case).
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .named("inline")
+        .named("inline_file");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(1);
+    assertThat(file.getType("inline").getName()).isEqualTo("inline");
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsOffsetWithoutUri() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .optional(BINARY)
+        .named("inline")
+        .named("file_offset_without_uri");
+
+    assertThat(file.getFieldCount()).isEqualTo(3);
+  }
+
+  @Test
+  public void testFileLogicalTypeExternalRangedReferenceWithoutInline() {
+    // An external ranged reference declares 'uri' + 'offset' + 'size' to point at a byte range of
+    // an external file. Because 'uri' is declared, the schema is treated as an external-reference
+    // schema and is not required to declare 'inline', even though it declares 'offset'.
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .named("external_ranged_file");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(3);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsMetadataOnlySchema() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("checksum")
+        .named("file_metadata_only");
+
+    assertThat(file.getFieldCount()).isEqualTo(2);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsSizeOnlySchema() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(INT64)
+        .named("size")
+        .named("file_size_only");
+
+    assertThat(file.getFieldCount()).isEqualTo(1);
+  }
+
+  @Test
+  public void testFileLogicalTypeAllowsOffsetWithoutSize() {
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .named("file_offset_without_size");
+
+    assertThat(file.getFieldCount()).isEqualTo(2);
+  }
+
+  @Test
+  public void testFileLogicalTypeOffsetWithSize() {
+    // 'offset' accompanied by 'size' is valid.
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("offset")
+        .optional(INT64)
+        .named("size")
+        .named("file_offset_with_size");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(3);
+  }
+
+  @Test
+  public void testFileLogicalTypeSizeWithoutOffset() {
+    // 'uri' + 'size' (without 'offset') is valid: an external reference to '[0, size)'.
+    GroupType file = Types.requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(INT64)
+        .named("size")
+        .named("file_size_without_offset");
+
+    assertThat(file.getLogicalTypeAnnotation()).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(file.getFieldCount()).isEqualTo(2);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsUnrecognizedField() {
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .as(LogicalTypeAnnotation.stringType())
+            .named("uri")
+            .optional(BINARY)
+            .named("unknown_field")
+            .named("file_with_bad_field"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsRequiredField() {
+    // All FILE fields must have OPTIONAL repetition under the current spec.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .required(BINARY)
+            .as(LogicalTypeAnnotation.stringType())
+            .named("uri")
+            .named("file_with_required_uri"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsGroupField() {
+    // FILE fields must be primitives, not nested groups.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optionalGroup()
+            .optional(BINARY)
+            .named("nested")
+            .named("uri")
+            .named("file_with_group_field"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsWrongStringPhysicalType() {
+    // 'uri' must be a STRING (BINARY annotated as STRING); an INT64 is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(INT64)
+            .named("uri")
+            .named("file_uri_wrong_type"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsUnannotatedStringField() {
+    // A STRING field must carry the STRING logical annotation; plain BINARY is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .named("uri")
+            .named("file_uri_unannotated"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsWrongInt64PhysicalType() {
+    // 'offset' and 'size' must be INT64; an INT32 is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .as(LogicalTypeAnnotation.stringType())
+            .named("uri")
+            .optional(INT32)
+            .named("size")
+            .named("file_size_wrong_type"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsWrongInlinePhysicalType() {
+    // 'inline' must be a BYTE_ARRAY (BINARY); an INT64 is rejected.
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(INT64)
+            .named("inline")
+            .named("file_inline_wrong_type"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"offset", "size"})
+  public void testFileLogicalTypeRejectsAnnotatedRangeField(String fieldName) {
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(INT64)
+            .as(timestampType(true, MICROS))
+            .named(fieldName)
+            .named("file_with_annotated_range"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field '" + fieldName
+            + "' must be an unannotated INT64 in group 'file_with_annotated_range'");
+  }
+
+  @Test
+  public void testFileLogicalTypeRejectsAnnotatedInline() {
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .optional(BINARY)
+            .as(stringType())
+            .named("inline")
+            .named("file_with_annotated_inline"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field 'inline' must be an unannotated BYTE_ARRAY (BINARY) in group "
+            + "'file_with_annotated_inline'");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"uri", "offset", "size", "content_type", "checksum", "inline"})
+  public void testFileLogicalTypeRejectsDuplicateFields(String fieldName) {
+    PrimitiveType field;
+    if (fieldName.equals("offset") || fieldName.equals("size")) {
+      field = Types.optional(INT64).named(fieldName);
+    } else if (fieldName.equals("inline")) {
+      field = Types.optional(BINARY).named(fieldName);
+    } else {
+      field = Types.optional(BINARY).as(stringType()).named(fieldName);
+    }
+    assertThatThrownBy(() -> Types.requiredGroup()
+            .as(LogicalTypeAnnotation.fileType())
+            .addFields(field, field)
+            .named("file_with_duplicate_field"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type group 'file_with_duplicate_field' contains duplicate field '" + fieldName + "'");
+  }
+
+  @Test
+  public void testFileLogicalTypeConstructorRejectsInvalidFields() {
+    PrimitiveType invalidUri = Types.optional(INT32).named("uri");
+
+    assertThatThrownBy(
+            () -> new GroupType(Repetition.OPTIONAL, "file", LogicalTypeAnnotation.fileType(), invalidUri))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field 'uri' must be a STRING (BINARY annotated as STRING) in group 'file'");
+  }
+
+  @Test
+  public void testFileLogicalTypeFieldsCannotChangeAfterValidation() {
+    PrimitiveType uri = Types.optional(BINARY).as(stringType()).named("uri");
+    List<Type> fields = new ArrayList<>(Arrays.asList(uri));
+    GroupType file = new GroupType(Repetition.OPTIONAL, "file", LogicalTypeAnnotation.fileType(), fields);
+
+    fields.add(Types.optional(INT32).named("unknown"));
+
+    assertThat(file.getFields()).containsExactly(uri);
+    assertThat(file.getFieldIndex("uri")).isZero();
+    assertThat(file.containsField("unknown")).isFalse();
+    // Collections.unmodifiableList throws without a message.
+    assertThatThrownBy(() -> file.getFields().clear()).isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  public void testFileLogicalTypeWithNewFieldsRejectsInvalidFields() {
+    GroupType file = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(stringType())
+        .named("uri")
+        .named("file");
+    PrimitiveType invalidUri = Types.optional(INT32).named("uri");
+
+    assertThatThrownBy(() -> file.withNewFields(invalidUri))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type field 'uri' must be a STRING (BINARY annotated as STRING) in group 'file'");
+    assertThatThrownBy(() -> file.withNewFields(Arrays.asList(file.getType("uri"), file.getType("uri"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("FILE type group 'file' contains duplicate field 'uri'");
+  }
+
+  @Test
+  public void testFileLogicalTypeWithNewFieldsPreservesAttributes() {
+    GroupType file = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .id(42)
+        .optional(BINARY)
+        .as(stringType())
+        .named("uri")
+        .optional(BINARY)
+        .named("inline")
+        .named("file");
+
+    GroupType projected = file.withNewFields(file.getType("inline"));
+
+    assertThat(projected.getFields()).containsExactly(file.getType("inline"));
+    assertThat(projected.getLogicalTypeAnnotation()).isEqualTo(LogicalTypeAnnotation.fileType());
+    assertThat(projected.getName()).isEqualTo("file");
+    assertThat(projected.getRepetition()).isEqualTo(Repetition.OPTIONAL);
+    assertThat(projected.getId()).isEqualTo(file.getId());
+    assertThat(file.getFields()).hasSize(2);
   }
 }
