@@ -253,27 +253,6 @@
           <quiet>true</quiet>
         </configuration>
       </plugin>
-      <plugin>
-        <groupId>org.codehaus.mojo</groupId>
-        <artifactId>cobertura-maven-plugin</artifactId>
-        <version>2.7</version>
-        <configuration>
-          <formats>
-            <format>html</format>
-          </formats>
-          <aggregate>true</aggregate>
-          <instrumentation>
-            <ignores>
-              <ignore>java.lang.UnsupportedOperationException.*</ignore>
-            </ignores>
-            <excludes>
-              <exclude>parquet/Log.class</exclude>
-              <exclude>**/*Exception.class</exclude>
-              <exclude>parquet/example/**/*.class</exclude>
-            </excludes>
-          </instrumentation>
-        </configuration>
-      </plugin>
     </plugins>
   </reporting>
 
