@@ -43,6 +43,15 @@
       <properties>
         <deps.scope>compile</deps.scope>
       </properties>
+      <dependencies>
+        <!-- Hadoop and Commons Compress need Commons IO in the standalone jar. -->
+        <dependency>
+          <groupId>commons-io</groupId>
+          <artifactId>commons-io</artifactId>
+          <version>2.22.0</version>
+          <scope>runtime</scope>
+        </dependency>
+      </dependencies>
       <build>
         <!-- Required to skip some checking plugins to work. The generated jar will not be part of the distribution anyway. -->
         <plugins>
@@ -228,12 +237,6 @@
       <groupId>log4j</groupId>
       <artifactId>log4j</artifactId>
       <version>1.2.17</version>
-      <scope>${deps.scope}</scope>
-    </dependency>
-    <dependency>
-      <groupId>commons-io</groupId>
-      <artifactId>commons-io</artifactId>
-      <version>2.22.0</version>
       <scope>${deps.scope}</scope>
     </dependency>
     <dependency>
