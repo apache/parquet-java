@@ -23,8 +23,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
-import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileAlreadyExistsException;
 import org.junit.jupiter.api.Test;
@@ -43,7 +43,7 @@ public class SchemaCommandTest extends ParquetFileTest {
   public void testSchemaCommandOverwriteExistentFile() throws IOException {
     File inputFile = parquetFile();
     File outputFile = new File(getTempFolder(), getClass().getSimpleName() + ".avsc");
-    FileUtils.touch(outputFile);
+    Files.createFile(outputFile.toPath());
     assertThat(outputFile.length()).isZero();
     SchemaCommand command = new SchemaCommand(createLogger());
     command.targets = Arrays.asList(inputFile.getAbsolutePath());
@@ -58,7 +58,7 @@ public class SchemaCommandTest extends ParquetFileTest {
   public void testSchemaCommandOverwriteExistentFileWithoutOverwriteOption() throws IOException {
     File inputFile = parquetFile();
     File outputFile = new File(getTempFolder(), getClass().getSimpleName() + ".avsc");
-    FileUtils.touch(outputFile);
+    Files.createFile(outputFile.toPath());
     SchemaCommand command = new SchemaCommand(createLogger());
     command.targets = Arrays.asList(inputFile.getAbsolutePath());
     command.outputPath = outputFile.getAbsolutePath();
