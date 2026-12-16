@@ -50,13 +50,12 @@ import static org.assertj.core.data.Offset.offset;
 
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -68,6 +67,8 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.FixedBinaryTestUtils;
@@ -133,6 +134,7 @@ import org.apache.parquet.internal.column.columnindex.ColumnIndex;
 import org.apache.parquet.internal.column.columnindex.ColumnIndexBuilder;
 import org.apache.parquet.internal.column.columnindex.OffsetIndex;
 import org.apache.parquet.internal.column.columnindex.OffsetIndexBuilder;
+import org.apache.parquet.io.ParquetDecodingException;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.ColumnOrder;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
@@ -144,8 +146,67 @@ import org.apache.parquet.schema.Type.Repetition;
 import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestParquetMetadataConverter {
+  private static MessageType vectorSchema() {
+    return parseMessageType("message m { required group v (FINITE_VECTOR(5)) { repeated group list {"
+        + " required float element columnorder(TYPE_DEFINED_ORDER); } } }");
+  }
+
+  private static Stream<Arguments> invalidVectorMetadata() {
+    return Stream.of(
+        Arguments.of(
+            "missing length",
+            (Consumer<List<SchemaElement>>) wire ->
+                wire.get(1).getLogicalType().getFINITE_VECTOR().unsetNum_elements(),
+            "Invalid FINITE_VECTOR metadata for v"),
+        Arguments.of(
+            "zero length",
+            (Consumer<List<SchemaElement>>) wire ->
+                wire.get(1).getLogicalType().getFINITE_VECTOR().setNum_elements(0),
+            "Invalid FINITE_VECTOR metadata for v"),
+        Arguments.of(
+            "negative length",
+            (Consumer<List<SchemaElement>>) wire ->
+                wire.get(1).getLogicalType().getFINITE_VECTOR().setNum_elements(-1),
+            "Invalid FINITE_VECTOR metadata for v"),
+        Arguments.of(
+            "missing converted",
+            (Consumer<List<SchemaElement>>) wire -> wire.get(1).unsetConverted_type(),
+            "Invalid FINITE_VECTOR metadata for v"),
+        Arguments.of(
+            "wrong converted",
+            (Consumer<List<SchemaElement>>) wire -> wire.get(1).setConverted_type(ConvertedType.MAP),
+            "Invalid FINITE_VECTOR metadata for v"),
+        Arguments.of(
+            "primitive outer",
+            (Consumer<List<SchemaElement>>) wire -> wire.get(1).setType(Type.FLOAT),
+            "Invalid FINITE_VECTOR metadata for v"),
+        Arguments.of(
+            "root",
+            (Consumer<List<SchemaElement>>) wire ->
+                wire.get(0).setLogicalType(org.apache.parquet.format.LogicalTypes.FINITE_VECTOR(5)),
+            "Invalid FINITE_VECTOR metadata for m"),
+        Arguments.of(
+            "element name",
+            (Consumer<List<SchemaElement>>) wire -> wire.get(3).setName("item"),
+            "Invalid FINITE_VECTOR schema:"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidVectorMetadata")
+  public void testInvalidVectorMetadata(String name, Consumer<List<SchemaElement>> edit, String message) {
+    ParquetMetadataConverter converter = new ParquetMetadataConverter();
+    List<SchemaElement> wire = converter.toParquetSchema(vectorSchema());
+    edit.accept(wire);
+    assertThatThrownBy(() -> converter.fromParquetSchema(wire, null))
+        .isInstanceOf(ParquetDecodingException.class)
+        .hasMessageStartingWith(message);
+  }
+
   private static SecureRandom random = new SecureRandom();
   private static final String CHAR_LOWER = "abcdefghijklmnopqrstuvwxyz";
   private static final String CHAR_UPPER = CHAR_LOWER.toUpperCase();
@@ -574,12 +635,10 @@ public class TestParquetMetadataConverter {
   }
 
   @Test
-  public void testFileLogicalTypeIsIgnoredRatherThanFailing() {
+  public void testFileLogicalTypeIsConverted() {
     ParquetMetadataConverter converter = new ParquetMetadataConverter();
-    // FILE has no LogicalTypeAnnotation yet, so it must degrade to the physical type the way an
-    // unrecognised logical type does, rather than throwing.
     assertThat(converter.getLogicalTypeAnnotation(LogicalType.FILE(new FileType())))
-        .isNull();
+        .isEqualTo(LogicalTypeAnnotation.fileType());
   }
 
   @Test
@@ -590,11 +649,6 @@ public class TestParquetMetadataConverter {
           .isEqualTo(encoding);
     }
     for (org.apache.parquet.format.Encoding encoding : org.apache.parquet.format.Encoding.values()) {
-      // ALP is in the format spec but is not implemented on the Java side yet, so it has no
-      // org.apache.parquet.column.Encoding to round trip through. Remove this once it does.
-      if (encoding == org.apache.parquet.format.Encoding.ALP) {
-        continue;
-      }
       assertThat(parquetMetadataConverter.getEncoding(parquetMetadataConverter.getEncoding(encoding)))
           .isEqualTo(encoding);
     }
@@ -985,11 +1039,11 @@ public class TestParquetMetadataConverter {
       assertThat(formatStats.getMin_value()).isNull();
       assertThat(formatStats.getMax_value()).isNull();
     } else {
-      String minString = new String(min, Charset.forName("UTF-8"));
-      String minStatString = new String(formatStats.getMin_value(), Charset.forName("UTF-8"));
+      String minString = new String(min, StandardCharsets.UTF_8);
+      String minStatString = new String(formatStats.getMin_value(), StandardCharsets.UTF_8);
       assertThat(minStatString.compareTo(minString)).isLessThanOrEqualTo(0);
-      String maxString = new String(max, Charset.forName("UTF-8"));
-      String maxStatString = new String(formatStats.getMax_value(), Charset.forName("UTF-8"));
+      String maxString = new String(max, StandardCharsets.UTF_8);
+      String maxStatString = new String(formatStats.getMax_value(), StandardCharsets.UTF_8);
       assertThat(maxStatString.compareTo(maxString)).isGreaterThanOrEqualTo(0);
     }
   }
@@ -1646,18 +1700,18 @@ public class TestParquetMetadataConverter {
       stats.updateStats(100l);
       builder.add(
           stats,
-          withSizeStats ? new SizeStatistics(type, 0, LongArrayList.of(1, 2), LongArrayList.of(6, 5)) : null);
+          withSizeStats ? new SizeStatistics(type, 0, Arrays.asList(1L, 2L), Arrays.asList(6L, 5L)) : null);
       stats = Statistics.createStats(type);
       stats.incrementNumNulls(111);
       builder.add(
           stats,
-          withSizeStats ? new SizeStatistics(type, 0, LongArrayList.of(3, 4), LongArrayList.of(4, 3)) : null);
+          withSizeStats ? new SizeStatistics(type, 0, Arrays.asList(3L, 4L), Arrays.asList(4L, 3L)) : null);
       stats = Statistics.createStats(type);
       stats.updateStats(200l);
       stats.updateStats(500l);
       builder.add(
           stats,
-          withSizeStats ? new SizeStatistics(type, 0, LongArrayList.of(5, 6), LongArrayList.of(2, 1)) : null);
+          withSizeStats ? new SizeStatistics(type, 0, Arrays.asList(5L, 6L), Arrays.asList(2L, 1L)) : null);
       org.apache.parquet.format.ColumnIndex parquetColumnIndex =
           ParquetMetadataConverter.toParquetColumnIndex(type, builder.build());
       ColumnIndex columnIndex = ParquetMetadataConverter.fromParquetColumnIndex(type, parquetColumnIndex);
@@ -2447,6 +2501,125 @@ public class TestParquetMetadataConverter {
     ColumnIndex roundTrip = ParquetMetadataConverter.fromParquetColumnIndex(type, parquetColumnIndex);
     assertThat(roundTrip).isNotNull();
     assertThat(roundTrip.getNanCounts()).containsExactly(1L, 0L, 0L);
+  }
+
+  @Test
+  public void testFileLogicalType() {
+    ParquetMetadataConverter parquetMetadataConverter = new ParquetMetadataConverter();
+
+    MessageType expected = Types.buildMessage()
+        .requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(PrimitiveTypeName.BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(PrimitiveTypeName.INT64)
+        .named("offset")
+        .optional(PrimitiveTypeName.INT64)
+        .named("size")
+        .optional(PrimitiveTypeName.BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .optional(PrimitiveTypeName.BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("checksum")
+        .optional(PrimitiveTypeName.BINARY)
+        .named("inline")
+        .named("f")
+        .named("example");
+
+    List<SchemaElement> parquetSchema = parquetMetadataConverter.toParquetSchema(expected);
+    MessageType schema = parquetMetadataConverter.fromParquetSchema(parquetSchema, null);
+    assertThat(schema).isEqualTo(expected);
+    LogicalTypeAnnotation logicalType = schema.getType("f").getLogicalTypeAnnotation();
+    assertThat(logicalType).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+    assertThat(logicalType).isEqualTo(LogicalTypeAnnotation.fileType());
+  }
+
+  @Test
+  public void testFileLogicalTypeRoundTripUriOnly() {
+    ParquetMetadataConverter parquetMetadataConverter = new ParquetMetadataConverter();
+
+    MessageType expected = Types.buildMessage()
+        .requiredGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(PrimitiveTypeName.BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .named("f")
+        .named("example");
+
+    List<SchemaElement> parquetSchema = parquetMetadataConverter.toParquetSchema(expected);
+    MessageType schema = parquetMetadataConverter.fromParquetSchema(parquetSchema, null);
+    assertThat(schema).isEqualTo(expected);
+    LogicalTypeAnnotation logicalType = schema.getType("f").getLogicalTypeAnnotation();
+    assertThat(logicalType).isInstanceOf(LogicalTypeAnnotation.FileLogicalTypeAnnotation.class);
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedFileFields")
+  public void testMalformedFileLogicalTypeFailsOnRead(List<org.apache.parquet.schema.Type> fields)
+      throws IOException {
+    ParquetMetadataConverter parquetMetadataConverter = new ParquetMetadataConverter();
+    MessageType physicalSchema = Types.buildMessage()
+        .requiredGroup()
+        .id(17)
+        .addFields(fields.toArray(new org.apache.parquet.schema.Type[0]))
+        .named("f")
+        .required(PrimitiveTypeName.INT32)
+        .named("sibling")
+        .named("example");
+    List<SchemaElement> parquetSchema = parquetMetadataConverter.toParquetSchema(physicalSchema);
+    parquetSchema.get(1).setLogicalType(LogicalType.FILE(new FileType()));
+    FileMetaData footer = new FileMetaData(1, parquetSchema, 0, emptyList());
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    Util.writeFileMetaData(footer, bytes);
+
+    FileMetaData storedFooter = Util.readFileMetaData(new ByteArrayInputStream(bytes.toByteArray()));
+
+    assertThatThrownBy(() -> parquetMetadataConverter.fromParquetMetadata(storedFooter))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("FILE type ");
+  }
+
+  @Test
+  public void testFileLogicalTypeOnPrimitiveIsIgnored() {
+    ParquetMetadataConverter converter = new ParquetMetadataConverter();
+    MessageType physicalSchema = Types.buildMessage()
+        .optional(PrimitiveTypeName.BINARY)
+        .columnOrder(org.apache.parquet.schema.ColumnOrder.undefined())
+        .named("file")
+        .named("example");
+    List<SchemaElement> parquetSchema = converter.toParquetSchema(physicalSchema);
+    parquetSchema.get(1).setLogicalType(LogicalType.FILE(new FileType()));
+
+    assertThat(converter.fromParquetSchema(parquetSchema, null)).isEqualTo(physicalSchema);
+  }
+
+  private static Stream<List<org.apache.parquet.schema.Type>> malformedFileFields() {
+    PrimitiveType uri =
+        Types.optional(PrimitiveTypeName.BINARY).as(stringType()).named("uri");
+    return Stream.of(
+        List.of(Types.optional(PrimitiveTypeName.BINARY).named("uri")),
+        List.of(Types.optional(PrimitiveTypeName.INT32).named("uri")),
+        List.of(Types.required(PrimitiveTypeName.BINARY)
+            .as(stringType())
+            .named("uri")),
+        List.of(Types.optionalGroup()
+            .optional(PrimitiveTypeName.BINARY)
+            .named("nested")
+            .named("uri")),
+        List.of(Types.optional(PrimitiveTypeName.BINARY).named("unknown")),
+        List.of(Types.optional(PrimitiveTypeName.INT64)
+            .as(timestampType(true, MICROS))
+            .named("offset")),
+        List.of(Types.optional(PrimitiveTypeName.INT64)
+            .as(intType(64, false))
+            .named("size")),
+        List.of(Types.optional(PrimitiveTypeName.BINARY)
+            .as(stringType())
+            .named("inline")),
+        List.of(uri, uri));
   }
 
   @Test

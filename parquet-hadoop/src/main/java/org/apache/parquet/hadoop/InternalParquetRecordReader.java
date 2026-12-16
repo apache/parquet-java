@@ -114,19 +114,24 @@ class InternalParquetRecordReader<T> {
     if (current == totalCountLoadedSoFar) {
       if (current != 0) {
         totalTimeSpentProcessingRecords += (System.currentTimeMillis() - startedAssemblingCurrentBlockAt);
-        if (LOG.isInfoEnabled()) {
-          LOG.info("Assembled and processed " + totalCountLoadedSoFar + " records from " + columnCount
-              + " columns in " + totalTimeSpentProcessingRecords + " ms: "
-              + ((float) totalCountLoadedSoFar / totalTimeSpentProcessingRecords) + " rec/ms, "
-              + ((float) totalCountLoadedSoFar * columnCount / totalTimeSpentProcessingRecords)
-              + " cell/ms");
+        if (LOG.isDebugEnabled()) {
+          LOG.debug(
+              "Assembled and processed {} records from {} columns in {} ms: {} rec/ms, {} cell/ms",
+              totalCountLoadedSoFar,
+              columnCount,
+              totalTimeSpentProcessingRecords,
+              (float) totalCountLoadedSoFar / totalTimeSpentProcessingRecords,
+              (float) totalCountLoadedSoFar * columnCount / totalTimeSpentProcessingRecords);
           final long totalTime = totalTimeSpentProcessingRecords + totalTimeSpentReadingBytes;
           if (totalTime != 0) {
             final long percentReading = 100 * totalTimeSpentReadingBytes / totalTime;
             final long percentProcessing = 100 * totalTimeSpentProcessingRecords / totalTime;
-            LOG.info("time spent so far " + percentReading + "% reading (" + totalTimeSpentReadingBytes
-                + " ms) and " + percentProcessing + "% processing (" + totalTimeSpentProcessingRecords
-                + " ms)");
+            LOG.debug(
+                "time spent so far {}% reading ({} ms) and {}% processing ({} ms)",
+                percentReading,
+                totalTimeSpentReadingBytes,
+                percentProcessing,
+                totalTimeSpentProcessingRecords);
           }
         }
       }
@@ -135,7 +140,7 @@ class InternalParquetRecordReader<T> {
         currentRowGroup.close();
       }
 
-      LOG.info("at row " + current + ". reading next block");
+      LOG.debug("at row {}. reading next block", current);
       long t0 = System.currentTimeMillis();
       currentRowGroup = reader.readNextFilteredRowGroup();
       if (currentRowGroup == null) {
@@ -146,8 +151,8 @@ class InternalParquetRecordReader<T> {
       long timeSpentReading = System.currentTimeMillis() - t0;
       totalTimeSpentReadingBytes += timeSpentReading;
       BenchmarkCounter.incrementTime(timeSpentReading);
-      if (LOG.isInfoEnabled())
-        LOG.info(
+      if (LOG.isDebugEnabled())
+        LOG.debug(
             "block read in memory in {} ms. row count = {}",
             timeSpentReading,
             currentRowGroup.getRowCount());

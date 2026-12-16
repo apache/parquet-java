@@ -30,6 +30,7 @@ import static org.apache.parquet.schema.Type.Repetition.OPTIONAL;
 import static org.apache.parquet.schema.Type.Repetition.REQUIRED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,19 +53,28 @@ import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.io.api.RecordConsumer;
 import org.apache.parquet.io.api.RecordMaterializer;
 import org.apache.parquet.schema.GroupType;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Type;
 import org.apache.parquet.schema.Type.Repetition;
+import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+@ParameterizedClass(name = "useDictionary = {0}")
+@ValueSource(booleans = {true, false})
 public class TestColumnIO {
+
+  @Parameter
+  private boolean useDictionary;
+
   private static final Logger LOG = LoggerFactory.getLogger(TestColumnIO.class);
 
   private static final String oneOfEach = "message Document {\n"
@@ -139,12 +149,14 @@ public class TestColumnIO {
 
   @Test
   public void testSchema() {
+    assumeThat(useDictionary)
+        .as("independent of useDictionary, so it only needs to run once")
+        .isTrue();
     assertThat(schema).asString().isEqualTo(schemaString);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testReadUsingRequestedSchemaWithExtraFields(boolean useDictionary) {
+  @Test
+  public void testReadUsingRequestedSchemaWithExtraFields() {
     MessageType orginalSchema = new MessageType(
         "schema", new PrimitiveType(REQUIRED, INT32, "a"), new PrimitiveType(OPTIONAL, INT32, "b"));
     MessageType schemaWithExtraField = new MessageType(
@@ -184,9 +196,8 @@ public class TestColumnIO {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testReadUsingRequestedSchemaWithIncompatibleField(boolean useDictionary) {
+  @Test
+  public void testReadUsingRequestedSchemaWithIncompatibleField() {
     MessageType originalSchema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT32, "e"));
     MemPageStore store = new MemPageStore(1);
     SimpleGroupFactory groupFactory = new SimpleGroupFactory(originalSchema);
@@ -201,9 +212,8 @@ public class TestColumnIO {
             "The requested schema is not compatible with the file schema. incompatible types: optional binary e != optional int32 e");
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testReadUsingSchemaWithRequiredFieldThatWasOptional(boolean useDictionary) {
+  @Test
+  public void testReadUsingSchemaWithRequiredFieldThatWasOptional() {
     MessageType originalSchema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT32, "e"));
     MemPageStore store = new MemPageStore(1);
     SimpleGroupFactory groupFactory = new SimpleGroupFactory(originalSchema);
@@ -219,9 +229,8 @@ public class TestColumnIO {
             "The requested schema is not compatible with the file schema. incompatible types: required int32 e != optional int32 e");
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testReadUsingProjectedSchema(boolean useDictionary) {
+  @Test
+  public void testReadUsingProjectedSchema() {
     MessageType orginalSchema = new MessageType(
         "schema", new PrimitiveType(REQUIRED, INT32, "a"), new PrimitiveType(REQUIRED, INT32, "b"));
     MessageType projectedSchema = new MessageType("schema", new PrimitiveType(OPTIONAL, INT32, "b"));
@@ -241,6 +250,44 @@ public class TestColumnIO {
       };
       validateGroups(groups, expected);
     }
+  }
+
+  @Test
+  public void testColumnIOAllowsProjectionWithinFileGroup() {
+    GroupType fileGroup = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("uri")
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .named("file");
+    GroupType projectedFileGroup = Types.optionalGroup()
+        .as(LogicalTypeAnnotation.fileType())
+        .optional(BINARY)
+        .as(LogicalTypeAnnotation.stringType())
+        .named("content_type")
+        .named("file");
+
+    MessageColumnIO columnIO = new ColumnIOFactory()
+        .getColumnIO(new MessageType("schema", projectedFileGroup), new MessageType("schema", fileGroup));
+
+    assertThat(columnIO.getLeaves()).hasSize(1);
+
+    MessageType fileSchema = new MessageType("schema", fileGroup);
+    MessageType requestedSchema = new MessageType("schema", projectedFileGroup);
+    Group record = new SimpleGroupFactory(fileSchema).newGroup();
+    record.addGroup("file").append("uri", "s3://bucket/file").append("content_type", "image/png");
+    MemPageStore pages = new MemPageStore(1);
+    writeGroups(fileSchema, pages, useDictionary, record);
+
+    List<Group> records = readGroups(pages, fileSchema, requestedSchema, 1);
+
+    assertThat(records).hasSize(1);
+    Group projected = records.get(0).getGroup("file", 0);
+    assertThat(projected.getType()).isEqualTo(projectedFileGroup);
+    assertThat(projected.getString("content_type", 0)).isEqualTo("image/png");
   }
 
   private void validateGroups(List<Group> groups1, Object[][] e1) {
@@ -286,9 +333,8 @@ public class TestColumnIO {
     columns.flush();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testColumnIO(boolean useDictionary) {
+  @Test
+  public void testColumnIO() {
     log(schema);
     log("r1");
     log(r1);
@@ -361,9 +407,8 @@ public class TestColumnIO {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testOneOfEach(boolean useDictionary) {
+  @Test
+  public void testOneOfEach() {
     MessageType oneOfEachSchema = MessageTypeParser.parseMessageType(oneOfEach);
     GroupFactory gf = new SimpleGroupFactory(oneOfEachSchema);
     Group g1 = gf.newGroup()
@@ -379,9 +424,8 @@ public class TestColumnIO {
     testSchema(oneOfEachSchema, List.of(g1), useDictionary);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testRequiredOfRequired(boolean useDictionary) {
+  @Test
+  public void testRequiredOfRequired() {
     MessageType reqreqSchema = MessageTypeParser.parseMessageType(
         "message Document {\n" + "  required group foo {\n" + "    required int64 bar;\n" + "  }\n" + "}\n");
 
@@ -392,9 +436,8 @@ public class TestColumnIO {
     testSchema(reqreqSchema, List.of(g1), useDictionary);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testOptionalRequiredInteraction(boolean useDictionary) {
+  @Test
+  public void testOptionalRequiredInteraction() {
     for (int i = 0; i < 6; i++) {
       Type current = new PrimitiveType(Repetition.REQUIRED, PrimitiveTypeName.BINARY, "primitive");
       for (int j = 0; j < i; j++) {
@@ -517,9 +560,8 @@ public class TestColumnIO {
     log("----");
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testPushParser(boolean useDictionary) {
+  @Test
+  public void testPushParser() {
     MemPageStore memPageStore = new MemPageStore(1);
     ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
     MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(schema);
@@ -543,9 +585,8 @@ public class TestColumnIO {
             .build());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testEmptyField(boolean useDictionary) {
+  @Test
+  public void testEmptyField() {
     MemPageStore memPageStore = new MemPageStore(1);
     ColumnWriteStoreV1 columns = newColumnWriteStore(memPageStore, useDictionary);
     MessageColumnIO columnIO = new ColumnIOFactory(true).getColumnIO(schema);
@@ -562,6 +603,9 @@ public class TestColumnIO {
 
   @Test
   public void testGroupWriter() {
+    assumeThat(useDictionary)
+        .as("independent of useDictionary, so it only needs to run once")
+        .isTrue();
     List<Group> result = new ArrayList<>();
     final GroupRecordConverter groupRecordConverter = new GroupRecordConverter(schema);
     RecordConsumer groupConsumer = new ConverterConsumer(groupRecordConverter.getRootConverter(), schema);
@@ -582,6 +626,9 @@ public class TestColumnIO {
 
   @Test
   public void testWriteWithGroupWriter() {
+    assumeThat(useDictionary)
+        .as("independent of useDictionary, so it only needs to run once")
+        .isTrue();
 
     final String[] expected = {
       "[DocId]: 10, r:0, d:0",
