@@ -280,7 +280,7 @@ public class CapacityByteArrayOutputStream extends OutputStream {
   /**
    * Checks that the slabs hold exactly the {@link #size()} bytes that were written. The size is used for the length
    * prefixes and page headers that describe this content, so serializing content of a different length would
-   * silently produce a corrupt file.
+   * silently produce a corrupt file (see https://github.com/apache/parquet-java/issues/3712).
    */
   private void checkContentSize() {
     long contentSize = 0;
@@ -289,7 +289,7 @@ public class CapacityByteArrayOutputStream extends OutputStream {
     }
     if (contentSize != bytesUsed) {
       throw new IllegalStateException(format(
-          "The slabs of this stream hold %d bytes, but %d bytes were written to it (%d slabs)",
+          "The slabs of this stream hold %d bytes, but %d bytes were written to it (%d slabs). See GH-3712",
           contentSize, bytesUsed, slabs.size()));
     }
   }

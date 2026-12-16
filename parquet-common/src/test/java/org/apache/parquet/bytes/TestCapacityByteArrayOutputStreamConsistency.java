@@ -35,7 +35,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  * Tests that the content serialized by {@link CapacityByteArrayOutputStream} always matches its {@link
  * CapacityByteArrayOutputStream#size()}, which is used for length prefixes and page headers (GH-3712).
  */
-public class TestCapacityByteArrayOutputStream {
+public class TestCapacityByteArrayOutputStreamConsistency {
 
   private TrackingByteBufferAllocator allocator;
 
