@@ -98,7 +98,6 @@
     <brotli4j.version>1.24.0</brotli4j.version>
     <assertj.version>3.27.7</assertj.version>
     <junit.version>6.1.3</junit.version>
-    <assertj.version>3.27.7</assertj.version>
     <mockito.version>5.25.0</mockito.version>
     <net.openhft.version>0.27ea1</net.openhft.version>
     <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
@@ -243,7 +242,7 @@
           <sourceFileExcludes>
             <sourceFileExclude>**/generated-sources/**/*.java</sourceFileExclude>
           </sourceFileExcludes>
-          <source>11</source>
+          <source>${maven.compiler.release}</source>
           <quiet>true</quiet>
         </configuration>
       </plugin>
@@ -458,7 +457,7 @@
           <sourceFileExcludes>
             <sourceFileExclude>**/generated-sources/**/*.java</sourceFileExclude>
           </sourceFileExcludes>
-          <source>11</source>
+          <source>${maven.compiler.release}</source>
           <quiet>true</quiet>
         </configuration>
       </plugin>
@@ -618,7 +617,6 @@
               <!-- Excluding the following modules because they are not part of the parquet public API -->
               <excludeModule>parquet-benchmarks</excludeModule>
               <excludeModule>parquet-cli</excludeModule>
-              <excludeModule>parquet-tools-deprecated</excludeModule>
               <excludeModule>parquet-format-structures</excludeModule>
 
               <!-- Excluding the following modules because bundles do not contain any java classes while they still fail the
