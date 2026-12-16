@@ -418,8 +418,7 @@ class RecordReaderImplementation<T> extends RecordReader<T> {
       if (r != 0) {
         throw new ParquetDecodingException("Invalid repetition level " + r
             + " at the start of a record in column "
-            + Arrays.toString(
-                state.primitiveColumnIO.getColumnDescriptor().getPath())
+            + Arrays.toString(state.fieldPath)
             + ": a record must start with repetition level 0");
       }
     }
