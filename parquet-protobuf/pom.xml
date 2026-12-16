@@ -57,6 +57,13 @@
       <artifactId>truth-proto-extension</artifactId>
       <version>${truth-proto-extension.version}</version>
       <scope>test</scope>
+      <exclusions>
+        <!-- Avoid auto-selecting the JUnit Vintage engine. -->
+        <exclusion>
+          <groupId>junit</groupId>
+          <artifactId>junit</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>com.google.guava</groupId>
