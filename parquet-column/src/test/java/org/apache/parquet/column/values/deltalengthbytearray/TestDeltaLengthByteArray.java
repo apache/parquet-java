@@ -21,6 +21,7 @@ package org.apache.parquet.column.values.deltalengthbytearray;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -132,7 +133,8 @@ public class TestDeltaLengthByteArray {
 
     assertThatThrownBy(() -> reader.skip(2))
         .isInstanceOf(ParquetDecodingException.class)
-        .hasMessage("Failed to skip 4294967294 bytes");
+        .hasMessage("Failed to skip 4294967294 bytes")
+        .hasCauseInstanceOf(EOFException.class);
   }
 
   private static DeltaLengthByteArrayValuesReader readerFor(String data, int... lengths) throws IOException {

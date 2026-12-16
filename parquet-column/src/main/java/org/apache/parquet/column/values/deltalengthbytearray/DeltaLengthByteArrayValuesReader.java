@@ -53,7 +53,7 @@ public class DeltaLengthByteArrayValuesReader extends ValuesReader {
     try {
       return Binary.fromConstantByteBuffer(in.slice(length));
     } catch (IOException e) {
-      throw new ParquetDecodingException("Failed to read " + length + " bytes");
+      throw new ParquetDecodingException("Failed to read " + length + " bytes", e);
     }
   }
 
@@ -71,7 +71,7 @@ public class DeltaLengthByteArrayValuesReader extends ValuesReader {
     try {
       in.skipFully(length);
     } catch (IOException e) {
-      throw new ParquetDecodingException("Failed to skip " + length + " bytes");
+      throw new ParquetDecodingException("Failed to skip " + length + " bytes", e);
     }
   }
 
