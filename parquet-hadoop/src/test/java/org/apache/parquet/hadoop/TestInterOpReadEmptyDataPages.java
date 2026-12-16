@@ -29,10 +29,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TestInterOpReadEmptyDataPages {
+  private static final String CHANGESET = "0e00127a431f83388d38eebb22cf644d06e86a15";
+
   @ParameterizedTest
   @ValueSource(strings = {"empty_data_pages_v1.parquet", "empty_data_pages_v2.parquet"})
   void readsValuesAcrossEmptyPages(String fileName) throws IOException {
-    Path file = new InterOpTester().GetInterOpFile(fileName, "0e00127a431f83388d38eebb22cf644d06e86a15");
+    Path file = new InterOpTester().GetInterOpFile(fileName, CHANGESET);
     try (ParquetReader<Group> reader =
         ParquetReader.builder(new GroupReadSupport(), file).build()) {
       assertThat(reader.read().getLong(0, 0)).isEqualTo(1L);
