@@ -175,6 +175,13 @@ class InternalParquetRecordWriter<T> {
     return lastRowGroupEndPos + (columnStore == null ? 0 : columnStore.getBufferedSize());
   }
 
+  /**
+   * @return the record count of the current row group at which the buffered size will be checked again
+   */
+  long getRecordCountForNextMemCheck() {
+    return recordCountForNextMemCheck;
+  }
+
   private void checkBlockSizeReached() throws IOException {
     if (recordCount >= rowGroupRecordCountThreshold) {
       if (LOG.isDebugEnabled()) {
@@ -226,7 +233,8 @@ class InternalParquetRecordWriter<T> {
    * @return the record count at which to check the buffered size again
    */
   static long nextMemCheck(long recordCount, long recordSize, long rowGroupSize, ParquetProperties props) {
-    long halfway = (long) ((recordCount + rowGroupSize / (double) recordSize) / 2);
+    double estimatedRowGroupRecordCount = rowGroupSize / (double) recordSize; // infinite if recordSize is 0
+    long halfway = (long) ((recordCount + estimatedRowGroupRecordCount) / 2); // saturates at Long.MAX_VALUE
     return min(
         max(props.getMinRowCountForPageSizeCheck(), halfway),
         recordCount + props.getMaxRowCountForPageSizeCheck()); // will not look more than max records ahead

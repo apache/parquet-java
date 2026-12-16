@@ -20,12 +20,16 @@ package org.apache.parquet.hadoop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.lang.reflect.Field;
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
 import org.apache.parquet.column.ParquetProperties;
+import org.apache.parquet.conf.ParquetConfiguration;
+import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
-import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.hadoop.example.GroupWriteSupport;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.MessageType;
@@ -62,6 +66,8 @@ public class TestInternalParquetRecordWriter {
   public void testNextMemCheckIsAtMostTheMaximumAhead() {
     assertThat(InternalParquetRecordWriter.nextMemCheck(1000, 1, 128 * 1024 * 1024, PROPS))
         .isEqualTo(1000 + MAX_CHECK);
+    assertThat(InternalParquetRecordWriter.nextMemCheck(1000, 1, Long.MAX_VALUE, PROPS))
+        .isEqualTo(1000 + MAX_CHECK);
   }
 
   /**
@@ -83,33 +89,51 @@ public class TestInternalParquetRecordWriter {
     SimpleGroupFactory factory = new SimpleGroupFactory(schema);
     Path file = tempDir.resolve("small-records.parquet");
     int recordCount = 100_000;
-    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
-        .withType(schema)
-        .build()) {
+    CodecFactory codecFactory = new CodecFactory(new PlainParquetConfiguration(), PROPS.getPageSizeThreshold());
+    InternalParquetRecordWriter<Group> writer = newWriter(file, schema, codecFactory);
+    try {
       for (int i = 0; i < recordCount; i++) {
         writer.write(factory.newGroup().append("flag", true));
       }
-      InternalParquetRecordWriter<?> internalWriter = getField(writer, ParquetWriter.class, "writer");
-      long written = getField(internalWriter, InternalParquetRecordWriter.class, "recordCount");
-      long buffered = internalWriter.getDataSize();
-      long nextMemCheck =
-          getField(internalWriter, InternalParquetRecordWriter.class, "recordCountForNextMemCheck");
-
-      // All the records are buffered in the first row group, in less than a byte each
-      assertThat(written).isEqualTo(recordCount);
-      assertThat(buffered).isPositive().isLessThan(recordCount);
-      assertThat(nextMemCheck).isGreaterThan(written);
+      // The records are buffered in less than a byte each
+      assertThat(writer.getDataSize()).isPositive().isLessThan(recordCount);
+      assertThat(writer.getRecordCountForNextMemCheck()).isGreaterThan(recordCount);
+    } finally {
+      writer.close();
+      codecFactory.release();
     }
 
     try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(file))) {
+      // All the records were in the row group whose next size check is asserted above
+      assertThat(reader.getRowGroups()).hasSize(1);
       assertThat(reader.getRecordCount()).isEqualTo(recordCount);
     }
   }
 
-  @SuppressWarnings("unchecked")
-  private static <T> T getField(Object target, Class<?> type, String name) throws ReflectiveOperationException {
-    Field field = type.getDeclaredField(name);
-    field.setAccessible(true);
-    return (T) field.get(target);
+  private static InternalParquetRecordWriter<Group> newWriter(
+      Path file, MessageType schema, CodecFactory codecFactory) throws IOException {
+    ParquetConfiguration conf = new PlainParquetConfiguration();
+    conf.set(GroupWriteSupport.PARQUET_EXAMPLE_SCHEMA, schema.toString());
+    GroupWriteSupport writeSupport = new GroupWriteSupport();
+    writeSupport.init(conf);
+
+    ParquetFileWriter fileWriter = new ParquetFileWriter(
+        new LocalOutputFile(file),
+        schema,
+        ParquetFileWriter.Mode.CREATE,
+        ParquetWriter.DEFAULT_BLOCK_SIZE,
+        ParquetWriter.MAX_PADDING_SIZE_DEFAULT,
+        null,
+        PROPS);
+    fileWriter.start();
+    return new InternalParquetRecordWriter<>(
+        fileWriter,
+        writeSupport,
+        schema,
+        Collections.emptyMap(),
+        ParquetWriter.DEFAULT_BLOCK_SIZE,
+        ColumnChunkPageWriteStore.compressorProvider(codecFactory, CompressionCodecName.UNCOMPRESSED, PROPS),
+        false,
+        PROPS);
   }
 }
