@@ -19,7 +19,6 @@
 package org.apache.parquet.proto;
 
 import com.google.protobuf.Message;
-import com.twitter.elephantbird.util.Protobufs;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.parquet.conf.HadoopParquetConfiguration;
@@ -103,7 +102,7 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
     LOG.debug("Reading data with Protocol Buffer class {}", headerProtoClass);
 
     MessageType requestedSchema = readContext.getRequestedSchema();
-    Class<? extends Message> protobufClass = Protobufs.getProtobufClass(headerProtoClass);
+    Class<? extends Message> protobufClass = ProtoUtils.getProtobufClass(headerProtoClass);
     return new ProtoRecordMaterializer(configuration, requestedSchema, protobufClass, keyValueMetaData);
   }
 }

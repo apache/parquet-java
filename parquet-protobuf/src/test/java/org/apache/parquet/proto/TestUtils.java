@@ -25,7 +25,6 @@ import com.google.common.io.Resources;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
-import com.twitter.elephantbird.util.Protobufs;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -83,8 +82,7 @@ public class TestUtils {
 
     List<MessageOrBuilder> output = writeAndRead(messages);
     List<Message> outputAsMessages = asMessages(output);
-    Descriptors.Descriptor messageDescriptor =
-        Protobufs.getMessageDescriptor(asMessage(messages[0]).getClass());
+    Descriptors.Descriptor messageDescriptor = asMessage(messages[0]).getDescriptorForType();
     String syntax = messageDescriptor.getFile().toProto().getSyntax();
     for (int i = 0; i < messages.length; i++) {
       if (!"proto3".equals(syntax)) {

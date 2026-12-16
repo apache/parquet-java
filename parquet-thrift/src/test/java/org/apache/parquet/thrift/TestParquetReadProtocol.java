@@ -18,20 +18,9 @@
  */
 package org.apache.parquet.thrift;
 
-import static com.twitter.data.proto.tutorial.thrift.PhoneType.MOBILE;
+import static org.apache.parquet.thrift.test.addressbook.PhoneType.MOBILE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.twitter.data.proto.tutorial.thrift.AddressBook;
-import com.twitter.data.proto.tutorial.thrift.Name;
-import com.twitter.data.proto.tutorial.thrift.Person;
-import com.twitter.data.proto.tutorial.thrift.PhoneNumber;
-import com.twitter.elephantbird.thrift.test.TestMap;
-import com.twitter.elephantbird.thrift.test.TestName;
-import com.twitter.elephantbird.thrift.test.TestNameList;
-import com.twitter.elephantbird.thrift.test.TestNameSet;
-import com.twitter.elephantbird.thrift.test.TestPerson;
-import com.twitter.elephantbird.thrift.test.TestPhoneType;
-import com.twitter.elephantbird.thrift.test.TestStructInMap;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -50,12 +39,23 @@ import org.apache.parquet.io.RecordReader;
 import org.apache.parquet.io.api.RecordConsumer;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.thrift.struct.ThriftType.StructType;
+import org.apache.parquet.thrift.test.addressbook.AddressBook;
+import org.apache.parquet.thrift.test.addressbook.Name;
+import org.apache.parquet.thrift.test.addressbook.Person;
+import org.apache.parquet.thrift.test.addressbook.PhoneNumber;
+import org.apache.parquet.thrift.test.containers.TestMap;
+import org.apache.parquet.thrift.test.containers.TestName;
+import org.apache.parquet.thrift.test.containers.TestNameList;
+import org.apache.parquet.thrift.test.containers.TestNameSet;
+import org.apache.parquet.thrift.test.containers.TestPerson;
+import org.apache.parquet.thrift.test.containers.TestPhoneType;
+import org.apache.parquet.thrift.test.containers.TestStructInMap;
+import org.apache.parquet.thrift.test.oneofeach.OneOfEach;
 import org.apache.thrift.TBase;
 import org.apache.thrift.TException;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import thrift.test.OneOfEach;
 
 public class TestParquetReadProtocol {
   private static final Logger LOG = LoggerFactory.getLogger(TestParquetReadProtocol.class);

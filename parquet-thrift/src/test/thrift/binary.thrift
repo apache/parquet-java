@@ -23,3 +23,21 @@ struct StringAndBinary {
   1: required string s;
   2: required binary b;
 }
+
+enum DescriptorEnum {
+  THIRD = 3,
+  FIRST = 1,
+  SECOND = 2
+}
+
+struct EnumFixture {
+  1: optional DescriptorEnum value;
+}
+
+struct UUIDFixture {
+  1: optional uuid value;
+}
+
+struct RecursiveStruct {
+  1: optional RecursiveStruct next;
+}

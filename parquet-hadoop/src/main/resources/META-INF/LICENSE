@@ -182,6 +182,8 @@ This product includes code from Twitter's ElephantBird project.
 
 * parquet-hadoop's UnmaterializableRecordCounter.java includes code from
   ElephantBird's LzoRecordReader.java
+* parquet-hadoop's SerializationUtil.java includes code from
+  ElephantBird's HadoopUtils.java
 
 Copyright: 2012-2014 Twitter
 Home page: https://github.com/twitter/elephant-bird
