@@ -53,20 +53,24 @@ public enum ThriftTypeID {
   ENUM(TType.ENUM, TType.I32, EnumType.class),
   UUID(TType.UUID, UUIDType.class);
 
+  /**
+   * The Thrift type for ENUM ({@link TType#ENUM}, -1) is not part of the spec, but a Java implementation detail:
+   * https://github.com/apache/thrift/blob/5cf71b2beec3c67a4c8452ddabbbc6ae43fff16f/lib/java/src/main/java/org/apache/thrift/protocol/TType.java#L39-L40
+   * Because it is negative, it is stored in the slot after the highest spec type id.
+   */
+  private static final int ENUM_INDEX = 17;
+
   private static final ThriftTypeID[] types;
 
   static {
-    types = new ThriftTypeID[18];
+    types = new ThriftTypeID[ENUM_INDEX + 1];
     for (ThriftTypeID t : ThriftTypeID.values()) {
-      // The Thrift Type for Enum is not part of the spec, but is as a Java implementation detail:
-      // https://github.com/apache/thrift/blob/5cf71b2beec3c67a4c8452ddabbbc6ae43fff16f/lib/java/src/main/java/org/apache/thrift/protocol/TType.java#L39-L40
-      // So we put it at the very end
-      if (t.thriftType == -1) {
-        types[17] = t;
-      } else {
-        types[t.thriftType] = t;
-      }
+      types[indexOf(t.thriftType)] = t;
     }
+  }
+
+  private static int indexOf(byte thriftType) {
+    return thriftType == TType.ENUM ? ENUM_INDEX : thriftType;
   }
 
   private final byte thriftType;
@@ -111,8 +115,7 @@ public enum ThriftTypeID {
   }
 
   public static ThriftTypeID fromByte(byte type) {
-    // Thrift's Java-only ENUM value is -1, stored at the end of the array.
-    return types[type == TType.ENUM ? 17 : type];
+    return types[indexOf(type)];
   }
 
   public byte getSerializedThriftType() {
