@@ -162,12 +162,6 @@
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>org.junit.vintage</groupId>
-      <artifactId>junit-vintage-engine</artifactId>
-      <version>${junit.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
       <groupId>org.assertj</groupId>
       <artifactId>assertj-core</artifactId>
       <version>${assertj.version}</version>
@@ -331,10 +325,6 @@
                       <allowedImport>org.junit.jupiter.**</allowedImport>
                       <allowedImport>org.junit.platform.**</allowedImport>
                     </allowedImports>
-                    <!-- Benchmark tests rely on JUnit 4 @Rule via junit-benchmarks with jupiter migration support -->
-                    <exclusions>
-                      <exclusion>org.apache.parquet.column.values.**.benchmark.**</exclusion>
-                    </exclusions>
                   </RestrictImports>
                 </rules>
                 <fail>true</fail>
@@ -514,9 +504,6 @@
             <hadoop.logLevel>${surefire.logLevel}</hadoop.logLevel>
             <enableResourceIntensiveTests>${enableResourceIntensiveTests}</enableResourceIntensiveTests>
           </systemPropertyVariables>
-          <excludes>
-            <exclude>**/benchmark/*.java</exclude>
-          </excludes>
         </configuration>
       </plugin>
 
@@ -698,7 +685,6 @@
               <ignoreNonCompile>true</ignoreNonCompile>
               <ignoredDependencies>
                 <dependency>javax.annotation:javax.annotation-api:jar:1.3.2</dependency>
-                <dependency>junit:junit</dependency>
               </ignoredDependencies>
             </configuration>
           </execution>
