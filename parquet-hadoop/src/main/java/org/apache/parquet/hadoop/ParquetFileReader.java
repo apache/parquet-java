@@ -1984,6 +1984,7 @@ public class ParquetFileReader implements Closeable {
         Util.readOffsetIndex(openIndexStream(ref, offsetIndexDecryptor), offsetIndexDecryptor, offsetIndexAAD));
   }
 
+  /** Seeks {@code f} to the index and returns {@code f} or a stream over the buffered index. */
   private InputStream openIndexStream(IndexReference ref, BlockCipher.Decryptor decryptor) throws IOException {
     f.seek(ref.getOffset());
     int length = ref.getLength();
@@ -1991,7 +1992,7 @@ public class ParquetFileReader implements Closeable {
     if (decryptor != null || length <= 0 || length > options.getMaxAllocationSize()) {
       return f;
     }
-    // Thrift makes many small reads. Fetch the serialized index in one range.
+    // Thrift's compact protocol issues one-byte reads, so fetch the serialized index in one call.
     byte[] index = new byte[length];
     f.readFully(index);
     return new ByteArrayInputStream(index);
