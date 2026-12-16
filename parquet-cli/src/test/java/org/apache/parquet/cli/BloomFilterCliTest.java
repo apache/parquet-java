@@ -93,7 +93,19 @@ class BloomFilterCliTest extends CliTestBase {
         cli("bloom-filter", "-v", "record-0", writeBloomFile().toString());
 
     assertThat(result.exitCode()).isEqualTo(1);
-    assertThat(result.output()).contains("A column is required to check values.");
+    assertThat(result.output()).contains("--values requires --column");
+  }
+
+  @Test
+  void rejectsGroupPathBeforePrintingRowGroups() throws Exception {
+    String file = writeBloomFile().toString();
+    CliResult metadata = cli("bloom-filter", "-c", "user", file);
+    CliResult values = cli("bloom-filter", "-c", "user", "-v", "name-0", file);
+
+    assertThat(metadata.exitCode()).isEqualTo(1);
+    assertThat(metadata.output()).contains("user is not a leaf column").doesNotContain("Row group");
+    assertThat(values.exitCode()).isEqualTo(1);
+    assertThat(values.output()).contains("user is not a leaf column").doesNotContain("Row group");
   }
 
   @Test
