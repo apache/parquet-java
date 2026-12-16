@@ -27,10 +27,15 @@ import java.util.Random;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass(name = "{0} {1}")
+@MethodSource("parameters")
 public class TestReusingByteBufferAllocator {
 
   private enum AllocatorType {
@@ -48,6 +53,12 @@ public class TestReusingByteBufferAllocator {
   }
 
   private static final Random RANDOM = new Random(2024_02_22_09_51L);
+
+  @Parameter(0)
+  private ByteBufferAllocator innerAllocator;
+
+  @Parameter(1)
+  private AllocatorType type;
 
   private TrackingByteBufferAllocator allocator;
 
@@ -69,7 +80,8 @@ public class TestReusingByteBufferAllocator {
             Stream.of(AllocatorType.values()).map(type -> Arguments.of(innerAllocator, type)));
   }
 
-  private void initAllocator(ByteBufferAllocator innerAllocator) {
+  @BeforeEach
+  public void initAllocator() {
     allocator = TrackingByteBufferAllocator.wrap(innerAllocator);
   }
 
@@ -78,10 +90,8 @@ public class TestReusingByteBufferAllocator {
     allocator.close();
   }
 
-  @ParameterizedTest(name = "{0} {1}")
-  @MethodSource("parameters")
-  public void normalUseCase(ByteBufferAllocator innerAllocator, AllocatorType type) {
-    initAllocator(innerAllocator);
+  @Test
+  public void normalUseCase() {
     try (ReusingByteBufferAllocator reusingAllocator = type.create(allocator)) {
       assertThat(reusingAllocator.isDirect()).isEqualTo(innerAllocator.isDirect());
       for (int i = 0; i < 10; ++i) {
@@ -112,10 +122,8 @@ public class TestReusingByteBufferAllocator {
     assertThatThrownBy(buf::reset).isInstanceOf(InvalidMarkException.class);
   }
 
-  @ParameterizedTest(name = "{0} {1}")
-  @MethodSource("parameters")
-  public void validateExceptions(ByteBufferAllocator innerAllocator, AllocatorType type) {
-    initAllocator(innerAllocator);
+  @Test
+  public void validateExceptions() {
     try (ByteBufferReleaser releaser = new ByteBufferReleaser(allocator);
         ReusingByteBufferAllocator reusingAllocator = type.create(allocator)) {
       ByteBuffer fromOther = allocator.allocate(10);

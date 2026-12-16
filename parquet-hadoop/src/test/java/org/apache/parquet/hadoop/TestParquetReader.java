@@ -23,6 +23,7 @@ import static org.apache.parquet.filter2.predicate.FilterApi.longColumn;
 import static org.apache.parquet.hadoop.ParquetFileWriter.Mode.OVERWRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -35,27 +36,46 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
+import org.apache.parquet.ParquetReadOptions;
+import org.apache.parquet.bytes.DirectByteBufferAllocator;
 import org.apache.parquet.bytes.HeapByteBufferAllocator;
 import org.apache.parquet.bytes.TrackingByteBufferAllocator;
 import org.apache.parquet.column.ParquetProperties;
+import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.page.DictionaryPage;
+import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.filter2.compat.FilterCompat;
 import org.apache.parquet.filter2.recordlevel.PhoneBookWriter;
 import org.apache.parquet.hadoop.ParquetReader.Builder;
 import org.apache.parquet.hadoop.api.ReadSupport;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.io.InputFile;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass(name = "{0}")
+@MethodSource("data")
 public class TestParquetReader {
+
+  @Parameter
+  private Path file;
 
   private static final Path FILE_V1 = createTempFile();
   private static final Path FILE_V2 = createTempFile();
@@ -64,6 +84,9 @@ public class TestParquetReader {
   private static final List<PhoneBookWriter.User> DATA = Collections.unmodifiableList(makeUsers(1000));
 
   private TrackingByteBufferAllocator allocator;
+
+  @TempDir
+  private java.nio.file.Path tempDir;
 
   static Stream<Arguments> data() {
     return Stream.of(Arguments.of(FILE_V1), Arguments.of(FILE_V2), Arguments.of(STATIC_FILE_WITHOUT_COL_INDEXES));
@@ -175,8 +198,88 @@ public class TestParquetReader {
   }
 
   @ParameterizedTest
-  @MethodSource("data")
-  public void testCurrentRowIndex(Path file) throws Exception {
+  @CsvSource({
+    "SNAPPY, PARQUET_1_0, false",
+    "SNAPPY, PARQUET_2_0, false",
+    "ZSTD, PARQUET_1_0, false",
+    "ZSTD, PARQUET_2_0, false",
+    "SNAPPY, PARQUET_1_0, true",
+    "SNAPPY, PARQUET_2_0, true",
+    "ZSTD, PARQUET_1_0, true",
+    "ZSTD, PARQUET_2_0, true"
+  })
+  public void testSharedDirectCodecPreservesColumnValues(
+      CompressionCodecName codec, WriterVersion version, boolean dictionaryEnabled) throws IOException {
+    assumeThat(file)
+        .as("independent of the input file, so it only needs to run once")
+        .isEqualTo(FILE_V1);
+    Path path = new Path(tempDir.resolve("compressed.parquet").toUri());
+    Configuration conf = new Configuration();
+    MessageType schema = MessageTypeParser.parseMessageType(
+        "message records { optional binary key (STRING); optional binary value (STRING); }");
+    SimpleGroupFactory groups = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withConf(conf)
+        .withType(schema)
+        .withCompressionCodec(codec)
+        .withWriterVersion(version)
+        .withDictionaryEncoding(dictionaryEnabled)
+        .withPageRowCountLimit(100)
+        .build()) {
+      for (int i = 1; i <= 1000; i++) {
+        int valueIndex = dictionaryEnabled ? i % 17 : i;
+        writer.write(
+            groups.newGroup().append("key", "key_" + valueIndex).append("value", "value_" + valueIndex));
+      }
+    }
+
+    for (boolean direct : new boolean[] {false, true}) {
+      try (TrackingByteBufferAllocator codecAllocator =
+          TrackingByteBufferAllocator.wrap(new DirectByteBufferAllocator())) {
+        ParquetReader.Builder<Group> builder = ParquetReader.builder(new GroupReadSupport(), path)
+            .withConf(conf)
+            .withAllocator(allocator);
+        if (direct) {
+          builder.withCodecFactory(CodecFactory.createDirectCodecFactory(
+              conf, codecAllocator, ParquetProperties.DEFAULT_PAGE_SIZE));
+        }
+        try (ParquetReader<Group> reader = builder.build()) {
+          for (int i = 1; i <= 1000; i++) {
+            int valueIndex = dictionaryEnabled ? i % 17 : i;
+            Group record = reader.read();
+            assertThat(record).isNotNull();
+            assertThat(record.getBinary("key", 0).toStringUsingUTF8())
+                .as("key at row %s with direct codec %s", i, direct)
+                .isEqualTo("key_" + valueIndex);
+            assertThat(record.getBinary("value", 0).toStringUsingUTF8())
+                .as("value at row %s with direct codec %s", i, direct)
+                .isEqualTo("value_" + valueIndex);
+          }
+          assertThat(reader.read()).isNull();
+        }
+        if (direct && dictionaryEnabled) {
+          ParquetReadOptions options = ParquetReadOptions.builder()
+              .withAllocator(allocator)
+              .withCodecFactory(CodecFactory.createDirectCodecFactory(
+                  conf, codecAllocator, ParquetProperties.DEFAULT_PAGE_SIZE))
+              .build();
+          try (ParquetFileReader reader =
+                  ParquetFileReader.open(HadoopInputFile.fromPath(path, conf), options);
+              PageReadStore pages = reader.readNextRowGroup()) {
+            DictionaryPage values =
+                pages.getPageReader(schema.getColumns().get(1)).readDictionaryPage();
+            assertThat(values).isNotNull();
+            byte[] expected = values.getBytes().toByteArray();
+            pages.getPageReader(schema.getColumns().get(0)).readDictionaryPage();
+            assertThat(values.getBytes().toByteArray()).isEqualTo(expected);
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  public void testCurrentRowIndex() throws Exception {
     ParquetReader<Group> reader = PhoneBookWriter.createReader(file, FilterCompat.NOOP, allocator);
     // Fetch row index without processing any row.
     assertThat(reader.getCurrentRowIndex()).isEqualTo(-1);
@@ -197,9 +300,8 @@ public class TestParquetReader {
     assertThat(reader.getCurrentRowIndex()).isEqualTo(-1);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testCurrentRowGroupIndex(Path file) throws Exception {
+  @Test
+  public void testCurrentRowGroupIndex() throws Exception {
     int expectedRowGroups;
     try (ParquetFileReader fileReader =
         ParquetFileReader.open(HadoopInputFile.fromPath(file, new Configuration()))) {
@@ -232,9 +334,8 @@ public class TestParquetReader {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testRangeFiltering(Path file) throws Exception {
+  @Test
+  public void testRangeFiltering() throws Exception {
     long size = fileSize(file);
     // The readUsers also validates the rowIndex for each returned row.
     readUsers(file, FilterCompat.NOOP, false, false, size / 2, size);
@@ -243,9 +344,8 @@ public class TestParquetReader {
     readUsers(file, FilterCompat.NOOP, true, true, size * 3 / 4, size);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testSimpleFiltering(Path file) throws Exception {
+  @Test
+  public void testSimpleFiltering() throws Exception {
     Set<Long> idSet = new HashSet<>();
     idSet.add(123l);
     idSet.add(567l);
@@ -261,9 +361,8 @@ public class TestParquetReader {
     assertThat(filteredUsers3).hasSize(1000);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testNoFiltering(Path file) throws Exception {
+  @Test
+  public void testNoFiltering() throws Exception {
     assertThat(readUsers(file, FilterCompat.NOOP, false, false)).isEqualTo(DATA);
     assertThat(readUsers(file, FilterCompat.NOOP, true, false)).isEqualTo(DATA);
     assertThat(readUsers(file, FilterCompat.NOOP, false, true)).isEqualTo(DATA);
@@ -278,33 +377,29 @@ public class TestParquetReader {
     }
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testParquetReaderBuilderWithInputFile(Path file) throws Exception {
+  @Test
+  public void testParquetReaderBuilderWithInputFile() throws Exception {
     InputFile inputFile = HadoopInputFile.fromPath(file, new Configuration());
     Builder<Group> builder = new TestParquetReaderBuilder().withFile(inputFile);
     assertThat(PhoneBookWriter.readUsers(builder, false)).isEqualTo(DATA);
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testParquetReaderBuilderValidatesThatInputFileCanNotBeNull(Path file) throws Exception {
+  @Test
+  public void testParquetReaderBuilderValidatesThatInputFileCanNotBeNull() throws Exception {
     assertThatThrownBy(() -> new TestParquetReaderBuilder().withFile(null).build())
         .isInstanceOf(NullPointerException.class)
         .hasMessage("file cannot be null");
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testParquetReaderBuilderValidatesThatInputFileIsSet(Path file) throws Exception {
+  @Test
+  public void testParquetReaderBuilderValidatesThatInputFileIsSet() throws Exception {
     assertThatThrownBy(() -> new TestParquetReaderBuilder().build())
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("File or Path must be set");
   }
 
-  @ParameterizedTest
-  @MethodSource("data")
-  public void testParquetReaderBuilderCanNotConfigurePathAndFile(Path file) throws Exception {
+  @Test
+  public void testParquetReaderBuilderCanNotConfigurePathAndFile() throws Exception {
     InputFile inputFile = HadoopInputFile.fromPath(file, new Configuration());
     assertThatThrownBy(() -> ParquetReader.<Group>builder(new GroupReadSupport(), file)
             .withFile(inputFile)

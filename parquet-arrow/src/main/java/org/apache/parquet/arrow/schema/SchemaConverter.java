@@ -366,7 +366,10 @@ public class SchemaConverter {
 
       @Override
       public TypeMapping visit(ArrowType.FixedSizeBinary fixedSizeBinary) {
-        return primitive(BINARY);
+        // Parquet fixed-length byte arrays cannot have zero width.
+        return fixedSizeBinary.getByteWidth() == 0
+            ? primitive(BINARY)
+            : primitiveFLBA(fixedSizeBinary.getByteWidth(), null);
       }
 
       private TypeMapping mapping(PrimitiveType parquetType) {
@@ -482,6 +485,21 @@ public class SchemaConverter {
               Field arrowField = new Field(
                   name,
                   FieldType.nullable(new ArrowType.List()),
+                  Collections.singletonList(child.getArrowField()));
+              return of(new ListTypeMapping(arrowField, list3Levels, child));
+            }
+
+            @Override
+            public Optional<TypeMapping> visit(
+                LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation vectorLogicalType) {
+              List3Levels list3Levels = new List3Levels(type);
+              Type element = list3Levels.getElement();
+              TypeMapping child = fromParquet(element, null, element.getRepetition());
+              ArrowType.FixedSizeList fixedSizeList =
+                  new ArrowType.FixedSizeList(vectorLogicalType.getNumElements());
+              Field arrowField = new Field(
+                  name,
+                  new FieldType(type.isRepetition(OPTIONAL), fixedSizeList, null),
                   Collections.singletonList(child.getArrowField()));
               return of(new ListTypeMapping(arrowField, list3Levels, child));
             }
@@ -657,7 +675,7 @@ public class SchemaConverter {
               throws RuntimeException {
             LogicalTypeAnnotation logicalTypeAnnotation = type.getLogicalTypeAnnotation();
             if (logicalTypeAnnotation == null) {
-              return field(new ArrowType.Binary());
+              return field(new ArrowType.FixedSizeBinary(type.getTypeLength()));
             }
 
             return logicalTypeAnnotation
