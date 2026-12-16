@@ -54,8 +54,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import net.openhft.hashing.LongHashFunction;
-import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
@@ -116,6 +116,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestParquetWriter {
+
+  private static String randomAlphabetic(int length) {
+    String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    ThreadLocalRandom random = ThreadLocalRandom.current();
+    char[] chars = new char[length];
+    for (int i = 0; i < length; i++) {
+      chars[i] = alphabet.charAt(random.nextInt(alphabet.length()));
+    }
+    return new String(chars);
+  }
 
   /**
    * A test OutputFile implementation to validate the scenario of an OutputFile is implemented by an API client.
@@ -539,7 +549,7 @@ public class TestParquetWriter {
 
     Set<String> distinctStringsForFileGenerate = new HashSet<>();
     while (distinctStringsForFileGenerate.size() < buildBloomFilterCount) {
-      String str = RandomStringUtils.randomAlphabetic(randomStrLen);
+      String str = randomAlphabetic(randomStrLen);
       distinctStringsForFileGenerate.add(str);
     }
 
@@ -579,7 +589,7 @@ public class TestParquetWriter {
         int falsePositive = 0;
         Set<String> distinctStringsForProbe = new HashSet<>();
         while (distinctStringsForProbe.size() < testBloomFilterCount) {
-          String str = RandomStringUtils.randomAlphabetic(randomStrLen - 1);
+          String str = randomAlphabetic(randomStrLen - 1);
           if (distinctStringsForProbe.add(str)
               && bloomFilter.findHash(LongHashFunction.xx(0)
                   .hashBytes(Binary.fromString(str).toByteBuffer()))) {
@@ -601,7 +611,7 @@ public class TestParquetWriter {
   public void testBloomFilterMaxBytesSize() throws IOException {
     Set<String> distinctStrings = new HashSet<>();
     while (distinctStrings.size() < 1000) {
-      String str = RandomStringUtils.randomAlphabetic(10);
+      String str = randomAlphabetic(10);
       distinctStrings.add(str);
     }
     int maxBloomFilterBytes = 1024 * 1024 + 1;
