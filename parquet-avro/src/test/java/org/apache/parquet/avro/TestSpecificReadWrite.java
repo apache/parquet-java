@@ -41,25 +41,32 @@ import org.apache.hadoop.fs.Path;
 import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Other tests exercise the use of Avro Generic, a dynamic data representation. This class focuses
  * on Avro Speific whose schemas are pre-compiled to POJOs with built in SerDe for faster serialization.
  */
+@ParameterizedClass
+@ValueSource(booleans = {false, true})
 public class TestSpecificReadWrite {
 
-  private static Configuration testConf(boolean compat) {
-    Configuration conf = new Configuration(false);
-    conf.setBoolean(AvroReadSupport.AVRO_COMPATIBILITY, compat);
-    return conf;
+  @Parameter
+  private boolean compat;
+
+  private final Configuration testConf = new Configuration(false);
+
+  @BeforeEach
+  public void setUpConfiguration() {
+    testConf.setBoolean(AvroReadSupport.AVRO_COMPATIBILITY, compat);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testCompatReadWriteSpecific(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testCompatReadWriteSpecific() throws IOException {
     Path path = writeCarsToParquetFile(10, CompressionCodecName.UNCOMPRESSED, false);
     try (ParquetReader<Car> reader = new AvroParquetReader<>(testConf, path)) {
       for (int i = 0; i < 10; i++) {
@@ -71,10 +78,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testReadWriteSpecificWithDictionary(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testReadWriteSpecificWithDictionary() throws IOException {
     Path path = writeCarsToParquetFile(10, CompressionCodecName.UNCOMPRESSED, true);
     try (ParquetReader<Car> reader = new AvroParquetReader<>(testConf, path)) {
       for (int i = 0; i < 10; i++) {
@@ -86,10 +91,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testFilterMatchesMultiple(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testFilterMatchesMultiple() throws IOException {
     Path path = writeCarsToParquetFile(10, CompressionCodecName.UNCOMPRESSED, false);
     try (ParquetReader<Car> reader =
         new AvroParquetReader<>(testConf, path, column("make", equalTo("Volkswagen")))) {
@@ -101,10 +104,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testFilterMatchesMultipleBlocks(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testFilterMatchesMultipleBlocks() throws IOException {
     Path path = writeCarsToParquetFile(
         10000, CompressionCodecName.UNCOMPRESSED, false, DEFAULT_BLOCK_SIZE / 64, DEFAULT_PAGE_SIZE / 64);
     try (ParquetReader<Car> reader =
@@ -117,10 +118,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testFilterMatchesNoBlocks(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testFilterMatchesNoBlocks() throws IOException {
     Path path = writeCarsToParquetFile(
         10000, CompressionCodecName.UNCOMPRESSED, false, DEFAULT_BLOCK_SIZE / 64, DEFAULT_PAGE_SIZE / 64);
     try (ParquetReader<Car> reader = new AvroParquetReader<>(testConf, path, column("make", equalTo("Bogus")))) {
@@ -128,10 +127,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testFilterMatchesFinalBlockOnly(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testFilterMatchesFinalBlockOnly() throws IOException {
     File tmp = File.createTempFile(getClass().getSimpleName(), ".tmp");
     tmp.deleteOnExit();
     tmp.delete();
@@ -162,10 +159,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testFilterWithDictionary(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testFilterWithDictionary() throws IOException {
     Path path = writeCarsToParquetFile(1, CompressionCodecName.UNCOMPRESSED, true);
     try (ParquetReader<Car> reader =
         new AvroParquetReader<>(testConf, path, column("make", equalTo("Volkswagen")))) {
@@ -175,10 +170,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testFilterOnSubAttribute(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testFilterOnSubAttribute() throws IOException {
     Path path = writeCarsToParquetFile(1, CompressionCodecName.UNCOMPRESSED, false);
 
     ParquetReader<Car> reader =
@@ -195,10 +188,8 @@ public class TestSpecificReadWrite {
     assertThat(reader.read()).isNull();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testProjection(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testProjection() throws IOException {
     Path path = writeCarsToParquetFile(1, CompressionCodecName.UNCOMPRESSED, false);
     Configuration conf = new Configuration(testConf);
 
@@ -237,10 +228,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testRepeatedRecordProjection(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testRepeatedRecordProjection() throws IOException {
     Path path = writeCarsToParquetFile(1, CompressionCodecName.UNCOMPRESSED, false);
     Configuration conf = new Configuration(testConf);
     Schema schema = Car.getClassSchema();
@@ -277,10 +266,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testAvroReadSchema(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testAvroReadSchema() throws IOException {
     Path path = writeCarsToParquetFile(1, CompressionCodecName.UNCOMPRESSED, false);
     Configuration conf = new Configuration(testConf);
     AvroReadSupport.setAvroReadSchema(conf, NewCar.SCHEMA$);
@@ -297,10 +284,8 @@ public class TestSpecificReadWrite {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testParsesSpecificDataModel(boolean compat) throws IOException {
-    Configuration testConf = testConf(compat);
+  @Test
+  public void testParsesSpecificDataModel() throws IOException {
     // SpecificRecord contains a logical type and will fail to decode unless its SpecificData model is parsed
     List<LogicalTypesTest> records = IntStream.range(0, 25)
         .mapToObj(i -> LogicalTypesTest.newBuilder()

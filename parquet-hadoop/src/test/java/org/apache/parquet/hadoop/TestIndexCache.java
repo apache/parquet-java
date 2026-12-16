@@ -44,9 +44,13 @@ import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.EnumSource;
 
+@ParameterizedClass(name = "WriterVersion = {0}")
+@EnumSource(ParquetProperties.WriterVersion.class)
 public class TestIndexCache {
   private final Configuration conf = new Configuration();
   private final int numRecords = 100000;
@@ -61,9 +65,11 @@ public class TestIndexCache {
           new PrimitiveType(REPEATED, BINARY, "Backward"),
           new PrimitiveType(REPEATED, BINARY, "Forward")));
 
-  @ParameterizedTest(name = "WriterVersion = {0}")
-  @EnumSource(ParquetProperties.WriterVersion.class)
-  public void testNoneCacheStrategy(ParquetProperties.WriterVersion writerVersion) throws IOException {
+  @Parameter
+  private ParquetProperties.WriterVersion writerVersion;
+
+  @Test
+  public void testNoneCacheStrategy() throws IOException {
     String file = createTestFile(writerVersion, "DocID");
 
     ParquetReadOptions options = ParquetReadOptions.builder().build();
@@ -84,9 +90,8 @@ public class TestIndexCache {
     }
   }
 
-  @ParameterizedTest(name = "WriterVersion = {0}")
-  @EnumSource(ParquetProperties.WriterVersion.class)
-  public void testPrefetchCacheStrategy(ParquetProperties.WriterVersion writerVersion) throws IOException {
+  @Test
+  public void testPrefetchCacheStrategy() throws IOException {
     String file = createTestFile(writerVersion, "DocID", "Name");
 
     ParquetReadOptions options = ParquetReadOptions.builder().build();

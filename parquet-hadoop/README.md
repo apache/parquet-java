@@ -284,6 +284,32 @@ true if the reader is using a `DirectByteBufferAllocator`
 
 ---
 
+**Property:** `parquet.content-defined-chunking.enabled`  
+**Description:** EXPERIMENTAL: Whether to also end data pages at content defined chunk boundaries, as Arrow C++
+and arrow-rs do, so that files sharing runs of values share pages for deduplicating storage.  
+**Default value:** `false`
+
+---
+
+**Property:** `parquet.content-defined-chunking.min.size`  
+**Description:** The minimum content defined chunk size in bytes.  
+**Default value:** `262144` (256 KiB)
+
+---
+
+**Property:** `parquet.content-defined-chunking.max.size`  
+**Description:** The maximum content defined chunk size in bytes.  
+**Default value:** `1048576` (1 MiB)
+
+---
+
+**Property:** `parquet.content-defined-chunking.norm.level`  
+**Description:** The normalization level of content defined chunking. Higher levels find chunk
+boundaries more often, improving deduplication at the cost of more small pages.  
+**Default value:** `0`
+
+---
+
 **Property:** `parquet.page.write-checksum.enabled`  
 **Description:** Whether to write out page level checksums.  
 **Default value:** `true`
@@ -403,6 +429,17 @@ ParquetInputFormat to materialize records. It should be a the descendant class o
 **Description:** The number of threads will be spawned to compress in parallel. More workers improve speed, but also increase memory usage. When it is 0, it works as single-threaded mode.  
 **Default value:** `0`
 
+## Class: ParquetReadOptions
+
+**Property:** `parquet.read.allocation.size`
+
+**Description:** Size in bytes used to split planned column-chunk ranges into read buffers.
+For vectored IO, this limits the length of each range requested from the filesystem.
+Filesystems may merge or align ranges for checksums and allocate larger buffers.
+This setting does not limit other allocations, such as footer reads or decoding, or total memory use.
+
+**Default value:** `8388608` (8 MiB)
+
 ## Class: HadoopReadOptions
 
 **Property:** `parquet.crypto.factory.class`  
@@ -440,6 +477,10 @@ Note: nested column names must be specified as full dot-separated paths for each
 
 **Property:** `parquet.encryption.algorithm`  
 **Description:** Parquet encryption algorithm. Can be `AES_GCM_V1` or `AES_GCM_CTR_V1`.  
+Since 1.19.0, DataPageV2 pages of encrypted columns encrypt the repetition and definition levels with the values,
+as the specification requires. Earlier versions wrote the levels in plaintext. Version 1.19.0 reads both layouts.
+Versions 1.18 and earlier cannot read the new pages: with `AES_GCM_V1` decryption fails, and with `AES_GCM_CTR_V1`
+they can return wrong values and nulls without an error. Upgrade readers to 1.19.0 before writers.  
 **Default value:** `AES_GCM_V1`
 
 ---
@@ -544,6 +585,54 @@ If `false`, key material is stored in separate new files, created in the same fo
 If `true` then an attempt will be made to dynamically load the relevant classes; 
 if not found then the library will use the classic non-vectored reads: it is safe to enable this option on older releases.  
 **Default value:** `true`
+
+---
+
+**JVM system property:** `parquet.hadoop.vectored.io.threads`
+
+**Description:** Maximum number of workers in the default shared vectored-read pool. Set a positive integer
+with `-Dparquet.hadoop.vectored.io.threads=N` before the first vectored read; this is
+read once per JVM, not from the Hadoop configuration. Invalid values fail initialization.
+Readers without a caller-supplied executor share this limit. Waiting for a worker, submitting the read, and waiting
+for its results share the same 300-second deadline. If admission times out, the read
+fails before submitting filesystem work and the reader retains its stream.
+
+A worker remains occupied until submission returns, the caller transfers or abandons
+the buffers, and any failure cleanup closes the stream. A backend that ignores
+interruption therefore retains capacity; repeated timeouts cannot create workers
+beyond the configured limit. If all workers are blocked, further vectored reads time
+out waiting for capacity. Idle workers expire after 60 seconds. This limit does not
+bound threads created by the filesystem or total buffer memory.
+
+**Default value:** `64`
+
+Applications can supply their own executor through `ParquetReadOptions` (including
+`HadoopReadOptions`) or `ParquetReader.Builder.withVectoredReadExecutor` instead of
+using the default pool:
+
+```java
+ExecutorService ioPool = Executors.newFixedThreadPool(8);
+VectoredReadExecutor vectoredReads = new VectoredReadExecutor(ioPool, 8);
+ParquetReadOptions options = ParquetReadOptions.builder()
+    .withVectoredReadExecutor(vectoredReads)
+    .build();
+```
+
+Reuse the same `VectoredReadExecutor` across readers to share its admission limit.
+Copies of the read options retain that same instance. The limit bounds accepted
+vectored operations, including queued work and failure cleanup, independently of
+other tasks submitted to the underlying executor. A supplied executor bypasses the
+JVM default and its system property; passing `null` restores the default.
+
+The application owns the supplied executor: Parquet never shuts it down, including
+when a reader closes or fails. Its `execute` method must return promptly, run tasks asynchronously, and either accept
+them for execution or reject them with an exception, without silently dropping
+tasks. Inline execution (including `CallerRunsPolicy`) is rejected before filesystem
+submission. Reading threads must not occupy all of the supplied pool's workers
+while waiting for vectored reads on that same pool. After readers finish, use an
+orderly shutdown that drains accepted tasks; `shutdownNow()` or cancelling queued
+tasks can prevent deferred cleanup. Closing a failed reader does not imply that
+an interruption-ignoring backend or its cleanup has finished.
 
 ---
 

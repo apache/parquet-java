@@ -171,7 +171,7 @@ public class ParquetRewriter implements Closeable {
         "Start rewriting {} input file(s) {} to {}",
         inputFiles.size() + inputFilesToJoin.size(),
         Stream.concat(options.getParquetInputFiles().stream(), options.getParquetInputFilesToJoin().stream())
-            .collect(Collectors.toList()),
+            .toList(),
         out);
 
     if (options.getMaskColumns() != null) {
@@ -274,19 +274,11 @@ public class ParquetRewriter implements Closeable {
   private MessageType getSchemaWithRenamedColumns(MessageType schema) {
     List<Type> fields = schema.getFields().stream()
         .map(type -> {
-          if (!renamedColumns.containsKey(type.getName())) {
+          String newName = renamedColumns.get(type.getName());
+          if (newName == null) {
             return type;
-          } else if (type.isPrimitive()) {
-            return new PrimitiveType(
-                type.getRepetition(),
-                type.asPrimitiveType().getPrimitiveTypeName(),
-                renamedColumns.get(type.getName()));
-          } else {
-            return new GroupType(
-                type.getRepetition(),
-                renamedColumns.get(type.getName()),
-                type.asGroupType().getFields());
           }
+          return type.withName(newName);
         })
         .collect(Collectors.toList());
     return new MessageType(schema.getName(), fields);
@@ -298,7 +290,7 @@ public class ParquetRewriter implements Closeable {
       allFiles = new ArrayList<>(inputFiles);
     } else {
       allFiles = Stream.concat(inputFiles.stream(), inputFilesToJoin.stream())
-          .collect(Collectors.toList());
+          .toList();
     }
     Map<String, String> result = new HashMap<>();
     result.put(
@@ -317,10 +309,10 @@ public class ParquetRewriter implements Closeable {
     if (!inputFilesToJoin.isEmpty()) {
       List<Long> blocksRowCountsL = inputFiles.stream()
           .flatMap(x -> x.getFooter().getBlocks().stream().map(BlockMetaData::getRowCount))
-          .collect(Collectors.toList());
+          .toList();
       List<Long> blocksRowCountsR = inputFilesToJoin.stream()
           .flatMap(x -> x.getFooter().getBlocks().stream().map(BlockMetaData::getRowCount))
-          .collect(Collectors.toList());
+          .toList();
       if (!blocksRowCountsL.equals(blocksRowCountsR)) {
         throw new IllegalArgumentException(
             "The number of rows in each block must match! Left blocks row counts: " + blocksRowCountsL
@@ -482,14 +474,11 @@ public class ParquetRewriter implements Closeable {
   }
 
   private PrimitiveType normalizeNameInType(PrimitiveType type) {
-    if (renamedColumns.isEmpty()) {
+    String newName = renamedColumns.get(type.getName());
+    if (newName == null) {
       return type;
-    } else {
-      return new PrimitiveType(
-          type.getRepetition(),
-          type.asPrimitiveType().getPrimitiveTypeName(),
-          renamedColumns.getOrDefault(type.getName(), type.getName()));
     }
+    return type.withName(newName);
   }
 
   private void processBlock(
@@ -738,6 +727,7 @@ public class ParquetRewriter implements Closeable {
           BytesInput dlLevels = readBlockAllocate(dlLength, reader);
           int payLoadLength = pageHeader.getCompressed_page_size() - rlLength - dlLength;
           int rawDataLength = pageHeader.getUncompressed_page_size() - rlLength - dlLength;
+          // Not encrypted here: the writer encrypts the levels and the payload together
           pageLoad = processPageLoad(
               reader,
               headerV2.is_compressed,
@@ -745,9 +735,9 @@ public class ParquetRewriter implements Closeable {
               decompressor,
               payLoadLength,
               rawDataLength,
-              encryptColumn,
-              dataEncryptor,
-              dataPageAAD);
+              false,
+              null,
+              null);
           statistics = convertStatistics(
               originalCreatedBy,
               normalizeNameInType(chunk.getPrimitiveType()),
@@ -777,7 +767,10 @@ public class ParquetRewriter implements Closeable {
               rawDataLength,
               statistics,
               metaEncryptor,
-              dataPageHeaderAAD);
+              dataPageHeaderAAD,
+              null,
+              dataEncryptor,
+              dataPageAAD);
           pageOrdinal++;
           break;
         default:
