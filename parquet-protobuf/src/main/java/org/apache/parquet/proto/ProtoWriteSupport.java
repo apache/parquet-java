@@ -22,6 +22,7 @@ import static java.util.Optional.ofNullable;
 import static org.apache.parquet.proto.ProtoConstants.METADATA_ENUM_ITEM_SEPARATOR;
 import static org.apache.parquet.proto.ProtoConstants.METADATA_ENUM_KEY_VALUE_SEPARATOR;
 import static org.apache.parquet.proto.ProtoConstants.METADATA_ENUM_PREFIX;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit;
 
 import com.google.protobuf.BoolValue;
 import com.google.protobuf.ByteString;
@@ -48,6 +49,7 @@ import java.time.LocalTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.hadoop.conf.Configuration;
@@ -82,8 +84,12 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
 
   public static final String PB_UNWRAP_PROTO_WRAPPERS = "parquet.proto.unwrapProtoWrappers";
 
+  /** Precision used for unwrapped {@code google.protobuf.Timestamp} columns; defaults to {@code NANOS}. */
+  public static final String PB_TIMESTAMP_UNIT = "parquet.proto.timestampUnit";
+
   private boolean writeSpecsCompliant = false;
   private boolean unwrapProtoWrappers = false;
+  private TimeUnit timestampUnit = TimeUnit.NANOS;
   private RecordConsumer recordConsumer;
   private Class<? extends Message> protoMessage;
   private Descriptor descriptor;
@@ -124,6 +130,16 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
 
   public static void setUnwrapProtoWrappers(Configuration configuration, boolean unwrapProtoWrappers) {
     configuration.setBoolean(PB_UNWRAP_PROTO_WRAPPERS, unwrapProtoWrappers);
+  }
+
+  /**
+   * Sets the precision used when unwrapping {@link Timestamp} fields. Ignored unless unwrapping is enabled.
+   *
+   * @param configuration The hadoop configuration
+   * @param unit          Logical type unit of the unwrapped column, defaults to {@link TimeUnit#NANOS}
+   */
+  public static void setTimestampUnit(Configuration configuration, TimeUnit unit) {
+    configuration.set(PB_TIMESTAMP_UNIT, unit.name());
   }
 
   /**
@@ -178,8 +194,13 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
     }
 
     unwrapProtoWrappers = configuration.getBoolean(PB_UNWRAP_PROTO_WRAPPERS, unwrapProtoWrappers);
+    timestampUnit = unwrapProtoWrappers ? parseTimestampUnit(configuration.get(PB_TIMESTAMP_UNIT)) : TimeUnit.NANOS;
     writeSpecsCompliant = configuration.getBoolean(PB_SPECS_COMPLIANT_WRITE, writeSpecsCompliant);
-    MessageType rootSchema = new ProtoSchemaConverter(configuration).convert(descriptor);
+    int maxRecursion =
+        configuration.getInt(ProtoSchemaConverter.PB_MAX_RECURSION, ProtoSchemaConverter.DEFAULT_MAX_RECURSION);
+    MessageType rootSchema = new ProtoSchemaConverter(
+            writeSpecsCompliant, maxRecursion, unwrapProtoWrappers, timestampUnit)
+        .convert(descriptor);
     validatedMapping(descriptor, rootSchema);
 
     this.messageWriter = new MessageWriter(descriptor, rootSchema);
@@ -219,6 +240,36 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
       enumMetadata.put(METADATA_ENUM_PREFIX + enumNameNumberMapping.getKey(), nameNumberPairs.toString());
     }
     return enumMetadata;
+  }
+
+  /**
+   * Converts a protobuf timestamp to the epoch value of the given logical type unit, truncating the
+   * sub-unit part. Truncation rather than rounding keeps the value monotonic and matches what a reader
+   * recovers, since the low-order digits are below the column's resolution.
+   */
+  static long toTimestampUnit(Timestamp timestamp, TimeUnit unit) {
+    switch (unit) {
+      case MILLIS:
+        return Timestamps.toMillis(timestamp);
+      case MICROS:
+        return Timestamps.toMicros(timestamp);
+      case NANOS:
+      default:
+        return Timestamps.toNanos(timestamp);
+    }
+  }
+
+  /** Parses the configured unit; an unset value means {@link TimeUnit#NANOS}. */
+  static TimeUnit parseTimestampUnit(String value) {
+    if (value == null || value.trim().isEmpty()) {
+      return TimeUnit.NANOS;
+    }
+    try {
+      return TimeUnit.valueOf(value.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw new BadConfigurationException(
+          "Unknown " + PB_TIMESTAMP_UNIT + " value: " + value + ". Expected one of MILLIS, MICROS, NANOS.");
+    }
   }
 
   class FieldWriter {
@@ -707,7 +758,7 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
     @Override
     void writeRawValue(Object value) {
       Timestamp timestamp = (Timestamp) value;
-      recordConsumer.addLong(Timestamps.toNanos(timestamp));
+      recordConsumer.addLong(toTimestampUnit(timestamp, timestampUnit));
     }
   }
 
