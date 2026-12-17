@@ -91,6 +91,7 @@ public class ProtoSchemaConverter {
 
   private static final Logger LOG = LoggerFactory.getLogger(ProtoSchemaConverter.class);
   public static final String PB_MAX_RECURSION = "parquet.proto.maxRecursion";
+  static final int DEFAULT_MAX_RECURSION = 5;
 
   private final boolean parquetSpecsCompliant;
   private final boolean unwrapProtoWrappers;
@@ -116,7 +117,7 @@ public class ProtoSchemaConverter {
    *                              by the parquet specifications. If set to true, specs compliant schemas are used.
    */
   public ProtoSchemaConverter(boolean parquetSpecsCompliant) {
-    this(parquetSpecsCompliant, 5, false);
+    this(parquetSpecsCompliant, DEFAULT_MAX_RECURSION, false);
   }
 
   /**
@@ -136,13 +137,13 @@ public class ProtoSchemaConverter {
    * @param config Parquet configuration object to parse parquetSpecsCompliant and maxRecursion settings.
    */
   public ProtoSchemaConverter(ParquetConfiguration config) {
-    this(
-        config.getBoolean(ProtoWriteSupport.PB_SPECS_COMPLIANT_WRITE, false),
-        config.getInt(PB_MAX_RECURSION, 5),
-        config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false),
-        config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false)
-            ? ProtoWriteSupport.parseTimestampUnit(config.get(ProtoWriteSupport.PB_TIMESTAMP_UNIT))
-            : TimeUnit.NANOS);
+    this.parquetSpecsCompliant = config.getBoolean(ProtoWriteSupport.PB_SPECS_COMPLIANT_WRITE, false);
+    this.maxRecursion = config.getInt(PB_MAX_RECURSION, DEFAULT_MAX_RECURSION);
+    boolean unwrap = config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false);
+    this.unwrapProtoWrappers = unwrap;
+    this.timestampUnit = unwrap
+        ? ProtoWriteSupport.parseTimestampUnit(config.get(ProtoWriteSupport.PB_TIMESTAMP_UNIT))
+        : TimeUnit.NANOS;
   }
 
   /**

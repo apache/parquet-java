@@ -19,6 +19,7 @@
 package org.apache.parquet.proto;
 
 import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.timestampType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.data.Offset.offset;
@@ -33,6 +34,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.hadoop.BadConfigurationException;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.api.WriteSupport.WriteContext;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.io.api.RecordConsumer;
 import org.apache.parquet.proto.test.TestProto3;
@@ -1458,6 +1460,21 @@ public class ProtoWriteSupportTest {
     assertThat(ProtoWriteSupport.parseTimestampUnit(" MILLIS ")).isEqualTo(TimeUnit.MILLIS);
     assertThat(ProtoWriteSupport.parseTimestampUnit(null)).isEqualTo(TimeUnit.NANOS);
     assertThat(ProtoWriteSupport.parseTimestampUnit("")).isEqualTo(TimeUnit.NANOS);
+  }
+
+  @Test
+  public void testTimestampUnitSetsSchemaWithoutFooterKey() {
+    Configuration conf = new Configuration();
+    ProtoWriteSupport.setUnwrapProtoWrappers(conf, true);
+    ProtoWriteSupport.setTimestampUnit(conf, TimeUnit.MICROS);
+
+    WriteContext context = new ProtoWriteSupport<>(TestProto3.DateTimeMessage.class).init(conf);
+
+    assertThat(context.getSchema().getType("timestamp").getLogicalTypeAnnotation())
+        .isEqualTo(timestampType(true, TimeUnit.MICROS));
+    assertThat(context.getExtraMetaData())
+        .containsEntry(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, "true")
+        .doesNotContainKey(ProtoWriteSupport.PB_TIMESTAMP_UNIT);
   }
 
   @Test

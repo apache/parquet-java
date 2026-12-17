@@ -27,6 +27,8 @@ import com.google.protobuf.Message;
 import com.google.protobuf.Struct;
 import com.google.protobuf.Value;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.parquet.conf.ParquetConfiguration;
+import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.proto.test.TestProto3;
 import org.apache.parquet.proto.test.TestProtobuf;
 import org.apache.parquet.proto.test.Trees;
@@ -445,6 +447,18 @@ public class ProtoSchemaConverterTest {
 
     assertThat(schema.getType("timestamp").getLogicalTypeAnnotation())
         .isEqualTo(timestampType(true, TimeUnit.NANOS));
+  }
+
+  @Test
+  public void testTimestampUnitIsReadFromParquetConfiguration() {
+    ParquetConfiguration conf = new PlainParquetConfiguration();
+    conf.setBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, true);
+    conf.set(ProtoWriteSupport.PB_TIMESTAMP_UNIT, TimeUnit.MILLIS.name());
+
+    MessageType schema = new ProtoSchemaConverter(conf).convert(TestProto3.DateTimeMessage.class);
+
+    assertThat(schema.getType("timestamp").getLogicalTypeAnnotation())
+        .isEqualTo(timestampType(true, TimeUnit.MILLIS));
   }
 
   @Test

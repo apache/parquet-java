@@ -197,7 +197,11 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
     unwrapProtoWrappers = configuration.getBoolean(PB_UNWRAP_PROTO_WRAPPERS, unwrapProtoWrappers);
     timestampUnit = unwrapProtoWrappers ? parseTimestampUnit(configuration.get(PB_TIMESTAMP_UNIT)) : TimeUnit.NANOS;
     writeSpecsCompliant = configuration.getBoolean(PB_SPECS_COMPLIANT_WRITE, writeSpecsCompliant);
-    MessageType rootSchema = new ProtoSchemaConverter(configuration).convert(descriptor);
+    int maxRecursion =
+        configuration.getInt(ProtoSchemaConverter.PB_MAX_RECURSION, ProtoSchemaConverter.DEFAULT_MAX_RECURSION);
+    MessageType rootSchema = new ProtoSchemaConverter(
+            writeSpecsCompliant, maxRecursion, unwrapProtoWrappers, timestampUnit)
+        .convert(descriptor);
     validatedMapping(descriptor, rootSchema);
 
     this.messageWriter = new MessageWriter(descriptor, rootSchema);
@@ -205,10 +209,6 @@ public class ProtoWriteSupport<T extends MessageOrBuilder> extends WriteSupport<
     extraMetaData.put(ProtoReadSupport.PB_DESCRIPTOR, descriptor.toProto().toString());
     extraMetaData.put(PB_SPECS_COMPLIANT_WRITE, String.valueOf(writeSpecsCompliant));
     extraMetaData.put(PB_UNWRAP_PROTO_WRAPPERS, String.valueOf(unwrapProtoWrappers));
-    // The schema carries the unwrapped precision, so only record the key when it was configured.
-    if (unwrapProtoWrappers && configuration.get(PB_TIMESTAMP_UNIT) != null) {
-      extraMetaData.put(PB_TIMESTAMP_UNIT, configuration.get(PB_TIMESTAMP_UNIT));
-    }
     return new WriteContext(rootSchema, extraMetaData);
   }
 
