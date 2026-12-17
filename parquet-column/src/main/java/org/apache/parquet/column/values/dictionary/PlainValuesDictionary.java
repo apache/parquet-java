@@ -53,6 +53,36 @@ public abstract class PlainValuesDictionary extends Dictionary {
     }
   }
 
+  private static int validateDictionarySize(DictionaryPage dictionaryPage, long minBytesPerValue) {
+    int dictionarySize = dictionaryPage.getDictionarySize();
+    if (dictionarySize < 0) {
+      throw new ParquetDecodingException("Invalid negative dictionary size: " + dictionarySize);
+    }
+    long minRequiredBytes = (long) dictionarySize * minBytesPerValue;
+    long availableBytes = dictionaryPage.getBytes().size();
+    if (minRequiredBytes > availableBytes) {
+      throw new ParquetDecodingException(String.format(
+          "Dictionary size %d requires at least %d bytes, but dictionary page has only %d bytes",
+          dictionarySize, minRequiredBytes, availableBytes));
+    }
+    return dictionarySize;
+  }
+
+  private static int validateBitPackedDictionarySize(DictionaryPage dictionaryPage) {
+    int dictionarySize = dictionaryPage.getDictionarySize();
+    if (dictionarySize < 0) {
+      throw new ParquetDecodingException("Invalid negative dictionary size: " + dictionarySize);
+    }
+    long minRequiredBytes = ((long) dictionarySize + 7L) / 8L;
+    long availableBytes = dictionaryPage.getBytes().size();
+    if (minRequiredBytes > availableBytes) {
+      throw new ParquetDecodingException(String.format(
+          "Dictionary size %d requires at least %d bytes, but dictionary page has only %d bytes",
+          dictionarySize, minRequiredBytes, availableBytes));
+    }
+    return dictionarySize;
+  }
+
   /**
    * a simple implementation of dictionary for plain encoded binary
    */
@@ -87,8 +117,13 @@ public abstract class PlainValuesDictionary extends Dictionary {
      */
     public PlainBinaryDictionary(DictionaryPage dictionaryPage, Integer length) throws IOException {
       super(dictionaryPage);
+      if (length != null) {
+        Preconditions.checkArgument(length > 0, "Invalid byte array length: %s", length);
+      }
+      int minBytesPerValue = (length == null) ? Integer.BYTES : length;
+      int dictionarySize = validateDictionarySize(dictionaryPage, minBytesPerValue);
       final ByteBuffer dictionaryBytes = dictionaryPage.getBytes().toByteBuffer();
-      binaryDictionaryContent = new Binary[dictionaryPage.getDictionarySize()];
+      binaryDictionaryContent = new Binary[dictionarySize];
       // dictionary values are stored in order: size (4 bytes LE) followed by {size} bytes
       int offset = dictionaryBytes.position();
       if (length == null) {
@@ -104,7 +139,6 @@ public abstract class PlainValuesDictionary extends Dictionary {
         }
       } else {
         // dictionary values are stored as fixed-length arrays
-        Preconditions.checkArgument(length > 0, "Invalid byte array length: %s", length);
         for (int i = 0; i < binaryDictionaryContent.length; i++) {
           // wrap the content in a Binary
           binaryDictionaryContent[i] = Binary.fromConstantByteBuffer(dictionaryBytes, offset, length);
@@ -147,10 +181,11 @@ public abstract class PlainValuesDictionary extends Dictionary {
      */
     public PlainLongDictionary(DictionaryPage dictionaryPage) throws IOException {
       super(dictionaryPage);
+      int dictionarySize = validateDictionarySize(dictionaryPage, Long.BYTES);
       ByteBufferInputStream in = dictionaryPage.getBytes().toInputStream();
-      longDictionaryContent = new long[dictionaryPage.getDictionarySize()];
+      longDictionaryContent = new long[dictionarySize];
       LongPlainValuesReader longReader = new LongPlainValuesReader();
-      longReader.initFromPage(dictionaryPage.getDictionarySize(), in);
+      longReader.initFromPage(dictionarySize, in);
       for (int i = 0; i < longDictionaryContent.length; i++) {
         longDictionaryContent[i] = longReader.readLong();
       }
@@ -189,10 +224,11 @@ public abstract class PlainValuesDictionary extends Dictionary {
      */
     public PlainDoubleDictionary(DictionaryPage dictionaryPage) throws IOException {
       super(dictionaryPage);
+      int dictionarySize = validateDictionarySize(dictionaryPage, Double.BYTES);
       ByteBufferInputStream in = dictionaryPage.getBytes().toInputStream();
-      doubleDictionaryContent = new double[dictionaryPage.getDictionarySize()];
+      doubleDictionaryContent = new double[dictionarySize];
       DoublePlainValuesReader doubleReader = new DoublePlainValuesReader();
-      doubleReader.initFromPage(dictionaryPage.getDictionarySize(), in);
+      doubleReader.initFromPage(dictionarySize, in);
       for (int i = 0; i < doubleDictionaryContent.length; i++) {
         doubleDictionaryContent[i] = doubleReader.readDouble();
       }
@@ -231,10 +267,11 @@ public abstract class PlainValuesDictionary extends Dictionary {
      */
     public PlainIntegerDictionary(DictionaryPage dictionaryPage) throws IOException {
       super(dictionaryPage);
+      int dictionarySize = validateDictionarySize(dictionaryPage, Integer.BYTES);
       ByteBufferInputStream in = dictionaryPage.getBytes().toInputStream();
-      intDictionaryContent = new int[dictionaryPage.getDictionarySize()];
+      intDictionaryContent = new int[dictionarySize];
       IntegerPlainValuesReader intReader = new IntegerPlainValuesReader();
-      intReader.initFromPage(dictionaryPage.getDictionarySize(), in);
+      intReader.initFromPage(dictionarySize, in);
       for (int i = 0; i < intDictionaryContent.length; i++) {
         intDictionaryContent[i] = intReader.readInteger();
       }
@@ -273,10 +310,11 @@ public abstract class PlainValuesDictionary extends Dictionary {
      */
     public PlainFloatDictionary(DictionaryPage dictionaryPage) throws IOException {
       super(dictionaryPage);
+      int dictionarySize = validateDictionarySize(dictionaryPage, Float.BYTES);
       ByteBufferInputStream in = dictionaryPage.getBytes().toInputStream();
-      floatDictionaryContent = new float[dictionaryPage.getDictionarySize()];
+      floatDictionaryContent = new float[dictionarySize];
       FloatPlainValuesReader floatReader = new FloatPlainValuesReader();
-      floatReader.initFromPage(dictionaryPage.getDictionarySize(), in);
+      floatReader.initFromPage(dictionarySize, in);
       for (int i = 0; i < floatDictionaryContent.length; i++) {
         floatDictionaryContent[i] = floatReader.readFloat();
       }
@@ -315,10 +353,11 @@ public abstract class PlainValuesDictionary extends Dictionary {
      */
     public PlainBooleanDictionary(DictionaryPage dictionaryPage) throws IOException {
       super(dictionaryPage);
+      int dictionarySize = validateBitPackedDictionarySize(dictionaryPage);
       ByteBufferInputStream in = dictionaryPage.getBytes().toInputStream();
-      boolDictionaryContent = new boolean[dictionaryPage.getDictionarySize()];
+      boolDictionaryContent = new boolean[dictionarySize];
       BooleanPlainValuesReader boolReader = new BooleanPlainValuesReader();
-      boolReader.initFromPage(dictionaryPage.getDictionarySize(), in);
+      boolReader.initFromPage(dictionarySize, in);
       for (int i = 0; i < boolDictionaryContent.length; i++) {
         boolDictionaryContent[i] = boolReader.readBoolean();
       }
