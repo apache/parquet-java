@@ -27,12 +27,22 @@ import java.nio.ByteOrder;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import net.openhft.hashing.LongHashFunction;
-import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.parquet.io.api.Binary;
 import org.junit.jupiter.api.Test;
 
 public class TestBlockSplitBloomFilter {
+
+  private static String randomAlphabetic(int length) {
+    String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    ThreadLocalRandom random = ThreadLocalRandom.current();
+    char[] chars = new char[length];
+    for (int i = 0; i < length; i++) {
+      chars[i] = alphabet.charAt(random.nextInt(alphabet.length()));
+    }
+    return new String(chars);
+  }
 
   @Test
   public void testConstructor() {
@@ -54,7 +64,7 @@ public class TestBlockSplitBloomFilter {
 
     Set<String> testStrings = new HashSet<>();
     for (int i = 0; i < numValues; i++) {
-      String str = RandomStringUtils.randomAlphabetic(1, 64);
+      String str = randomAlphabetic(ThreadLocalRandom.current().nextInt(1, 64));
       bloomFilter.insertHash(bloomFilter.hash(Binary.fromString(str)));
       testStrings.add(str);
     }
@@ -122,7 +132,7 @@ public class TestBlockSplitBloomFilter {
 
     Set<String> distinctStrings = new HashSet<>();
     while (distinctStrings.size() < totalCount) {
-      String str = RandomStringUtils.randomAlphabetic(12);
+      String str = randomAlphabetic(12);
       if (distinctStrings.add(str)) {
         bloomFilter.insertHash(bloomFilter.hash(Binary.fromString(str)));
       }
@@ -132,7 +142,7 @@ public class TestBlockSplitBloomFilter {
     // The exist counts the number of times FindHash returns true.
     int exist = 0;
     while (distinctStrings.size() < totalCount) {
-      String str = RandomStringUtils.randomAlphabetic(10);
+      String str = randomAlphabetic(10);
       if (distinctStrings.add(str) && bloomFilter.findHash(bloomFilter.hash(Binary.fromString(str)))) {
         exist++;
       }
@@ -190,7 +200,7 @@ public class TestBlockSplitBloomFilter {
 
     Set<String> existedValue = new HashSet<>();
     while (existedValue.size() < 10000) {
-      String str = RandomStringUtils.randomAlphabetic(1, 64);
+      String str = randomAlphabetic(ThreadLocalRandom.current().nextInt(1, 64));
       adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(Binary.fromString(str)));
       existedValue.add(str);
     }
@@ -208,7 +218,7 @@ public class TestBlockSplitBloomFilter {
         .get()
         .getExpectedNDV();
     while (existedValue.size() < maxCandidateNDV + 1) {
-      String str = RandomStringUtils.randomAlphabetic(1, 64);
+      String str = randomAlphabetic(ThreadLocalRandom.current().nextInt(1, 64));
       adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(Binary.fromString(str)));
       existedValue.add(str);
     }

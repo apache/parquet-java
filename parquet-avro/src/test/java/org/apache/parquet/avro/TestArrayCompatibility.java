@@ -28,13 +28,12 @@ import static org.apache.parquet.avro.AvroTestUtil.primitive;
 import static org.apache.parquet.avro.AvroTestUtil.record;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericEnumSymbol;
 import org.apache.avro.generic.GenericRecord;
@@ -43,8 +42,14 @@ import org.apache.avro.util.Utf8;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.DirectWriterTest;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.io.InvalidRecordException;
+import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.ParquetDecodingException;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.MessageType;
@@ -52,6 +57,8 @@ import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestArrayCompatibility extends DirectWriterTest {
 
@@ -2611,6 +2618,7 @@ public class TestArrayCompatibility extends DirectWriterTest {
   }
 
   @Test
+  @Timeout(value = 30, unit = TimeUnit.SECONDS)
   public void testProjectionReadsDeeplyNestedTwoLevelLists() throws Exception {
     // Each repeated LIST is the element of the list around it, which the alignment decides without
     // aligning it as a wrapper first, so the time it takes doesn't double with each level
@@ -2651,12 +2659,9 @@ public class TestArrayCompatibility extends DirectWriterTest {
       value = Arrays.asList(value);
     }
     Schema projection = record("ProjectNestedLists", optionalField("l0", element));
-    Object expected = value;
-    assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
-      assertReaderContains(projectionReader(test, projection), projection, instance(projection, "l0", expected));
-      assertReaderContains(
-          requestedProjectionReader(test, projection), projection, instance(projection, "l0", expected));
-    });
+    assertReaderContains(projectionReader(test, projection), projection, instance(projection, "l0", value));
+    assertReaderContains(
+        requestedProjectionReader(test, projection), projection, instance(projection, "l0", value));
   }
 
   @Test
@@ -2876,6 +2881,53 @@ public class TestArrayCompatibility extends DirectWriterTest {
     AvroReadSupport.setRequestedProjection(conf, projection);
     AvroReadSupport.setAvroReadSchema(conf, readSchema);
     return new AvroParquetReader<>(conf, path);
+  }
+
+  @Test
+  public void testVectorWithoutAvroSchema(@TempDir java.nio.file.Path dir) throws IOException {
+    MessageType schema = MessageTypeParser.parseMessageType("message VectorWithoutAvroSchema {"
+        + " required group v (FINITE_VECTOR(2)) { repeated group list { required float element; } }"
+        + " optional group o (FINITE_VECTOR(1)) { repeated group list { required float element; } } }");
+    Path path = new Path(dir.resolve("vector.parquet").toUri());
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    Group first = factory.newGroup();
+    first.addGroup("v").addGroup("list").append("element", 1.0f);
+    first.getGroup("v", 0).addGroup("list").append("element", 2.0f);
+    first.addGroup("o").addGroup("list").append("element", 9.0f);
+    Group second = factory.newGroup();
+    second.addGroup("v").addGroup("list").append("element", 3.0f);
+    second.getGroup("v", 0).addGroup("list").append("element", 4.0f);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withType(schema)
+        .withWriterVersion(org.apache.parquet.column.ParquetProperties.WriterVersion.PARQUET_1_0)
+        .withDictionaryEncoding(false)
+        .withCompressionCodec(CompressionCodecName.UNCOMPRESSED)
+        .withValidation(false)
+        .build()) {
+      writer.write(first);
+      writer.write(second);
+    }
+    try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(dir.resolve("vector.parquet")))) {
+      assertThat(reader.getFileMetaData().getKeyValueMetaData())
+          .doesNotContainKeys(
+              AvroReadSupport.AVRO_SCHEMA_METADATA_KEY, AvroReadSupport.OLD_AVRO_SCHEMA_METADATA_KEY);
+    }
+    Schema expectedSchema = record(
+        "VectorWithoutAvroSchema",
+        field("v", array(primitive(Schema.Type.FLOAT))),
+        optionalField("o", array(primitive(Schema.Type.FLOAT))));
+    assertThat(new AvroSchemaConverter().convert(schema)).isEqualTo(expectedSchema);
+    for (boolean assumeRepeatedIsListElement : new boolean[] {true, false}) {
+      assertThat(new AvroSchemaConverter(assumeRepeatedIsListElement, false).convert(schema))
+          .isEqualTo(expectedSchema);
+    }
+    try (AvroParquetReader<GenericRecord> reader = autoDetectReader(path)) {
+      assertReaderContains(
+          reader,
+          expectedSchema,
+          instance(expectedSchema, "v", Arrays.asList(1.0f, 2.0f), "o", Arrays.asList(9.0f)),
+          instance(expectedSchema, "v", Arrays.asList(3.0f, 4.0f), "o", null));
+    }
   }
 
   private static Configuration newAutoDetectConf() {

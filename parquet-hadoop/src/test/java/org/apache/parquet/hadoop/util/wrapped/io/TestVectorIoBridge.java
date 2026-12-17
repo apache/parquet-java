@@ -201,7 +201,8 @@ public class TestVectorIoBridge {
         completableFutures[i++] = res.getDataReadFuture();
       }
       CompletableFuture<Void> combinedFuture = CompletableFuture.allOf(completableFutures);
-      combinedFuture.get();
+      // Fail fast instead of hanging the test JVM if the filesystem's read handler dies.
+      combinedFuture.get(60, TimeUnit.SECONDS);
 
       validateVectoredReadResult(fileRanges, DATASET);
     }

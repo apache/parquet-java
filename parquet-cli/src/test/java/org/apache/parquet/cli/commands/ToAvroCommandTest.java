@@ -29,7 +29,6 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.fs.FileAlreadyExistsException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -111,7 +110,7 @@ public class ToAvroCommandTest extends AvroFileTest {
   @Test
   public void testToAvroCommandOverwriteExistentFile() throws IOException {
     File outputFile = new File(getTempFolder(), getClass().getSimpleName() + ".avro");
-    FileUtils.touch(outputFile);
+    Files.createFile(outputFile.toPath());
     assertThat(outputFile.length()).isZero();
     File avroFile = toAvro(parquetFile(), outputFile, true);
     assertThat(avroFile.length()).isPositive();
@@ -120,7 +119,7 @@ public class ToAvroCommandTest extends AvroFileTest {
   @Test
   public void testToAvroCommandOverwriteExistentFileWithoutOverwriteOption() throws IOException {
     File outputFile = new File(getTempFolder(), getClass().getSimpleName() + ".avro");
-    FileUtils.touch(outputFile);
+    Files.createFile(outputFile.toPath());
     File parquetFile = parquetFile();
     assertThatThrownBy(() -> toAvro(parquetFile, outputFile, false))
         .isInstanceOf(FileAlreadyExistsException.class)

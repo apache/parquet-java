@@ -24,8 +24,7 @@ import static org.apache.parquet.filter2.predicate.FilterApi.intColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.ltEq;
 import static org.apache.parquet.filter2.predicate.FilterApi.or;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -130,13 +129,13 @@ public class TestParquetFileReaderVectoredIO {
         : ParquetFileReader.open(countingFile, options, stream)) {
       // Reading the footer needs the length, but a supplied footer does not.
       int initialLengthCalls = supplyFooter ? 0 : 1;
-      assertEquals(initialLengthCalls, countingFile.lengthCalls);
+      assertThat(countingFile.lengthCalls).isEqualTo(initialLengthCalls);
       reader.setRequestedSchema(PROJECTED_SCHEMA);
 
       try (PageReadStore pages = reader.readRowGroup(0)) {
         assertRows(pages, PROJECTED_SCHEMA, false);
       }
-      assertEquals(initialLengthCalls + 1, countingFile.lengthCalls);
+      assertThat(countingFile.lengthCalls).isEqualTo(initialLengthCalls + 1);
 
       try (PageReadStore pages = reader.readFilteredRowGroup(0)) {
         assertRows(pages, PROJECTED_SCHEMA, true);
@@ -144,10 +143,10 @@ public class TestParquetFileReaderVectoredIO {
       try (PageReadStore pages = reader.readRowGroup(0)) {
         assertRows(pages, PROJECTED_SCHEMA, false);
       }
-      assertEquals(initialLengthCalls + 1, countingFile.lengthCalls);
+      assertThat(countingFile.lengthCalls).isEqualTo(initialLengthCalls + 1);
     }
 
-    assertEquals(3, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(3);
   }
 
   @Test
@@ -162,9 +161,9 @@ public class TestParquetFileReaderVectoredIO {
       try (PageReadStore pages = reader.readRowGroup(0)) {
         assertRows(pages, SCHEMA, false);
       }
-      assertEquals(0, countingFile.lengthCalls);
+      assertThat(countingFile.lengthCalls).isZero();
     }
-    assertEquals(0, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isZero();
   }
 
   @Test
@@ -195,8 +194,8 @@ public class TestParquetFileReaderVectoredIO {
       }
       // Once this reader has selected ordinary IO, it must not repeat a failed
       // metadata lookup on each subsequent row-group read.
-      assertEquals(countingFile.successfulLengthCalls + 1, countingFile.lengthCalls);
-      assertEquals(0, stream.vectorCalls);
+      assertThat(countingFile.lengthCalls).isEqualTo(countingFile.successfulLengthCalls + 1);
+      assertThat(stream.vectorCalls).isZero();
     }
   }
 
@@ -211,11 +210,13 @@ public class TestParquetFileReaderVectoredIO {
     try (ParquetFileReader reader = ParquetFileReader.open(
         countingFile, footer, readOptions(new RecordingAllocator(), 128, false), stream)) {
       stream.resetOrdinaryReads();
-      IOException failure = assertThrows(InterruptedIOException.class, () -> reader.readRowGroup(0));
-      assertThat(failure).isSameAs(countingFile.lengthFailure);
-      assertEquals(0, stream.vectorCalls);
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
+      assertThatThrownBy(() -> reader.readRowGroup(0))
+          .isSameAs(countingFile.lengthFailure)
+          .isInstanceOf(InterruptedIOException.class)
+          .hasMessage("interrupted metadata lookup");
+      assertThat(stream.vectorCalls).isZero();
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
     }
   }
 
@@ -243,7 +244,7 @@ public class TestParquetFileReaderVectoredIO {
       }
     }
 
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
     assertThat(stream.rangeLengths.size() > 1).isTrue();
     for (int rangeLength : stream.rangeLengths) {
       assertThat(rangeLength <= maximumAllocation).isTrue();
@@ -272,16 +273,17 @@ public class TestParquetFileReaderVectoredIO {
       }
     }
 
-    assertEquals(1, stream.vectorCalls);
-    assertEquals((column.getTotalSize() + maximumAllocation - 1) / maximumAllocation, stream.rangeLengths.size());
+    assertThat(stream.vectorCalls).isEqualTo(1);
+    assertThat((long) stream.rangeLengths.size())
+        .isEqualTo((column.getTotalSize() + maximumAllocation - 1) / maximumAllocation);
     long nextOffset = column.getStartingPos();
     for (int rangeIndex = 0; rangeIndex < stream.rangeLengths.size(); rangeIndex++) {
-      assertEquals(nextOffset, stream.rangeOffsets.get(rangeIndex).longValue());
+      assertThat(stream.rangeOffsets.get(rangeIndex).longValue()).isEqualTo(nextOffset);
       int rangeLength = stream.rangeLengths.get(rangeIndex);
       assertThat(rangeLength <= maximumAllocation).isTrue();
       nextOffset += rangeLength;
     }
-    assertEquals(column.getStartingPos() + column.getTotalSize(), nextOffset);
+    assertThat(nextOffset).isEqualTo(column.getStartingPos() + column.getTotalSize());
     assertThat(allocator.maximumAllocation <= maximumAllocation).isTrue();
   }
 
@@ -329,11 +331,11 @@ public class TestParquetFileReaderVectoredIO {
       try (PageReadStore pages = reader.readNextRowGroup()) {
         assertRows(pages, SCHEMA, false, ROW_COUNT, padding);
       }
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
     }
 
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
     assertThat(stream.rangeLengths.size() >= 3).isTrue();
     for (int rangeLength : stream.rangeLengths) {
       assertThat(rangeLength <= maximumAllocation).isTrue();
@@ -355,7 +357,7 @@ public class TestParquetFileReaderVectoredIO {
       }
     }
 
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
     assertThat(allocator.maximumAllocation <= maximumAllocation).isTrue();
   }
 
@@ -382,7 +384,7 @@ public class TestParquetFileReaderVectoredIO {
       }
     }
 
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
     assertThat(stream.rangeLengths.size() > 2).isTrue();
     for (int rangeLength : stream.rangeLengths) {
       assertThat(rangeLength <= maximumAllocation).isTrue();
@@ -411,7 +413,7 @@ public class TestParquetFileReaderVectoredIO {
       }
     }
 
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
     assertThat(stream.rangeLengths.size() > 1).isTrue();
     for (int rangeLength : stream.rangeLengths) {
       assertThat(rangeLength <= maximumAllocation).isTrue();
@@ -436,10 +438,10 @@ public class TestParquetFileReaderVectoredIO {
       try (PageReadStore pages = reader.readNextRowGroup()) {
         assertRows(pages, SCHEMA, false);
       }
-      assertEquals(1, stream.normalSeekCalls);
+      assertThat(stream.normalSeekCalls).isEqualTo(1);
     }
 
-    assertEquals(0, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isZero();
     assertThat(allocator.maximumAllocation <= maximumAllocation).isTrue();
   }
 
@@ -455,10 +457,10 @@ public class TestParquetFileReaderVectoredIO {
       try (PageReadStore pages = reader.readNextRowGroup()) {
         assertRows(pages, SCHEMA, false);
       }
-      assertEquals(1, stream.normalSeekCalls);
+      assertThat(stream.normalSeekCalls).isEqualTo(1);
     }
 
-    assertEquals(0, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isZero();
     assertThat(allocator.maximumAllocation <= maximumAllocation).isTrue();
   }
 
@@ -477,10 +479,10 @@ public class TestParquetFileReaderVectoredIO {
         assertRows(pages, ID_ONLY_SCHEMA, true);
       }
       // The predicate selects two disjoint page spans; each span should require exactly one seek.
-      assertEquals(2, stream.normalSeekCalls);
+      assertThat(stream.normalSeekCalls).isEqualTo(2);
     }
 
-    assertEquals(0, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isZero();
     assertThat(allocator.maximumAllocation <= maximumAllocation).isTrue();
   }
 
@@ -566,17 +568,17 @@ public class TestParquetFileReaderVectoredIO {
       if (failureMode
           == FailureMode.FIRST_IO_EXCEPTION_THEN_SOCKET_TIMEOUT_PENDING_SIBLING_NO_CLOSE_CANCELLATION) {
         assertThat(stream.rangeLengths.size() >= 3).isTrue();
-        assertEquals(1, failure.getSuppressed().length);
+        assertThat(failure.getSuppressed()).hasSize(1);
         assertThat(failure.getSuppressed()[0] instanceof SocketTimeoutException)
             .isTrue();
       }
-      assertEquals(0, stream.pendingFutureCount());
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
+      assertThat(stream.pendingFutureCount()).isZero();
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
     }
 
-    assertEquals(1, stream.vectorCalls);
-    assertEquals(0, stream.postClosePhysicalReads.get());
+    assertThat(stream.vectorCalls).isEqualTo(1);
+    assertThat(stream.postClosePhysicalReads.get()).isZero();
     assertThat(stream.completedPendingPhysicalReads.get() > 0).isTrue();
   }
 
@@ -619,26 +621,28 @@ public class TestParquetFileReaderVectoredIO {
       reader.setRequestedSchema(PROJECTED_SCHEMA);
       preloadFilteredIndexes(reader, PROJECTED_SCHEMA);
       stream.resetOrdinaryReads();
-      IOException failure = assertThrows(IOException.class, reader::readNextFilteredRowGroup);
-      assertThat(failure.getMessage().contains("asynchronous reads may have been submitted"))
-          .isTrue();
-      assertThat(causeType.isInstance(failure.getCause())).isTrue();
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
-      IOException retryFailure = assertThrows(IOException.class, () -> reader.readRowGroup(0));
-      assertThat(retryFailure).hasMessageContaining("Cannot reuse a reader after a vectored read failure");
-      assertEquals(1, stream.vectorCalls);
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
+      assertThatThrownBy(reader::readNextFilteredRowGroup)
+          .isInstanceOf(IOException.class)
+          .hasMessageContaining("asynchronous reads may have been submitted")
+          .cause()
+          .isInstanceOf(causeType);
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
+      assertThatThrownBy(() -> reader.readRowGroup(0))
+          .isInstanceOf(IOException.class)
+          .hasMessageContaining("Cannot reuse a reader after a vectored read failure");
+      assertThat(stream.vectorCalls).isEqualTo(1);
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
       if (failureMode.hasPendingRead()) {
         if (failureMode.hasPublishedPendingRead()) {
-          assertEquals(0, stream.pendingFutureCount());
+          assertThat(stream.pendingFutureCount()).isZero();
         }
       }
     }
     stream.closeCompleted.get(10, TimeUnit.SECONDS);
-    assertEquals(1, stream.vectorCalls);
-    assertEquals(0, stream.pendingFutureCount());
+    assertThat(stream.vectorCalls).isEqualTo(1);
+    assertThat(stream.pendingFutureCount()).isZero();
   }
 
   private void assertFailsAfterSplitColumnSubmission(FailureMode failureMode, Class<?> causeType) throws Exception {
@@ -650,15 +654,16 @@ public class TestParquetFileReaderVectoredIO {
       allocator.reset();
       reader.setRequestedSchema(ID_ONLY_SCHEMA);
       stream.resetOrdinaryReads();
-      IOException failure = assertThrows(IOException.class, reader::readNextRowGroup);
-      assertThat(failure.getMessage().contains("asynchronous reads may have been submitted"))
-          .isTrue();
-      assertThat(causeType.isInstance(failure.getCause())).isTrue();
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
+      assertThatThrownBy(reader::readNextRowGroup)
+          .isInstanceOf(IOException.class)
+          .hasMessageContaining("asynchronous reads may have been submitted")
+          .cause()
+          .isInstanceOf(causeType);
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
     }
 
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
     assertThat(stream.rangeLengths.size() > 1).isTrue();
     assertThat(allocator.maximumAllocation <= maximumAllocation).isTrue();
   }
@@ -677,14 +682,15 @@ public class TestParquetFileReaderVectoredIO {
     try (ParquetFileReader reader =
         ParquetFileReader.open(inputFile, readOptions(allocator, maximumAllocation, false), stream)) {
       stream.resetOrdinaryReads();
-      IOException failure = assertThrows(IOException.class, reader::readNextRowGroup);
-      assertThat(failure.getMessage().contains("asynchronous reads may have been submitted"))
-          .isTrue();
-      assertThat(causeType.isInstance(failure.getCause())).isTrue();
-      assertEquals(0, stream.normalSeekCalls);
-      assertEquals(0, stream.normalReadCalls);
+      assertThatThrownBy(reader::readNextRowGroup)
+          .isInstanceOf(IOException.class)
+          .hasMessageContaining("asynchronous reads may have been submitted")
+          .cause()
+          .isInstanceOf(causeType);
+      assertThat(stream.normalSeekCalls).isZero();
+      assertThat(stream.normalReadCalls).isZero();
     }
-    assertEquals(1, stream.vectorCalls);
+    assertThat(stream.vectorCalls).isEqualTo(1);
   }
 
   private static void preloadFilteredIndexes(ParquetFileReader reader, MessageType projection) {
@@ -724,7 +730,7 @@ public class TestParquetFileReaderVectoredIO {
 
   private static void assertRows(
       PageReadStore pages, MessageType projection, boolean filtered, long expectedRows, String expectedPadding) {
-    assertEquals(expectedRows, pages.getRowCount());
+    assertThat(pages.getRowCount()).isEqualTo(expectedRows);
 
     PrimitiveIterator.OfLong rowIndexes = filtered ? pages.getRowIndexes().get() : null;
     MessageColumnIO columns = new ColumnIOFactory().getColumnIO(projection, SCHEMA);
@@ -732,14 +738,13 @@ public class TestParquetFileReaderVectoredIO {
     for (long row = 0; row < expectedRows; row++) {
       long expectedIndex = filtered ? rowIndexes.nextLong() : row;
       Group record = records.read();
-      assertEquals(expectedIndex, record.getInteger("id", 0));
+      assertThat(record.getInteger("id", 0)).isEqualTo(expectedIndex);
       if (projection.containsField("padding")) {
-        assertEquals(
-            expectedPadding == null ? "padding_" + expectedIndex : expectedPadding,
-            record.getString("padding", 0));
+        assertThat(record.getString("padding", 0))
+            .isEqualTo(expectedPadding == null ? "padding_" + expectedIndex : expectedPadding);
       }
       if (projection.containsField("other")) {
-        assertEquals(OTHER_COLUMN_BASE + expectedIndex, record.getInteger("other", 0));
+        assertThat(record.getInteger("other", 0)).isEqualTo(OTHER_COLUMN_BASE + expectedIndex);
       }
     }
   }

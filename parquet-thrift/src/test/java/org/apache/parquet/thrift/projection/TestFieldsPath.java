@@ -20,8 +20,6 @@ package org.apache.parquet.thrift.projection;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.twitter.data.proto.tutorial.thrift.Person;
-import com.twitter.elephantbird.thrift.test.TestStructInMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -40,6 +38,8 @@ import org.apache.parquet.thrift.struct.ThriftType.MapType;
 import org.apache.parquet.thrift.struct.ThriftType.SetType;
 import org.apache.parquet.thrift.struct.ThriftType.StringType;
 import org.apache.parquet.thrift.struct.ThriftType.StructType;
+import org.apache.parquet.thrift.test.addressbook.Person;
+import org.apache.parquet.thrift.test.containers.TestStructInMap;
 import org.junit.jupiter.api.Test;
 
 public class TestFieldsPath {

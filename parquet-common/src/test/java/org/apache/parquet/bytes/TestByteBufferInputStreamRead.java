@@ -25,7 +25,9 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -33,6 +35,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * Tests {@link ByteBufferInputStream#read(ByteBuffer)} appending into the caller's destination buffer for both single
  * buffer and multi buffer streams created through the public wrap entry points.
  */
+@ParameterizedClass(name = "{0} {1}")
+@MethodSource("kinds")
 public class TestByteBufferInputStreamRead {
 
   private static final byte PREFIX_BYTE = (byte) 0x11;
@@ -53,14 +57,19 @@ public class TestByteBufferInputStreamRead {
     MULTI
   }
 
+  @Parameter(0)
+  private OutputKind output;
+
+  @Parameter(1)
+  private SourceKind source;
+
   static Stream<Arguments> kinds() {
     return Stream.of(OutputKind.values())
         .flatMap(output -> Stream.of(SourceKind.values()).map(source -> Arguments.of(output, source)));
   }
 
-  @ParameterizedTest(name = "{0} {1}")
-  @MethodSource("kinds")
-  public void partialCopyAdvancesDestinationPosition(OutputKind output, SourceKind source) {
+  @Test
+  public void partialCopyAdvancesDestinationPosition() {
     byte[] data = data(10, 1);
     int copied = DEST_LIMIT - PREFIX_LENGTH;
     ByteBuffer dest = destination(output, DEST_LIMIT, PREFIX_LENGTH);
@@ -70,9 +79,8 @@ public class TestByteBufferInputStreamRead {
     assertContent(dest, output, source, Arrays.copyOf(data, copied));
   }
 
-  @ParameterizedTest(name = "{0} {1}")
-  @MethodSource("kinds")
-  public void fullSourceCopyKeepsLimitAndRoomForAppendedRead(OutputKind output, SourceKind source) {
+  @Test
+  public void fullSourceCopyKeepsLimitAndRoomForAppendedRead() {
     byte[] first = data(4, 1);
     byte[] second = data(3, 11);
     ByteBuffer dest = destination(output, DEST_CAPACITY, PREFIX_LENGTH);
@@ -83,9 +91,8 @@ public class TestByteBufferInputStreamRead {
     assertContent(dest, output, source, first, second);
   }
 
-  @ParameterizedTest(name = "{0} {1}")
-  @MethodSource("kinds")
-  public void readIntoExhaustedDestinationReturnsZeroWithoutMutatingIt(OutputKind output, SourceKind source) {
+  @Test
+  public void readIntoExhaustedDestinationReturnsZeroWithoutMutatingIt() {
     byte[] data = data(10, 1);
     ByteBuffer dest = destination(output, DEST_LIMIT, DEST_LIMIT);
     ByteBufferInputStream in = stream(source, data, false);
@@ -99,10 +106,8 @@ public class TestByteBufferInputStreamRead {
     assertThat(in.available()).as("%s %s: source remaining", output, source).isEqualTo(data.length);
   }
 
-  @ParameterizedTest(name = "{0} {1}")
-  @MethodSource("kinds")
-  public void readAtEndOfStreamReturnsMinusOneWithoutMutatingDestination(OutputKind output, SourceKind source)
-      throws Exception {
+  @Test
+  public void readAtEndOfStreamReturnsMinusOneWithoutMutatingDestination() throws Exception {
     byte[] data = data(10, 1);
     ByteBufferInputStream in = stream(source, data, true);
     ByteBuffer dest = destination(output, DEST_LIMIT, PREFIX_LENGTH);

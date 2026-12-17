@@ -22,9 +22,6 @@ import static org.apache.parquet.filter2.predicate.FilterApi.intColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.ltEq;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -145,8 +142,8 @@ class TestParquetFileReaderVectoredOwnership {
       try (ParquetFileReader reader = ParquetFileReader.open(
           inputFile, footer, readOptions, new OwnedStream(inputFile.newStream(), ReadMode.SLICES))) {
         try (PageReadStore pages = reader.readFilteredRowGroup(0)) {
-          assertTrue(pages.getRowCount() > 0 && pages.getRowCount() < ROWS);
-          assertTrue(pages.getRowIndexes().isPresent());
+          assertThat(pages.getRowCount()).isGreaterThan(0).isLessThan(ROWS);
+          assertThat(pages.getRowIndexes()).isPresent();
           PrimitiveIterator.OfLong indexes = pages.getRowIndexes().get();
           RecordReader<Group> records = new ColumnIOFactory()
               .getColumnIO(SCHEMA)
@@ -154,11 +151,11 @@ class TestParquetFileReaderVectoredOwnership {
           for (long row = 0; row < pages.getRowCount(); row++) {
             long expectedIndex = indexes.nextLong();
             Group record = records.read();
-            assertEquals(expectedIndex, record.getInteger("id", 0));
-            assertEquals("padding_" + expectedIndex, record.getString("padding", 0));
+            assertThat(record.getInteger("id", 0)).isEqualTo(expectedIndex);
+            assertThat(record.getString("padding", 0)).isEqualTo("padding_" + expectedIndex);
           }
         }
-        assertEquals(delegate.allocations.get(), delegate.releases.get());
+        assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
       }
     }
   }
@@ -169,27 +166,27 @@ class TestParquetFileReaderVectoredOwnership {
       OwnedStream stream = new OwnedStream(inputFile.newStream(), mode);
       try (ParquetFileReader reader = ParquetFileReader.open(inputFile, footer, options(tracking), stream)) {
         try (PageReadStore pages = reader.readRowGroup(0)) {
-          assertEquals(ROWS, pages.getRowCount());
+          assertThat(pages.getRowCount()).isEqualTo(ROWS);
           RecordReader<Group> records = new ColumnIOFactory()
               .getColumnIO(SCHEMA)
               .getRecordReader(pages, new GroupRecordConverter(SCHEMA));
           for (int row = 0; row < ROWS; row++) {
             Group record = records.read();
-            assertEquals(row, record.getInteger("id", 0));
-            assertEquals("padding_" + row, record.getString("padding", 0));
+            assertThat(record.getInteger("id", 0)).isEqualTo(row);
+            assertThat(record.getString("padding", 0)).isEqualTo("padding_" + row);
           }
-          assertEquals(0, delegate.releases.get());
+          assertThat(delegate.releases.get()).isZero();
         }
-        assertTrue(stream.rangeCount > 1);
+        assertThat(stream.rangeCount).isGreaterThan(1);
         assertThat(stream.maximumRangeLength).isLessThanOrEqualTo(MAXIMUM_ALLOCATION);
         if (mode == ReadMode.SLICES) {
-          assertEquals(2, delegate.allocations.get());
+          assertThat(delegate.allocations.get()).isEqualTo(2);
           assertThat(delegate.maximumAllocation.get()).isGreaterThan(MAXIMUM_ALLOCATION);
         } else {
-          assertEquals(stream.rangeCount, delegate.allocations.get());
+          assertThat(delegate.allocations.get()).isEqualTo(stream.rangeCount);
           assertThat(delegate.maximumAllocation.get()).isLessThanOrEqualTo(MAXIMUM_ALLOCATION);
         }
-        assertEquals(delegate.allocations.get(), delegate.releases.get());
+        assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
       }
     }
   }
@@ -200,11 +197,13 @@ class TestParquetFileReaderVectoredOwnership {
     try (TrackingByteBufferAllocator tracking = TrackingByteBufferAllocator.wrap(delegate)) {
       try (ParquetFileReader reader = ParquetFileReader.open(
           inputFile, footer, options(tracking), new OwnedStream(inputFile.newStream(), ReadMode.CORRUPT))) {
-        assertThrows(IOException.class, () -> reader.readRowGroup(0));
-        assertEquals(delegate.allocations.get(), delegate.releases.get());
+        assertThatThrownBy(() -> reader.readRowGroup(0))
+            .isInstanceOf(IOException.class)
+            .hasMessageStartingWith("can not read class org.apache.parquet.format.PageHeader");
+        assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
       }
-      assertTrue(delegate.allocations.get() > 0);
-      assertEquals(delegate.allocations.get(), delegate.releases.get());
+      assertThat(delegate.allocations.get()).isPositive();
+      assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
     }
   }
 
@@ -215,16 +214,18 @@ class TestParquetFileReaderVectoredOwnership {
       OwnedStream stream = new OwnedStream(inputFile.newStream(), ReadMode.FAILED_RANGE);
       try (ParquetFileReader reader = ParquetFileReader.open(inputFile, footer, options(tracking), stream)) {
         try {
-          assertThrows(IOException.class, () -> reader.readRowGroup(0));
+          assertThatThrownBy(() -> reader.readRowGroup(0))
+              .isInstanceOf(IOException.class)
+              .hasMessage("injected range failure after allocation");
           // All range futures already finished. Reclamation must not wait for deferred stream closure,
           // otherwise an outer allocator.close() can race the delayed release.
-          assertEquals(delegate.allocations.get(), delegate.releases.get());
+          assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
         } finally {
           stream.allowClose.countDown();
         }
       }
-      assertTrue(delegate.allocations.get() > 1);
-      assertEquals(delegate.allocations.get(), delegate.releases.get());
+      assertThat(delegate.allocations.get()).isGreaterThan(1);
+      assertThat(delegate.releases.get()).isEqualTo(delegate.allocations.get());
     }
   }
 

@@ -1,4 +1,4 @@
-/*
+/**
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
  * distributed with this work for additional information
@@ -7,7 +7,7 @@
  * "License"); you may not use this file except in compliance
  * with the License.  You may obtain a copy of the License at
  *
- *   http://www.apache.org/licenses/LICENSE-2.0
+ *     http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing,
  * software distributed under the License is distributed on an
@@ -16,25 +16,34 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.parquet.column.values.delta.benchmark;
 
-import org.apache.parquet.column.values.ValuesWriter;
+// Adapted from Elephant-bird's address_book.thrift.
 
-public abstract class BenchMarkTest {
-  public static int[] data;
+namespace java org.apache.parquet.thrift.test.addressbook
 
-  protected void runWriteTest(ValuesWriter writer) {
-    int pageCount = 10;
-    for (int i = 0; i < pageCount; i++) {
-      writer.reset();
-      long startTime = System.nanoTime();
-      for (int item : data) {
-        writer.writeInteger(item);
-      }
-      long endTime = System.nanoTime();
-      long duration = endTime - startTime;
-    }
+enum PhoneType {
+  MOBILE = 0,
+  HOME = 1,
+  WORK = 2
+}
 
-    System.out.println("size is " + writer.getBytes().size());
-  }
+struct PhoneNumber {
+  1: string number,
+  2: optional PhoneType type
+}
+
+struct Name {
+  1: string first_name,
+  2: string last_name
+}
+
+struct Person {
+  1: required Name name,
+  2: i32 id,
+  3: string email,
+  4: list<PhoneNumber> phones
+}
+
+struct AddressBook {
+  1: list<Person> persons
 }

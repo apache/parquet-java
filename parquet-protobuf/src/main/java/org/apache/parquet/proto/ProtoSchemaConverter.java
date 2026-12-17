@@ -51,7 +51,6 @@ import com.google.protobuf.UInt32Value;
 import com.google.protobuf.UInt64Value;
 import com.google.type.Date;
 import com.google.type.TimeOfDay;
-import com.twitter.elephantbird.util.Protobufs;
 import java.util.List;
 import javax.annotation.Nullable;
 import org.apache.hadoop.conf.Configuration;
@@ -210,7 +209,7 @@ public class ProtoSchemaConverter {
    */
   public MessageType convert(Class<? extends Message> protobufClass) {
     LOG.debug("Converting protocol buffer class \"{}\" to parquet schema", protobufClass);
-    Descriptors.Descriptor descriptor = Protobufs.getMessageDescriptor(protobufClass);
+    Descriptors.Descriptor descriptor = ProtoUtils.getMessageDescriptor(protobufClass);
     return convert(descriptor);
   }
 

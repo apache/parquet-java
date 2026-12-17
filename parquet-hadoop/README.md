@@ -284,6 +284,32 @@ true if the reader is using a `DirectByteBufferAllocator`
 
 ---
 
+**Property:** `parquet.content-defined-chunking.enabled`  
+**Description:** EXPERIMENTAL: Whether to also end data pages at content defined chunk boundaries, as Arrow C++
+and arrow-rs do, so that files sharing runs of values share pages for deduplicating storage.  
+**Default value:** `false`
+
+---
+
+**Property:** `parquet.content-defined-chunking.min.size`  
+**Description:** The minimum content defined chunk size in bytes.  
+**Default value:** `262144` (256 KiB)
+
+---
+
+**Property:** `parquet.content-defined-chunking.max.size`  
+**Description:** The maximum content defined chunk size in bytes.  
+**Default value:** `1048576` (1 MiB)
+
+---
+
+**Property:** `parquet.content-defined-chunking.norm.level`  
+**Description:** The normalization level of content defined chunking. Higher levels find chunk
+boundaries more often, improving deduplication at the cost of more small pages.  
+**Default value:** `0`
+
+---
+
 **Property:** `parquet.page.write-checksum.enabled`  
 **Description:** Whether to write out page level checksums.  
 **Default value:** `true`
@@ -451,6 +477,10 @@ Note: nested column names must be specified as full dot-separated paths for each
 
 **Property:** `parquet.encryption.algorithm`  
 **Description:** Parquet encryption algorithm. Can be `AES_GCM_V1` or `AES_GCM_CTR_V1`.  
+Since 1.19.0, DataPageV2 pages of encrypted columns encrypt the repetition and definition levels with the values,
+as the specification requires. Earlier versions wrote the levels in plaintext. Version 1.19.0 reads both layouts.
+Versions 1.18 and earlier cannot read the new pages: with `AES_GCM_V1` decryption fails, and with `AES_GCM_CTR_V1`
+they can return wrong values and nulls without an error. Upgrade readers to 1.19.0 before writers.  
 **Default value:** `AES_GCM_V1`
 
 ---

@@ -21,8 +21,6 @@ package org.apache.parquet.variant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -157,12 +155,11 @@ public class TestVariantObject {
 
   @Test
   public void testUnsortedMetadataObject() {
-    Map<String, Integer> keys = ImmutableMap.of("a", 2, "b", 1, "c", 0);
-    Map<String, byte[]> fields = ImmutableMap.of("a", VALUE_INT, "b", VALUE_BOOL, "c", VALUE_STRING);
+    Map<String, Integer> keys = Map.of("a", 2, "b", 1, "c", 0);
+    Map<String, byte[]> fields = Map.of("a", VALUE_INT, "b", VALUE_BOOL, "c", VALUE_STRING);
 
     Variant value = new Variant(
-        ByteBuffer.wrap(constructObject(keys, fields, true)),
-        constructMetadata(false, ImmutableList.of("c", "b", "a")));
+        ByteBuffer.wrap(constructObject(keys, fields, true)), constructMetadata(false, List.of("c", "b", "a")));
     VariantTestUtil.testVariant(value, v -> {
       VariantTestUtil.checkType(v, VariantUtil.OBJECT, Variant.Type.OBJECT);
       assertThat(v.numObjectElements()).isEqualTo(3);
@@ -177,13 +174,12 @@ public class TestVariantObject {
 
   @Test
   public void testMixedObject() {
-    Map<String, Integer> keys = ImmutableMap.of("a", 0, "b", 1, "c", 2);
-    byte[] nested = constructObject(keys, ImmutableMap.of("a", VALUE_DATE, "c", VALUE_NULL), false);
-    Map<String, byte[]> fields = ImmutableMap.of("a", VALUE_INT, "b", VALUE_BOOL, "c", nested);
+    Map<String, Integer> keys = Map.of("a", 0, "b", 1, "c", 2);
+    byte[] nested = constructObject(keys, Map.of("a", VALUE_DATE, "c", VALUE_NULL), false);
+    Map<String, byte[]> fields = Map.of("a", VALUE_INT, "b", VALUE_BOOL, "c", nested);
 
     Variant value = new Variant(
-        ByteBuffer.wrap(constructObject(keys, fields, true)),
-        constructMetadata(true, ImmutableList.of("a", "b", "c")));
+        ByteBuffer.wrap(constructObject(keys, fields, true)), constructMetadata(true, List.of("a", "b", "c")));
     VariantTestUtil.testVariant(value, v -> {
       VariantTestUtil.checkType(v, VariantUtil.OBJECT, Variant.Type.OBJECT);
       assertThat(v.numObjectElements()).isEqualTo(3);
@@ -204,12 +200,11 @@ public class TestVariantObject {
 
   @Test
   public void testUnsortedDataObject() {
-    Map<String, Integer> keys = ImmutableMap.of("a", 0, "b", 1, "c", 2);
-    Map<String, byte[]> fields = ImmutableMap.of("a", VALUE_INT, "b", VALUE_BOOL, "c", VALUE_STRING);
+    Map<String, Integer> keys = Map.of("a", 0, "b", 1, "c", 2);
+    Map<String, byte[]> fields = Map.of("a", VALUE_INT, "b", VALUE_BOOL, "c", VALUE_STRING);
 
     Variant value = new Variant(
-        ByteBuffer.wrap(constructObject(keys, fields, false)),
-        constructMetadata(true, ImmutableList.of("a", "b", "c")));
+        ByteBuffer.wrap(constructObject(keys, fields, false)), constructMetadata(true, List.of("a", "b", "c")));
     VariantTestUtil.testVariant(value, v -> {
       VariantTestUtil.checkType(v, VariantUtil.OBJECT, Variant.Type.OBJECT);
       assertThat(v.numObjectElements()).isEqualTo(3);
@@ -225,11 +220,10 @@ public class TestVariantObject {
   private void testObjectOffsetSize(String randomString) {
     Variant value = new Variant(
         ByteBuffer.wrap(constructObject(
-            ImmutableMap.of("a", 0, "b", 1, "c", 2),
-            ImmutableMap.of(
-                "a", VariantTestUtil.constructString(randomString), "b", VALUE_BOOL, "c", VALUE_INT),
+            Map.of("a", 0, "b", 1, "c", 2),
+            Map.of("a", VariantTestUtil.constructString(randomString), "b", VALUE_BOOL, "c", VALUE_INT),
             true)),
-        constructMetadata(true, ImmutableList.of("a", "b", "c")));
+        constructMetadata(true, List.of("a", "b", "c")));
     VariantTestUtil.testVariant(value, v -> {
       VariantTestUtil.checkType(v, VariantUtil.OBJECT, Variant.Type.OBJECT);
       assertThat(v.numObjectElements()).isEqualTo(3);
@@ -270,8 +264,8 @@ public class TestVariantObject {
 
     Variant value = new Variant(
         ByteBuffer.wrap(constructObject(
-            ImmutableMap.of("z1", numExtraKeys, "z2", numExtraKeys + 1),
-            ImmutableMap.of("z1", VALUE_BOOL, "z2", VALUE_INT),
+            Map.of("z1", numExtraKeys, "z2", numExtraKeys + 1),
+            Map.of("z1", VALUE_BOOL, "z2", VALUE_INT),
             true)),
         constructMetadata(true, fieldNames));
     VariantTestUtil.testVariant(value, v -> {

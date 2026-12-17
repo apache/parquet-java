@@ -31,7 +31,6 @@ import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.Set;
-import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
@@ -64,6 +63,7 @@ import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -74,6 +74,9 @@ import org.slf4j.LoggerFactory;
 public class DeprecatedInputFormatTest {
 
   private static final Logger LOG = LoggerFactory.getLogger(DeprecatedInputFormatTest.class);
+
+  @TempDir
+  private java.nio.file.Path tempDir;
 
   final Path parquetPath = new Path("target/test/example/TestInputOutputFormat/parquet");
   final Path inputPath = new Path("src/test/java/org/apache/parquet/hadoop/example/TestInputOutputFormat.java");
@@ -198,9 +201,8 @@ public class DeprecatedInputFormatTest {
   }
 
   private File createParquetFile(String content) throws IOException, ClassNotFoundException, InterruptedException {
-    File inputFile = File.createTempFile("temp", null);
-    File outputFile = File.createTempFile("temp", null);
-    outputFile.delete();
+    File inputFile = Files.createTempFile(tempDir, "temp", null).toFile();
+    File outputFile = tempDir.resolve(inputFile.getName() + ".out").toFile();
     PrintWriter pw = new PrintWriter(new FileWriter(inputFile));
     if (content != null) {
       pw.println(content);
@@ -224,9 +226,7 @@ public class DeprecatedInputFormatTest {
 
   @Test
   public void testCombineParquetInputFormat() throws Exception {
-    File inputDir = File.createTempFile("temp", null);
-    inputDir.delete();
-    inputDir.mkdirs();
+    File inputDir = Files.createDirectory(tempDir.resolve("input")).toFile();
     File parquetFile1 = createParquetFile(null);
     File parquetFile2 = createParquetFile("hello");
     File parquetFile3 = createParquetFile("world");
@@ -234,8 +234,7 @@ public class DeprecatedInputFormatTest {
     Files.move(parquetFile2.toPath(), new File(inputDir, "2").toPath());
     Files.move(parquetFile3.toPath(), new File(inputDir, "3").toPath());
 
-    File outputDir = File.createTempFile("temp", null);
-    outputDir.delete();
+    File outputDir = tempDir.resolve("output").toFile();
     org.apache.hadoop.mapred.JobConf conf = new org.apache.hadoop.mapred.JobConf(DeprecatedInputFormatTest.class);
     conf.setInputFormat(CombinedInputFormat.class);
     conf.setNumReduceTasks(0);
@@ -254,9 +253,6 @@ public class DeprecatedInputFormatTest {
       }
       assertThat(s).containsExactlyInAnyOrder("hello", "world");
     }
-
-    FileUtils.deleteDirectory(inputDir);
-    FileUtils.deleteDirectory(outputDir);
   }
 
   @Test
