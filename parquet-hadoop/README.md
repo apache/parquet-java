@@ -114,6 +114,37 @@ conf.set("parquet.enable.dictionary#column.path", false);
 
 ---
 
+**Property:** `parquet.enable.pfor`  
+**Description:** Whether to write INT32 and INT64 columns with the PFOR (patched frame of reference) encoding.
+It applies to columns that are not dictionary encoded, and to dictionary-encoded columns once they fall back to their
+non-dictionary encoding. It applies at both writer versions. A column cannot use both PFOR and byte stream split, and
+the writer rejects that configuration. It is possible to enable or disable the encoding for some columns by specifying the column name in the property.  
+**Default value:** `false`  
+**Example:**
+```java
+// Enable PFOR for all INT32 and INT64 columns
+conf.setBoolean("parquet.enable.pfor", true);
+// Disable PFOR for 'column.path'
+conf.setBoolean("parquet.enable.pfor#column.path", false);
+```
+
+---
+
+**Property:** `parquet.enable.pfor.delta`  
+**Description:** Whether PFOR may encode a vector of values as the differences between neighboring values. The writer
+decides per vector, keeping whichever of the two encodings is smaller, so the setting only allows the choice. It has
+an effect only on columns that PFOR encodes, and it can be set per column like `parquet.enable.pfor`.  
+**Default value:** `true`  
+**Example:**
+```java
+// Enable PFOR for all INT32 and INT64 columns
+conf.setBoolean("parquet.enable.pfor", true);
+// Keep 'column.path' to packed values, without the delta mode
+conf.setBoolean("parquet.enable.pfor.delta#column.path", false);
+```
+
+---
+
 **Property:** `parquet.dictionary.page.size`  
 **Description:** The dictionary page size works like the page size but for dictionary.  
 There is one dictionary page per column per row group when dictionary encoding is used.  
