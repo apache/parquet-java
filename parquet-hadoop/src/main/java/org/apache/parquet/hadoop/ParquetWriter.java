@@ -794,6 +794,78 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * Enable or disable PFOR encoding for the INT32 and INT64 columns of the constructed writer.
+     *
+     * @param enablePfor whether PFOR encoding should be enabled
+     * @return this builder for method chaining.
+     */
+    public SELF withPforEncoding(boolean enablePfor) {
+      encodingPropsBuilder.withPforEncoding(enablePfor);
+      return self();
+    }
+
+    /**
+     * Enable or disable PFOR encoding for the specified column of the constructed writer.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enablePfor whether PFOR encoding should be enabled
+     * @return this builder for method chaining.
+     */
+    public SELF withPforEncoding(String columnPath, boolean enablePfor) {
+      encodingPropsBuilder.withPforEncoding(columnPath, enablePfor);
+      return self();
+    }
+
+    /**
+     * Enable or disable PFOR's per-vector delta mode for the constructed writer. It is on by
+     * default, and has an effect only on columns that PFOR encodes.
+     *
+     * @param enableDelta whether PFOR may encode a vector as the differences of its values
+     * @return this builder for method chaining.
+     */
+    public SELF withPforDeltaEncoding(boolean enableDelta) {
+      encodingPropsBuilder.withPforDeltaEncoding(enableDelta);
+      return self();
+    }
+
+    /**
+     * Enable or disable PFOR's per-vector delta mode for the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enableDelta whether PFOR may encode a vector of the column as differences
+     * @return this builder for method chaining.
+     */
+    public SELF withPforDeltaEncoding(String columnPath, boolean enableDelta) {
+      encodingPropsBuilder.withPforDeltaEncoding(columnPath, enableDelta);
+      return self();
+    }
+
+    /**
+     * Enable or disable FastLanes' FL_ORDER for PFOR delta vectors of full 1024-value INT32 blocks.
+     * Each such vector stores 31 32-bit lane bases (124 bytes) after its start value. Off by
+     * default, and consulted only where PFOR and its delta mode are enabled.
+     *
+     * @param enableFastLanes whether delta vectors are stored in FL_ORDER
+     * @return this builder for method chaining.
+     */
+    public SELF withPforFastLanesDeltaEncoding(boolean enableFastLanes) {
+      encodingPropsBuilder.withPforFastLanesDeltaEncoding(enableFastLanes);
+      return self();
+    }
+
+    /**
+     * Enable or disable FastLanes' FL_ORDER for the PFOR delta vectors of the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enableFastLanes whether delta vectors of the column are stored in FL_ORDER
+     * @return this builder for method chaining.
+     */
+    public SELF withPforFastLanesDeltaEncoding(String columnPath, boolean enableFastLanes) {
+      encodingPropsBuilder.withPforFastLanesDeltaEncoding(columnPath, enableFastLanes);
+      return self();
+    }
+
+    /**
      * Enable or disable dictionary encoding of the specified column for the constructed writer.
      *
      * @param columnPath       the path of the column (dot-string)

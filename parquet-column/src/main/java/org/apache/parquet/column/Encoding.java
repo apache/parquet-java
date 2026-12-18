@@ -47,6 +47,8 @@ import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainDo
 import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainFloatDictionary;
 import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainIntegerDictionary;
 import org.apache.parquet.column.values.dictionary.PlainValuesDictionary.PlainLongDictionary;
+import org.apache.parquet.column.values.pfor.PforValuesReaderForInt;
+import org.apache.parquet.column.values.pfor.PforValuesReaderForLong;
 import org.apache.parquet.column.values.plain.BinaryPlainValuesReader;
 import org.apache.parquet.column.values.plain.BooleanPlainValuesReader;
 import org.apache.parquet.column.values.plain.FixedLenByteArrayPlainValuesReader;
@@ -166,6 +168,28 @@ public enum Encoding {
         default:
           throw new ParquetDecodingException(
               "ALP encoding is only supported for FLOAT and DOUBLE, not " + descriptor.getType());
+      }
+    }
+  },
+
+  /**
+   * PFOR (Patched Frame of Reference) encoding for INT32 and INT64 types. Each vector of values
+   * is stored as a frame of reference and the residuals left after subtracting it, bit-packed at
+   * the width a cost model chooses; values whose residuals do not fit that width, above or below
+   * the frame, are stored separately as exceptions. A vector may instead store the differences
+   * between successive values in the same way, together with its first value.
+   */
+  PFOR {
+    @Override
+    public ValuesReader getValuesReader(ColumnDescriptor descriptor, ValuesType valuesType) {
+      switch (descriptor.getType()) {
+        case INT32:
+          return new PforValuesReaderForInt();
+        case INT64:
+          return new PforValuesReaderForLong();
+        default:
+          throw new ParquetDecodingException(
+              "PFOR encoding is only supported for INT32 and INT64, not " + descriptor.getType());
       }
     }
   },

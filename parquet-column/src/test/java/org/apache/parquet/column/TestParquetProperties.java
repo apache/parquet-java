@@ -219,6 +219,127 @@ public class TestParquetProperties {
   }
 
   @Test
+  public void pfor_onNonIntegerColumn_fails() {
+    ParquetProperties props =
+        ParquetProperties.builder().withPforEncoding("col_c", true).build();
+
+    assertThatThrownBy(() -> createWriteStore(props))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("col_c")
+        .hasMessageContaining("only supports INT32 and INT64");
+  }
+
+  @Test
+  public void pfor_byDefault_skipsNonIntegerColumns() {
+    ParquetProperties props =
+        ParquetProperties.builder().withPforEncoding(true).build();
+
+    assertThat(props.isPforEnabled(colB)).isTrue();
+    assertThat(props.isPforEnabled(colC)).isFalse();
+
+    createWriteStore(props);
+  }
+
+  @Test
+  public void pfor_withByteStreamSplitOnTheSameColumn_fails() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withPforEncoding(true)
+        .withExtendedByteStreamSplitEncoding(true)
+        .build();
+
+    assertThatThrownBy(() -> createWriteStore(props))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("col_b")
+        .hasMessageContaining("BYTE_STREAM_SPLIT");
+  }
+
+  @Test
+  public void pfor_withByteStreamSplitOnDifferentColumns_isAllowed() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withPforEncoding("col_b", true)
+        .withByteStreamSplitEncoding("col_c", true)
+        .build();
+
+    assertThat(props.isPforEnabled(colB)).isTrue();
+    assertThat(props.isByteStreamSplitEnabled(colC)).isTrue();
+
+    createWriteStore(props);
+  }
+
+  @Test
+  public void pforDelta_isOnByDefault() {
+    // Leaving it on cannot make a page larger, because the writer keeps whichever mode costs fewer
+    // bits.
+    assertThat(ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED).isTrue();
+    assertThat(ParquetProperties.builder().build().isPforDeltaEnabled(colB)).isTrue();
+  }
+
+  @Test
+  public void pforDelta_isSetGloballyAndOverriddenPerColumn() {
+    assertThat(ParquetProperties.builder()
+            .withPforDeltaEncoding(false)
+            .build()
+            .isPforDeltaEnabled(colB))
+        .isFalse();
+    assertThat(ParquetProperties.builder()
+            .withPforDeltaEncoding("col_b", false)
+            .build()
+            .isPforDeltaEnabled(colB))
+        .isFalse();
+    assertThat(ParquetProperties.builder()
+            .withPforDeltaEncoding(false)
+            .withPforDeltaEncoding("col_b", true)
+            .build()
+            .isPforDeltaEnabled(colB))
+        .isTrue();
+  }
+
+  @Test
+  public void copyBuilder_preservesPforDelta() {
+    ParquetProperties original =
+        ParquetProperties.builder().withPforDeltaEncoding(false).build();
+
+    assertThat(ParquetProperties.copy(original).build().isPforDeltaEnabled(colB))
+        .isFalse();
+  }
+
+  @Test
+  public void pforFastLanesDelta_isOffByDefault() {
+    assertThat(ParquetProperties.DEFAULT_IS_PFOR_FASTLANES_DELTA_ENABLED).isFalse();
+    assertThat(ParquetProperties.builder().build().isPforFastLanesDeltaEnabled(colB))
+        .isFalse();
+  }
+
+  @Test
+  public void pforFastLanesDelta_isSetGloballyAndOverriddenPerColumn() {
+    assertThat(ParquetProperties.builder()
+            .withPforFastLanesDeltaEncoding(true)
+            .build()
+            .isPforFastLanesDeltaEnabled(colB))
+        .isTrue();
+    assertThat(ParquetProperties.builder()
+            .withPforFastLanesDeltaEncoding("col_b", true)
+            .build()
+            .isPforFastLanesDeltaEnabled(colB))
+        .isTrue();
+    assertThat(ParquetProperties.builder()
+            .withPforFastLanesDeltaEncoding(true)
+            .withPforFastLanesDeltaEncoding("col_b", false)
+            .build()
+            .isPforFastLanesDeltaEnabled(colB))
+        .isFalse();
+  }
+
+  @Test
+  public void copyBuilder_preservesPforFastLanesDelta() {
+    ParquetProperties original =
+        ParquetProperties.builder().withPforFastLanesDeltaEncoding(true).build();
+
+    assertThat(ParquetProperties.copy(original).build().isPforFastLanesDeltaEnabled(colB))
+        .isTrue();
+  }
+
+  @Test
   public void copyBuilder_preservesAlp() {
     ParquetProperties original = ParquetProperties.builder()
         .withAlp("col_c", new AlpConfig(2048))
@@ -370,5 +491,19 @@ public class TestParquetProperties {
     assertThat(options.getMinChunkSize()).isEqualTo(256 * 1024);
     assertThat(options.getMaxChunkSize()).isEqualTo(1024 * 1024);
     assertThat(options.getNormLevel()).isZero();
+  }
+
+  @Test
+  public void toString_showsThePforSettings() {
+    String text = ParquetProperties.builder()
+        .withPforEncoding(true)
+        .withPforDeltaEncoding("a", false)
+        .withPforFastLanesDeltaEncoding(true)
+        .build()
+        .toString();
+    assertThat(text)
+        .contains("PFOR enabled: true")
+        .contains("PFOR delta enabled: true {[a]=false}")
+        .contains("PFOR FastLanes delta enabled: true");
   }
 }

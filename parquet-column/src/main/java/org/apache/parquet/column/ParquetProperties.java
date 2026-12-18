@@ -58,6 +58,9 @@ public class ParquetProperties {
   public static final int DEFAULT_DICTIONARY_PAGE_SIZE = DEFAULT_PAGE_SIZE;
   public static final boolean DEFAULT_IS_DICTIONARY_ENABLED = true;
   public static final boolean DEFAULT_IS_BYTE_STREAM_SPLIT_ENABLED = false;
+  public static final boolean DEFAULT_IS_PFOR_ENABLED = false;
+  public static final boolean DEFAULT_IS_PFOR_DELTA_ENABLED = true;
+  public static final boolean DEFAULT_IS_PFOR_FASTLANES_DELTA_ENABLED = false;
   public static final WriterVersion DEFAULT_WRITER_VERSION = WriterVersion.PARQUET_1_0;
   public static final boolean DEFAULT_ESTIMATE_ROW_COUNT_FOR_PAGE_SIZE_CHECK = true;
   public static final int DEFAULT_MINIMUM_RECORD_COUNT_FOR_CHECK = 100;
@@ -141,6 +144,9 @@ public class ParquetProperties {
   private final boolean pageWriteChecksumEnabled;
   private final ColumnProperty<ByteStreamSplitMode> byteStreamSplitEnabled;
   private final ColumnProperty<AlpConfig> alp;
+  private final ColumnProperty<Boolean> pforEnabled;
+  private final ColumnProperty<Boolean> pforDeltaEnabled;
+  private final ColumnProperty<Boolean> pforFastLanesDeltaEnabled;
   private final Map<String, String> extraMetaData;
   private final ColumnProperty<Boolean> statistics;
   private final ColumnProperty<Boolean> sizeStatistics;
@@ -177,6 +183,9 @@ public class ParquetProperties {
     this.pageWriteChecksumEnabled = builder.pageWriteChecksumEnabled;
     this.byteStreamSplitEnabled = builder.byteStreamSplitEnabled.build();
     this.alp = builder.alp.build();
+    this.pforEnabled = builder.pforEnabled.build();
+    this.pforDeltaEnabled = builder.pforDeltaEnabled.build();
+    this.pforFastLanesDeltaEnabled = builder.pforFastLanesDeltaEnabled.build();
     this.extraMetaData = builder.extraMetaData;
     this.statistics = builder.statistics.build();
     this.sizeStatistics = builder.sizeStatistics.build();
@@ -297,6 +306,45 @@ public class ParquetProperties {
     return getAlpConfig(column) != null;
   }
 
+  /**
+   * Check if PFOR encoding is enabled for the given column.
+   * PFOR encoding is only supported for INT32 and INT64 types.
+   *
+   * @param column the column descriptor
+   * @return true if PFOR encoding is enabled for this column
+   */
+  public boolean isPforEnabled(ColumnDescriptor column) {
+    switch (column.getPrimitiveType().getPrimitiveTypeName()) {
+      case INT32:
+      case INT64:
+        return pforEnabled.getValue(column);
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Check whether a PFOR writer may encode a vector as the differences between its
+   * successive values. Only consulted where PFOR itself is enabled.
+   *
+   * @param column the column descriptor
+   * @return true if the PFOR delta mode is enabled for this column
+   */
+  public boolean isPforDeltaEnabled(ColumnDescriptor column) {
+    return pforDeltaEnabled.getValue(column);
+  }
+
+  /**
+   * Check whether a PFOR writer stores its delta vectors in FastLanes' FL_ORDER. Only consulted
+   * where PFOR and its delta mode are enabled.
+   *
+   * @param column the column descriptor
+   * @return true if the PFOR delta vectors of this column are stored in FL_ORDER
+   */
+  public boolean isPforFastLanesDeltaEnabled(ColumnDescriptor column) {
+    return pforFastLanesDeltaEnabled.getValue(column);
+  }
+
   public ByteBufferAllocator getAllocator() {
     return allocator;
   }
@@ -333,6 +381,38 @@ public class ParquetProperties {
     }
   }
 
+  /**
+   * Checks the PFOR configuration against the schema it will be used with. PFOR only applies to
+   * INT32 and INT64 columns, and a column cannot be both PFOR and BYTE_STREAM_SPLIT encoded, so
+   * both cases are rejected before anything is written.
+   *
+   * @param schema the schema being written
+   * @throws IllegalArgumentException if a column is misconfigured
+   */
+  private void validatePfor(MessageType schema) {
+    Set<ColumnPath> pforColumns = pforEnabled.getColumnPaths();
+    if (!pforEnabled.getDefaultValue() && pforColumns.isEmpty()) {
+      return;
+    }
+
+    for (ColumnDescriptor column : schema.getColumns()) {
+      ColumnPath path = ColumnPath.get(column.getPath());
+      PrimitiveTypeName type = column.getPrimitiveType().getPrimitiveTypeName();
+
+      boolean enabledExplicitly = pforColumns.contains(path) && pforEnabled.getValue(path);
+      if (enabledExplicitly && type != PrimitiveTypeName.INT32 && type != PrimitiveTypeName.INT64) {
+        throw new IllegalArgumentException("PFOR encoding is enabled for column " + path.toDotString()
+            + " of type " + type + ", but PFOR only supports INT32 and INT64 columns");
+      }
+
+      if (isPforEnabled(column) && isByteStreamSplitEnabled(column)) {
+        throw new IllegalArgumentException(
+            "Column " + path.toDotString()
+                + " has both PFOR and BYTE_STREAM_SPLIT encoding enabled, but a column can only use one of them");
+      }
+    }
+  }
+
   /** Renders the ALP property, showing "off" rather than "null" wherever ALP is not configured. */
   private String alpToString() {
     AlpConfig defaultConfig = alp.getDefaultValue();
@@ -353,6 +433,7 @@ public class ParquetProperties {
 
   public ColumnWriteStore newColumnWriteStore(MessageType schema, PageWriteStore pageStore) {
     validateAlp(schema);
+    validatePfor(schema);
     return switch (writerVersion) {
       case PARQUET_1_0 -> new ColumnWriteStoreV1(schema, pageStore, this);
       case PARQUET_2_0 -> new ColumnWriteStoreV2(schema, pageStore, this);
@@ -363,6 +444,7 @@ public class ParquetProperties {
   public ColumnWriteStore newColumnWriteStore(
       MessageType schema, PageWriteStore pageStore, BloomFilterWriteStore bloomFilterWriteStore) {
     validateAlp(schema);
+    validatePfor(schema);
     return switch (writerVersion) {
       case PARQUET_1_0 -> new ColumnWriteStoreV1(schema, pageStore, bloomFilterWriteStore, this);
       case PARQUET_2_0 -> new ColumnWriteStoreV2(schema, pageStore, bloomFilterWriteStore, this);
@@ -387,6 +469,7 @@ public class ParquetProperties {
       BloomFilterWriteStore bloomFilterWriteStore,
       List<ContentDefinedChunker> chunkers) {
     validateAlp(schema);
+    validatePfor(schema);
     return switch (writerVersion) {
       case PARQUET_1_0 -> new ColumnWriteStoreV1(schema, pageStore, bloomFilterWriteStore, this, chunkers);
       case PARQUET_2_0 -> new ColumnWriteStoreV2(schema, pageStore, bloomFilterWriteStore, this, chunkers);
@@ -533,7 +616,10 @@ public class ParquetProperties {
         + "Writing page checksums is: " + (getPageWriteChecksumEnabled() ? "on" : "off") + '\n'
         + "Statistics enabled: " + statisticsEnabled + '\n'
         + "Size statistics enabled: " + sizeStatisticsEnabled + '\n'
-        + "ALP: " + alpToString();
+        + "ALP: " + alpToString() + '\n'
+        + "PFOR enabled: " + pforEnabled + '\n'
+        + "PFOR delta enabled: " + pforDeltaEnabled + '\n'
+        + "PFOR FastLanes delta enabled: " + pforFastLanesDeltaEnabled;
     String perColumn = "";
     if (!columnCodecs.toString().equals(Objects.toString(columnCodecs.getDefaultValue()))) {
       perColumn = "Per-column codecs: " + columnCodecs;
@@ -574,6 +660,9 @@ public class ParquetProperties {
     private boolean pageWriteChecksumEnabled = DEFAULT_PAGE_WRITE_CHECKSUM_ENABLED;
     private final ColumnProperty.Builder<ByteStreamSplitMode> byteStreamSplitEnabled;
     private final ColumnProperty.Builder<AlpConfig> alp;
+    private final ColumnProperty.Builder<Boolean> pforEnabled;
+    private final ColumnProperty.Builder<Boolean> pforDeltaEnabled;
+    private final ColumnProperty.Builder<Boolean> pforFastLanesDeltaEnabled;
     private Map<String, String> extraMetaData = new HashMap<>();
     private final ColumnProperty.Builder<Boolean> statistics;
     private final ColumnProperty.Builder<Boolean> sizeStatistics;
@@ -589,6 +678,10 @@ public class ParquetProperties {
                   ? ByteStreamSplitMode.FLOATING_POINT
                   : ByteStreamSplitMode.NONE);
       alp = ColumnProperty.<AlpConfig>builder().withDefaultValue(null);
+      pforEnabled = ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_IS_PFOR_ENABLED);
+      pforDeltaEnabled = ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_IS_PFOR_DELTA_ENABLED);
+      pforFastLanesDeltaEnabled =
+          ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_IS_PFOR_FASTLANES_DELTA_ENABLED);
       bloomFilterEnabled = ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_BLOOM_FILTER_ENABLED);
       bloomFilterNDVs = ColumnProperty.<Long>builder().withDefaultValue(null);
       bloomFilterFPPs = ColumnProperty.<Double>builder().withDefaultValue(DEFAULT_BLOOM_FILTER_FPP);
@@ -626,6 +719,9 @@ public class ParquetProperties {
       this.maxBloomFilterBytes = toCopy.maxBloomFilterBytes;
       this.byteStreamSplitEnabled = ColumnProperty.builder(toCopy.byteStreamSplitEnabled);
       this.alp = ColumnProperty.builder(toCopy.alp);
+      this.pforEnabled = ColumnProperty.builder(toCopy.pforEnabled);
+      this.pforDeltaEnabled = ColumnProperty.builder(toCopy.pforDeltaEnabled);
+      this.pforFastLanesDeltaEnabled = ColumnProperty.builder(toCopy.pforFastLanesDeltaEnabled);
       this.extraMetaData = toCopy.extraMetaData;
       this.statistics = ColumnProperty.builder(toCopy.statistics);
       this.statisticsEnabled = toCopy.statisticsEnabled;
@@ -770,6 +866,85 @@ public class ParquetProperties {
      */
     public Builder withoutAlp() {
       this.alp.withDefaultValue(null);
+      return this;
+    }
+
+    /**
+     * Enable or disable PFOR encoding for INT32 and INT64 columns.
+     *
+     * @param enable whether PFOR encoding should be enabled
+     * @return this builder for method chaining.
+     */
+    public Builder withPforEncoding(boolean enable) {
+      this.pforEnabled.withDefaultValue(enable);
+      return this;
+    }
+
+    /**
+     * Enable or disable PFOR encoding for the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enable     whether PFOR encoding should be enabled
+     * @return this builder for method chaining.
+     */
+    public Builder withPforEncoding(String columnPath, boolean enable) {
+      this.pforEnabled.withValue(columnPath, enable);
+      return this;
+    }
+
+    /**
+     * Enable or disable the PFOR delta mode, in which a vector may be encoded as the
+     * differences between its successive values rather than as the values. Enabled by
+     * default: the writer costs both and keeps the cheaper, per vector, so leaving it on
+     * cannot make a page larger than leaving it off, only slower to write.
+     *
+     * @param enable whether the PFOR delta mode should be enabled
+     * @return this builder for method chaining.
+     */
+    public Builder withPforDeltaEncoding(boolean enable) {
+      this.pforDeltaEnabled.withDefaultValue(enable);
+      return this;
+    }
+
+    /**
+     * Enable or disable the PFOR delta mode for the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enable     whether the PFOR delta mode should be enabled
+     * @return this builder for method chaining.
+     */
+    public Builder withPforDeltaEncoding(String columnPath, boolean enable) {
+      this.pforDeltaEnabled.withValue(columnPath, enable);
+      return this;
+    }
+
+    /**
+     * Store PFOR's delta vectors in FastLanes' FL_ORDER, packing mode 1, which splits a vector's
+     * running sum into 32 lane sums that a reader can compute independently. Only delta vectors of
+     * a full block of 1024 INT32 values use FL_ORDER; all other vectors stay sequential. Each such
+     * vector stores 31 32-bit lane bases (124 bytes) after its start value, and the writer counts
+     * them in the delta mode's cost.
+     *
+     * <p>Disabled by default. A reader that predates packing mode 1 rejects the page rather than
+     * misreading it.
+     *
+     * @param enable whether PFOR delta vectors should be stored in FL_ORDER
+     * @return this builder for method chaining.
+     */
+    public Builder withPforFastLanesDeltaEncoding(boolean enable) {
+      this.pforFastLanesDeltaEnabled.withDefaultValue(enable);
+      return this;
+    }
+
+    /**
+     * Enable or disable FastLanes' FL_ORDER for the PFOR delta vectors of the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param enable     whether PFOR delta vectors should be stored in FL_ORDER
+     * @return this builder for method chaining.
+     */
+    public Builder withPforFastLanesDeltaEncoding(String columnPath, boolean enable) {
+      this.pforFastLanesDeltaEnabled.withValue(columnPath, enable);
       return this;
     }
 
