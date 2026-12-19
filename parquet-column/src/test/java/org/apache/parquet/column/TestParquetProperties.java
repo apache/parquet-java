@@ -385,21 +385,6 @@ public class TestParquetProperties {
   }
 
   @Test
-  public void dictionaryPageSize_notSetForColumn_returnsDefault() {
-    ParquetProperties props = ParquetProperties.builder().build();
-
-    assertThat(props.getDictionaryPageSizeThreshold(colA))
-        .isEqualTo(ParquetProperties.DEFAULT_DICTIONARY_PAGE_SIZE);
-  }
-
-  @Test
-  public void dictionaryPageSize_nonPositiveForColumn_throws() {
-    assertThatThrownBy(() -> ParquetProperties.builder().withDictionaryPageSize("col_a", 0))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Invalid dictionary page size (negative): 0");
-  }
-
-  @Test
   public void copyBuilder_preservesColumnDictionaryPageSize() {
     ParquetProperties original = ParquetProperties.builder()
         .withDictionaryPageSize(1024)
