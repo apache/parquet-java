@@ -1420,6 +1420,80 @@ public class TestParquetWriter {
   }
 
   @Test
+  public void perColumnDictionaryPageSizeOverridesDefaultForOneColumn() throws Exception {
+    Path path = newTempPath();
+
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withAllocator(allocator)
+        .withType(DICTIONARY_SIZE_SCHEMA)
+        .withDictionaryPageSize(SMALL_DICTIONARY_PAGE_SIZE)
+        .withDictionaryPageSize("col_a", LARGE_DICTIONARY_PAGE_SIZE)
+        .build()) {
+      writeDictionarySizeRows(writer::write);
+    }
+
+    Map<String, Boolean> dictionaryEncoded = dictionaryEncodedColumns(path);
+    assertThat(dictionaryEncoded.get("col_a")).isTrue();
+    assertThat(dictionaryEncoded.get("col_b")).isFalse();
+  }
+
+  @Test
+  public void outputFormatColumnDictionaryPageSizeOverridesDefaultForOneColumn() throws Exception {
+    Path path = newTempPath();
+    Configuration conf = new Configuration();
+    conf.setInt(ParquetOutputFormat.DICTIONARY_PAGE_SIZE, SMALL_DICTIONARY_PAGE_SIZE);
+    conf.setInt(ParquetOutputFormat.DICTIONARY_PAGE_SIZE + "#col_a", LARGE_DICTIONARY_PAGE_SIZE);
+    GroupWriteSupport.setSchema(DICTIONARY_SIZE_SCHEMA, conf);
+
+    RecordWriter<Void, Group> writer =
+        new ParquetOutputFormat<>(new GroupWriteSupport()).getRecordWriter(conf, path, UNCOMPRESSED);
+    try {
+      writeDictionarySizeRows(group -> writer.write(null, group));
+    } finally {
+      writer.close(null);
+    }
+
+    Map<String, Boolean> dictionaryEncoded = dictionaryEncodedColumns(path);
+    assertThat(dictionaryEncoded.get("col_a")).isTrue();
+    assertThat(dictionaryEncoded.get("col_b")).isFalse();
+  }
+
+  private static final MessageType DICTIONARY_SIZE_SCHEMA = Types.buildMessage()
+      .required(BINARY)
+      .as(stringType())
+      .named("col_a")
+      .required(BINARY)
+      .as(stringType())
+      .named("col_b")
+      .named("test");
+  private static final int SMALL_DICTIONARY_PAGE_SIZE = 1024;
+  private static final int LARGE_DICTIONARY_PAGE_SIZE = 1024 * 1024;
+
+  @FunctionalInterface
+  private interface GroupConsumer {
+    void accept(Group group) throws Exception;
+  }
+
+  private static void writeDictionarySizeRows(GroupConsumer writer) throws Exception {
+    SimpleGroupFactory factory = new SimpleGroupFactory(DICTIONARY_SIZE_SCHEMA);
+    for (int i = 0; i < 10_000; i++) {
+      String value = String.format("value-%04d", i % 1_000);
+      writer.accept(factory.newGroup().append("col_a", value).append("col_b", value));
+    }
+  }
+
+  private static Map<String, Boolean> dictionaryEncodedColumns(Path path) throws IOException {
+    Map<String, Boolean> result = new HashMap<>();
+    for (ColumnChunkMetaData col : readFooter(new Configuration(), path, NO_FILTER)
+        .getBlocks()
+        .get(0)
+        .getColumns()) {
+      result.put(col.getPath().toDotString(), col.hasDictionaryPage());
+    }
+    return result;
+  }
+
+  @Test
   public void testV2PageNullCountWithStatisticsDisabled() throws Exception {
     // Regression test: when using PARQUET_2_0 with statistics disabled on a nullable column,
     // DataPageHeaderV2.num_nulls must still contain the correct null count (not -1).

@@ -848,6 +848,31 @@ public class DefaultValuesWriterFactoryTest {
     return factory;
   }
 
+  @Test
+  public void testColumnWiseDictionaryPageSize() {
+    ParquetProperties properties = ParquetProperties.builder()
+        .withDictionaryPageSize(64)
+        .withDictionaryPageSize("int32_large_dict", 1024)
+        .build();
+    ValuesWriterFactory factory = getDefaultFactory(properties);
+
+    DictionaryValuesWriter smallDictWriter = writeDistinctIntegers(factory, "int32_small_dict", 100);
+    DictionaryValuesWriter largeDictWriter = writeDistinctIntegers(factory, "int32_large_dict", 100);
+
+    assertThat(smallDictWriter.shouldFallBack()).isTrue();
+    assertThat(largeDictWriter.shouldFallBack()).isFalse();
+  }
+
+  private DictionaryValuesWriter writeDistinctIntegers(ValuesWriterFactory factory, String colName, int count) {
+    ValuesWriter writer = factory.newValuesWriter(createColumnDescriptor(INT32, colName));
+    DictionaryValuesWriter dictWriter =
+        (DictionaryValuesWriter) ((FallbackValuesWriter<?, ?>) writer).initialWriter;
+    for (int i = 0; i < count; i++) {
+      dictWriter.writeInteger(i);
+    }
+    return dictWriter;
+  }
+
   private void validateWriterType(ValuesWriter writer, Class<? extends ValuesWriter> valuesWriterClass) {
     assertThat(writer).isInstanceOf(valuesWriterClass);
   }

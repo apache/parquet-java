@@ -371,4 +371,44 @@ public class TestParquetProperties {
     assertThat(options.getMaxChunkSize()).isEqualTo(1024 * 1024);
     assertThat(options.getNormLevel()).isZero();
   }
+
+  @Test
+  public void dictionaryPageSize_setForColumn_overridesDefaultOnlyForThatColumn() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withDictionaryPageSize(1024)
+        .withDictionaryPageSize("col_a", 4096)
+        .build();
+
+    assertThat(props.getDictionaryPageSizeThreshold(colA)).isEqualTo(4096);
+    assertThat(props.getDictionaryPageSizeThreshold(colB)).isEqualTo(1024);
+    assertThat(props.getDictionaryPageSizeThreshold()).isEqualTo(1024);
+  }
+
+  @Test
+  public void dictionaryPageSize_notSetForColumn_returnsDefault() {
+    ParquetProperties props = ParquetProperties.builder().build();
+
+    assertThat(props.getDictionaryPageSizeThreshold(colA))
+        .isEqualTo(ParquetProperties.DEFAULT_DICTIONARY_PAGE_SIZE);
+  }
+
+  @Test
+  public void dictionaryPageSize_nonPositiveForColumn_throws() {
+    assertThatThrownBy(() -> ParquetProperties.builder().withDictionaryPageSize("col_a", 0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid dictionary page size (negative): 0");
+  }
+
+  @Test
+  public void copyBuilder_preservesColumnDictionaryPageSize() {
+    ParquetProperties original = ParquetProperties.builder()
+        .withDictionaryPageSize(1024)
+        .withDictionaryPageSize("col_a", 4096)
+        .build();
+
+    ParquetProperties copy = ParquetProperties.copy(original).build();
+
+    assertThat(copy.getDictionaryPageSizeThreshold(colA)).isEqualTo(4096);
+    assertThat(copy.getDictionaryPageSizeThreshold(colB)).isEqualTo(1024);
+  }
 }
