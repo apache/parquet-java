@@ -30,7 +30,7 @@
   <packaging>jar</packaging>
 
   <properties>
-    <protobuf.version>4.36.2</protobuf.version>
+    <protobuf.version>4.37.1</protobuf.version>
     <common-protos.version>2.82.0</common-protos.version>  <!-- make sure it's compatible with protobuf.version -->
     <truth-proto-extension.version>1.4.5</truth-proto-extension.version>
   </properties>
