@@ -482,6 +482,57 @@ public class DictionaryFilterTest {
   }
 
   @Test
+  public void testNotEqColumnMayContainNull() {
+    DictionaryPageReadStore dictionaryStore = mock(DictionaryPageReadStore.class);
+    BinaryColumn sharpAndNull = binaryColumn("optional_single_value_field");
+
+    assertThat(canDrop(notEq(sharpAndNull, Binary.fromString("sharp")), ccmd, dictionaryStore))
+        .as("Should not drop block with only the excluded value and null")
+        .isFalse();
+    assertThat(canDrop(notEq(sharpAndNull, Binary.fromString("applause")), ccmd, dictionaryStore))
+        .as("Should not drop block with any other value and null")
+        .isFalse();
+
+    PrimitiveType binaryType = Types.optional(PrimitiveTypeName.BINARY).named("col");
+    BinaryColumn col = binaryColumn("col");
+
+    org.apache.parquet.column.statistics.Statistics<?> unsetNullCountStats =
+        org.apache.parquet.column.statistics.Statistics.getBuilderForReading(binaryType)
+            .build();
+    ColumnChunkMetaData metaWithUnsetNullCount = dictionaryColumn("col", binaryType, unsetNullCountStats);
+    assertThat(canDrop(notEq(col, Binary.fromString("sharp")), List.of(metaWithUnsetNullCount), dictionaryStore))
+        .as("Should not drop block when null count is unset")
+        .isFalse();
+
+    ColumnChunkMetaData metaWithoutStats = dictionaryColumn("col", binaryType, null);
+    assertThat(canDrop(notEq(col, Binary.fromString("sharp")), List.of(metaWithoutStats), dictionaryStore))
+        .as("Should not drop block when statistics are missing")
+        .isFalse();
+
+    verifyNoInteractions(dictionaryStore);
+  }
+
+  private static ColumnChunkMetaData dictionaryColumn(
+      String name, PrimitiveType type, org.apache.parquet.column.statistics.Statistics<?> stats) {
+    EncodingStats encodingStats = new EncodingStats.Builder()
+        .addDictEncoding(Encoding.PLAIN)
+        .addDataEncoding(Encoding.RLE_DICTIONARY)
+        .build();
+    return ColumnChunkMetaData.get(
+        ColumnPath.get(name),
+        type,
+        CompressionCodecName.UNCOMPRESSED,
+        encodingStats,
+        Set.of(Encoding.PLAIN, Encoding.RLE_DICTIONARY),
+        stats,
+        0L,
+        0L,
+        1L,
+        0L,
+        0L);
+  }
+
+  @Test
   public void testLtInt() throws Exception {
     IntColumn i32 = intColumn("int32_field");
     int lowest = Integer.MAX_VALUE;

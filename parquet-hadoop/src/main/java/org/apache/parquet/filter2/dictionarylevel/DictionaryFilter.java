@@ -33,6 +33,7 @@ import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.EncodingStats;
 import org.apache.parquet.column.page.DictionaryPage;
 import org.apache.parquet.column.page.DictionaryPageReadStore;
+import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.filter2.predicate.FilterPredicate;
 import org.apache.parquet.filter2.predicate.Operators.And;
 import org.apache.parquet.filter2.predicate.Operators.Column;
@@ -250,6 +251,11 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
       return BLOCK_MIGHT_MATCH;
     }
 
+    // The column may contain nulls and the value is non-null, so the row group cannot be eliminated.
+    if (mayContainNull(meta)) {
+      return BLOCK_MIGHT_MATCH;
+    }
+
     // if the chunk has non-dictionary pages, don't bother decoding the
     // dictionary because the row group can't be eliminated.
     if (hasNonDictionaryPages(meta)) {
@@ -258,13 +264,7 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
 
     try {
       ExpandedDictionary<T> dictionary = expandDictionary(meta);
-      boolean mayContainNull = (meta.getStatistics() == null
-          || !meta.getStatistics().isNumNullsSet()
-          || meta.getStatistics().getNumNulls() > 0);
-      if (dictionary != null
-          && dictionary.values.size() == 1
-          && dictionary.values.contains(value)
-          && !mayContainNull) {
+      if (dictionary != null && dictionary.values.size() == 1 && dictionary.values.contains(value)) {
         return BLOCK_CANNOT_MATCH;
       }
     } catch (IOException e) {
@@ -539,11 +539,8 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
       return BLOCK_MIGHT_MATCH;
     }
 
-    boolean mayContainNull = (meta.getStatistics() == null
-        || !meta.getStatistics().isNumNullsSet()
-        || meta.getStatistics().getNumNulls() > 0);
     // The column may contain nulls and the values set contains no null, so the row group cannot be eliminated.
-    if (mayContainNull) {
+    if (mayContainNull(meta)) {
       return BLOCK_MIGHT_MATCH;
     }
 
@@ -668,5 +665,10 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
       // page encoding stats
       return true;
     }
+  }
+
+  private static boolean mayContainNull(ColumnChunkMetaData meta) {
+    Statistics<?> stats = meta.getStatistics();
+    return stats == null || !stats.isNumNullsSet() || stats.getNumNulls() > 0;
   }
 }
