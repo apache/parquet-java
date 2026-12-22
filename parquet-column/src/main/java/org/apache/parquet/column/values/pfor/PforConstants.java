@@ -41,7 +41,7 @@ import org.apache.parquet.Preconditions;
  * width; bit 7 marks a delta vector, whose values are the differences between successive values
  * and whose first value is the start value. Offsets count from the start of the offset array.
  * Packed residuals take {@code ceil(n * bit_width / 8)} bytes, or {@code 128 * bit_width} bytes in
- * the FastLanes container of an FL_ORDER vector (packing mode 1; see {@link PforFastLanes}).
+ * the FastLanes container of an FL_ORDER vector (packing mode 1; see {@code PforFastLanes}).
  */
 final class PforConstants {
 

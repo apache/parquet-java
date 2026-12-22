@@ -25,7 +25,7 @@ package org.apache.parquet.column.values.fastlanes;
  * {@code FL_ORDER = {0, 4, 2, 6, 1, 5, 3, 7}}. Lane {@code l} then holds the 32 consecutive values
  * from its run start, so a difference down a lane is the difference of adjacent values. Step
  * {@code k} of every lane sits in the chain row of {@code k}, so a lane's running sum visits the
- * rows in chain order, not 0, 1, 2 and so on. {@link FastLanesKernels} packs a block in the
+ * rows in chain order, not 0, 1, 2 and so on. {@code FastLanesKernels} packs a block in the
  * FastLanes container.
  */
 public final class FastLanes {
@@ -59,7 +59,10 @@ public final class FastLanes {
     return (position % 16) * 64 + FL_ORDER[(position / 16) % 8] * 8 + position / 128;
   }
 
-  /** The run start of {@code lane}: the lane holds file indexes {@code runStart(lane)} to {@code runStart(lane) + 31}. */
+  /**
+   * The run start of {@code lane}: the lane holds file indexes {@code runStart(lane)} to
+   * {@code runStart(lane) + 31}.
+   */
   public static int runStart(int lane) {
     return (lane % 16) * 64 + FL_ORDER[lane / 16] * 8;
   }

@@ -132,7 +132,7 @@ final class PforPlanner {
 
   /**
    * Decides how to encode one INT64 vector. See
-   * {@link #chooseVectorPlanForInt(int[], int, int[], boolean, boolean)}.
+   * {@link #chooseVectorPlanForInt(int[], int, int[], boolean, boolean, long)}.
    */
   static VectorPlan chooseVectorPlanForLong(
       long[] values, int numElements, long[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {

@@ -146,7 +146,7 @@ conf.set("parquet.pfor.delta.mode#column.path", "disabled");
 ---
 
 **Property:** `parquet.enable.pfor.fastlanes.delta`  
-**Description:** Whether PFOR stores each delta vector of a full block of 1024 INT32 values in FastLanes' FL_ORDER,
+**Description:** Whether PFOR stores each delta vector of 1024 INT32 values in FastLanes' FL_ORDER,
 which splits the vector's running sum into 32 lane sums that a reader can compute independently. Each such vector
 stores 31 32-bit lane bases after its start value, 124 bytes per 1024 values or about 1 bit per value, which is a
 large share of a page whose differences pack to a few bits. Non-delta vectors, partial vectors and INT64 columns stay

@@ -191,4 +191,45 @@ public class TestPforConfiguration {
       }
     }
   }
+
+  // With the FastLanes delta key enabled for one column only, that column's pages declare packing
+  // mode 1 while the other column stays on packing mode 0.
+  @ParameterizedTest
+  @EnumSource(WriterVersion.class)
+  public void hadoopFastLanesDeltaKeySelectsOneColumn(WriterVersion version) throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType("message m { required int32 a; required int32 b; }");
+    Configuration conf = new Configuration();
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_FASTLANES_DELTA + "#a", true);
+    conf.setBoolean(ParquetOutputFormat.ENABLE_DICTIONARY, false);
+    conf.set(ParquetOutputFormat.WRITER_VERSION, version.name());
+    GroupWriteSupport.setSchema(schema, conf);
+    Path local = temp.resolve("pfor_fastlanes_delta_key_" + version.name() + ".parquet");
+
+    RecordWriter<Void, Group> writer = new ParquetOutputFormat<Group>(new GroupWriteSupport())
+        .getRecordWriter(conf, new org.apache.hadoop.fs.Path(local.toUri()), CompressionCodecName.UNCOMPRESSED);
+    for (int i = 0; i < 2048; i++) {
+      SimpleGroup row = new SimpleGroup(schema);
+      row.add("a", 1_000_000 + 3 * i);
+      row.add("b", 1_000_000 + 3 * i);
+      writer.write(null, row);
+    }
+    writer.close(null);
+
+    try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(local))) {
+      PageReadStore rowGroup = reader.readNextRowGroup();
+      for (ColumnDescriptor column : schema.getColumns()) {
+        DataPage page = rowGroup.getPageReader(column).readPage();
+        // Required columns carry no levels, so the PFOR header starts the page in both versions.
+        byte[] data = page instanceof DataPageV2
+            ? ((DataPageV2) page).getData().toByteArray()
+            : ((DataPageV1) page).getBytes().toByteArray();
+        int packingMode = data[0] & 0xFF;
+        int expectedMode = column.getPath()[0].equals("a")
+            ? PforConstants.PFOR_PACKING_MODE_FASTLANES_DELTA
+            : PforConstants.PFOR_PACKING_MODE_FOR_BIT_PACK;
+        assertThat(packingMode).as("packing mode in " + column).isEqualTo(expectedMode);
+      }
+    }
+  }
 }

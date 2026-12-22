@@ -40,7 +40,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 public class TestInterOpPforPages {
 
-  private static final String CHANGESET = "e9a5acd";
+  private static final String CHANGESET = "56f6bfa";
   private static final String SUBDIR = "data/pfor";
 
   private static final String[] COLUMNS = {

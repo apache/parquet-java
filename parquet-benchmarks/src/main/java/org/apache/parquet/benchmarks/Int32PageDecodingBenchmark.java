@@ -55,11 +55,11 @@ import org.openjdk.jmh.infra.Blackhole;
 /**
  * Decodes one page of 2^20 INT32 values in six ways: PLAIN compressed with LZ4_RAW, PLAIN compressed
  * with ZSTD level 1, DELTA_BINARY_PACKED with its default blocks, PFOR without delta, PFOR with
- * sequential delta vectors, and PFOR with FastLanes delta vectors. Each value is the running sum from 0 of {@code mt19937(42)() & (2^bitWidth
- * - 1)}, drawn from a local std::mt19937 so other implementations can generate the same page. Each
- * method has its own state, so a fork encodes and checks only the page it times: decoding the other
- * pages in the same JVM before warmup may change how the JIT compiles the PFOR reader and affect the
- * PFOR methods. Throughput is in decoded values.
+ * sequential delta vectors, and PFOR with FastLanes delta vectors. Each value is the running sum
+ * from 0 of {@code mt19937(42)() & (2^bitWidth - 1)}, drawn from a local std::mt19937 so other
+ * implementations can generate the same page. Each method has its own state, so a fork encodes and
+ * checks only the page it times: decoding the other pages in the same JVM before warmup may change
+ * how the JIT compiles the PFOR reader and affect the PFOR methods. Throughput is in decoded values.
  *
  * <p>Each method decodes the whole page from an in-memory buffer, with no page header or file:
  *
@@ -67,10 +67,11 @@ import org.openjdk.jmh.infra.Blackhole;
  *   <li>{@code plainLz4Raw} and {@code plainZstd} decompress through {@link CodecFactory}'s heap
  *       decompressor into a reused buffer and copy it into a reused {@code int[]}. The PLAIN reader
  *       returns one value per call, so the bulk copy stands in for a PLAIN batch decode.
- *   <li>{@code deltaBinaryPacked} is {@link DeltaBinaryPackingValuesReader#initFromPage}, which decodes
- *       the whole page into the reader's own {@code long[]}. The reader has no batch read.
- *   <li>{@code pforFrame}, {@code pforSequentialDelta} and {@code pforFastLanesDelta} read the first value of each 1024-value vector
- *       and skip the rest, which decodes every vector once without the per-value calls.
+ *   <li>{@code deltaBinaryPacked} is {@link DeltaBinaryPackingValuesReader#initFromPage}, which
+ *       decodes the whole page into the reader's own {@code long[]}. The reader has no batch read.
+ *   <li>{@code pforFrame}, {@code pforSequentialDelta} and {@code pforFastLanesDelta} read the
+ *       first value of each 1024-value vector and skip the rest, which decodes every vector once
+ *       without the per-value calls.
  * </ul>
  *
  * <p>The methods do not do the same work, so the ratios between them are not like-for-like. The PLAIN
