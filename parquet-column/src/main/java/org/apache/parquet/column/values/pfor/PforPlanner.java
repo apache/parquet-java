@@ -123,7 +123,10 @@ final class PforPlanner {
     return chooseVectorPlanForLong(values, numElements, deltaScratch, deltaEnabled, false);
   }
 
-  /** Decides how to encode one INT64 vector. See {@link #chooseVectorPlanForInt}. */
+  /**
+   * Decides how to encode one INT64 vector. See
+   * {@link #chooseVectorPlanForInt(int[], int, int[], boolean, boolean)}.
+   */
   static VectorPlan chooseVectorPlanForLong(
       long[] values, int numElements, long[] deltaScratch, boolean deltaEnabled, boolean forceDelta) {
     VectorPlan raw = searchForLong(values, numElements);

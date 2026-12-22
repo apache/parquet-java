@@ -91,6 +91,7 @@ import org.slf4j.LoggerFactory;
  * # To allow a PFOR vector to hold the differences between its successive values
  * # Only consulted where PFOR itself is enabled
  * parquet.enable.pfor.delta=true # false to keep every PFOR vector on absolute values
+ * parquet.enable.pfor.delta#column.path=false # disable PFOR delta for one column
  *
  * # To enable/disable summary metadata aggregation at the end of a MR job
  * # The default is true (enabled)

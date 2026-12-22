@@ -26,7 +26,7 @@ import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
 import org.apache.parquet.column.values.bitpacking.Packer;
 import org.apache.parquet.io.ParquetDecodingException;
 
-/** Reads INT64 PFOR pages; see {@link PforValuesReader} and {@link PforConstants}. */
+/** Reads INT64 PFOR pages; see {@code PforValuesReader} and {@code PforConstants}. */
 public final class PforValuesReaderForLong extends PforValuesReader {
 
   private long[] decodedValues;

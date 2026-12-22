@@ -56,14 +56,6 @@ public class PforDeltaModeTest {
     return (bitWidthByte(page, vectorIdx, INT64_VECTOR_INFO_SIZE) & DELTA_FLAG) != 0;
   }
 
-  private static int intNumExceptions(byte[] page, int vectorIdx) {
-    return numExceptions(page, vectorIdx, INT32_VECTOR_INFO_SIZE);
-  }
-
-  private static int longNumExceptions(byte[] page, int vectorIdx) {
-    return numExceptions(page, vectorIdx, INT64_VECTOR_INFO_SIZE);
-  }
-
   private static int[] monotoneInts(int count, int base, int step) {
     int[] values = new int[count];
     for (int i = 0; i < count; i++) {
@@ -326,8 +318,7 @@ public class PforDeltaModeTest {
     byte[] page = intPage(64, true, values);
     assertThat(intDeltaFlag(page, 0)).isTrue();
 
-    PforValuesReaderForInt reader = new PforValuesReaderForInt();
-    reader.initFromPage(values.length, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForInt reader = intReader(page, values.length);
 
     for (int i = 0; i < 10; i++) {
       assertThat(reader.readInteger()).isEqualTo(values[i]);
@@ -346,8 +337,7 @@ public class PforDeltaModeTest {
   public void skipOneAtATimeThroughDeltaVectors() throws Exception {
     long[] values = monotoneLongs(200, 50L, 3);
     byte[] page = longPage(32, true, values);
-    PforValuesReaderForLong reader = new PforValuesReaderForLong();
-    reader.initFromPage(values.length, ByteBufferInputStream.wrap(ByteBuffer.wrap(page)));
+    PforValuesReaderForLong reader = longReader(page, values.length);
     for (int i = 0; i < values.length; i++) {
       if (i % 2 == 0) {
         reader.skip();
@@ -516,9 +506,9 @@ public class PforDeltaModeTest {
     }
   }
 
-  // A writer never emits a width-0 delta vector with a nonzero frame and no exceptions, because slot 0 of a delta
-  // vector holds a zero difference. A reader still has to decode one: every difference is the
-  // frame, so value i is the start value plus (i + 1) frames.
+  // A writer never emits a width-0 delta vector with a nonzero frame and no exceptions, because
+  // slot 0 of a delta vector holds a zero difference. A reader still has to decode one: every
+  // difference is the frame, so value i is the start value plus (i + 1) frames.
   private static ByteBuffer widthZeroDeltaPage(int valueByteWidth, long frame, long start, int count) {
     int info = valueByteWidth == 4 ? PforConstants.INT32_VECTOR_INFO_SIZE : PforConstants.INT64_VECTOR_INFO_SIZE;
     ByteBuffer page = ByteBuffer.allocate(PforConstants.PFOR_HEADER_SIZE + Integer.BYTES + info + valueByteWidth)

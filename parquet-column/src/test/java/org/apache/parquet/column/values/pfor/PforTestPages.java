@@ -140,4 +140,12 @@ final class PforTestPages {
     int pos = vectorPos(page, vectorIdx) + vectorInfoSize - 2;
     return (page[pos] & 0xFF) | ((page[pos + 1] & 0xFF) << 8);
   }
+
+  static int intNumExceptions(byte[] page, int vectorIdx) {
+    return numExceptions(page, vectorIdx, PforConstants.INT32_VECTOR_INFO_SIZE);
+  }
+
+  static int longNumExceptions(byte[] page, int vectorIdx) {
+    return numExceptions(page, vectorIdx, PforConstants.INT64_VECTOR_INFO_SIZE);
+  }
 }

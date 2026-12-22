@@ -20,7 +20,6 @@ package org.apache.parquet.column.values.pfor;
 
 import static org.apache.parquet.column.values.pfor.PforConstants.BIT_WIDTH_MASK;
 import static org.apache.parquet.column.values.pfor.PforConstants.INT32_VECTOR_INFO_SIZE;
-import static org.apache.parquet.column.values.pfor.PforConstants.INT64_VECTOR_INFO_SIZE;
 import static org.apache.parquet.column.values.pfor.PforTestPages.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -51,14 +50,6 @@ public class PforFrameSearchTest {
 
   private static int intBitWidth(byte[] page, int vectorIdx) {
     return bitWidthByte(page, vectorIdx, INT32_VECTOR_INFO_SIZE) & BIT_WIDTH_MASK;
-  }
-
-  private static int intNumExceptions(byte[] page, int vectorIdx) {
-    return numExceptions(page, vectorIdx, INT32_VECTOR_INFO_SIZE);
-  }
-
-  private static int longNumExceptions(byte[] page, int vectorIdx) {
-    return numExceptions(page, vectorIdx, INT64_VECTOR_INFO_SIZE);
   }
 
   // What the minimum as a frame would have cost, computed independently of the
