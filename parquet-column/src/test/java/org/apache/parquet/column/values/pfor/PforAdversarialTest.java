@@ -148,7 +148,7 @@ public class PforAdversarialTest {
   public void sanityBaselineDecodesClean() throws Exception {
     PforValuesReaderForInt reader = intReader(validIntPage(2048, VECTOR_SIZE), 2048);
     for (int i = 0; i < 2048; i++) {
-      reader.readInteger();
+      assertThat(reader.readInteger()).isEqualTo(i * 7 + 3);
     }
   }
 
@@ -156,7 +156,7 @@ public class PforAdversarialTest {
   public void sanityBaselineLongDecodesClean() throws Exception {
     PforValuesReaderForLong reader = longReader(validLongPage(2048, VECTOR_SIZE), 2048);
     for (int i = 0; i < 2048; i++) {
-      reader.readLong();
+      assertThat(reader.readLong()).isEqualTo((long) i * 13 + 5);
     }
   }
 

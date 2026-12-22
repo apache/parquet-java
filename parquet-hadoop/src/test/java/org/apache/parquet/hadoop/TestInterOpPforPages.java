@@ -40,7 +40,7 @@ import org.junit.jupiter.api.Test;
  */
 public class TestInterOpPforPages {
 
-  private static final String CHANGESET = "73119e1";
+  private static final String CHANGESET = "4066f61";
   private static final String SUBDIR = "data/pfor";
 
   private static final String[] COLUMNS = {

@@ -18,6 +18,8 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import org.apache.parquet.bytes.BytesUtils;
+
 /**
  * Chooses the bit width of a PFOR vector. A residual is a value minus the vector's frame of
  * reference, read as unsigned. At width {@code b} the residuals that need more than {@code b} bits
@@ -83,11 +85,11 @@ final class PforPlanner {
 
   /** The number of bits an unsigned int needs; 0 for 0. */
   static int bitWidthForInt(int value) {
-    return 32 - Integer.numberOfLeadingZeros(value);
+    return BytesUtils.getWidthFromMaxInt(value);
   }
 
   /** The number of bits an unsigned long needs; 0 for 0. */
   static int bitWidthForLong(long value) {
-    return 64 - Long.numberOfLeadingZeros(value);
+    return BytesUtils.getWidthFromMaxLong(value);
   }
 }

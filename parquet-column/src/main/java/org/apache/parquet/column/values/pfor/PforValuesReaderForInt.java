@@ -21,6 +21,7 @@ package org.apache.parquet.column.values.pfor;
 import static org.apache.parquet.column.values.pfor.PforConstants.*;
 
 import java.nio.ByteBuffer;
+import org.apache.parquet.bytes.BytesUtils;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.Packer;
 import org.apache.parquet.io.ParquetDecodingException;
@@ -45,8 +46,8 @@ public class PforValuesReaderForInt extends PforValuesReader {
 
   private int[] residualsBuffer;
   private int[] excPositionsBuffer;
-  private byte[] unpackPadBuf;
-  private int[] unpackTempBuf;
+  private final byte[] unpackPadBuf = new byte[Integer.SIZE]; // one group of 8 values at 32 bits
+  private final int[] unpackTempBuf = new int[8];
 
   public PforValuesReaderForInt() {
     super(INT32_VALUE_BYTE_WIDTH);
@@ -54,11 +55,11 @@ public class PforValuesReaderForInt extends PforValuesReader {
 
   @Override
   protected void allocateDecodedBuffer(int capacity) {
-    this.decodedValues = new int[capacity];
-    this.residualsBuffer = new int[capacity];
-    this.excPositionsBuffer = new int[capacity];
-    this.unpackPadBuf = new byte[Integer.SIZE]; // one group of 8 values at 32 bits
-    this.unpackTempBuf = new int[8];
+    if (decodedValues == null || decodedValues.length < capacity) {
+      this.decodedValues = new int[capacity];
+      this.residualsBuffer = new int[capacity];
+      this.excPositionsBuffer = new int[capacity];
+    }
   }
 
   @Override
@@ -77,9 +78,9 @@ public class PforValuesReaderForInt extends PforValuesReader {
     int vectorLen = getVectorLength(vectorIdx);
     int pos = getVectorDataPosition(vectorIdx);
 
-    int frameOfReference = getIntLE(vectorsData, pos);
+    int frameOfReference = vectorsData.getInt(pos);
     int bitWidth = readBitWidth(pos + 4, vectorIdx);
-    int numExceptions = getShortLE(vectorsData, pos + 5);
+    int numExceptions = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos + 5);
     pos += INT32_VECTOR_INFO_SIZE;
     checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);
 
@@ -98,13 +99,13 @@ public class PforValuesReaderForInt extends PforValuesReader {
 
     // Overwrite exception slots with their original values
     for (int e = 0; e < numExceptions; e++) {
-      int position = getShortLE(vectorsData, pos);
+      int position = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos);
       checkExceptionPosition(position, vectorLen);
       excPositionsBuffer[e] = position;
       pos += Short.BYTES;
     }
     for (int e = 0; e < numExceptions; e++) {
-      decodedValues[excPositionsBuffer[e]] = getIntLE(vectorsData, pos);
+      decodedValues[excPositionsBuffer[e]] = vectorsData.getInt(pos);
       pos += Integer.BYTES;
     }
   }

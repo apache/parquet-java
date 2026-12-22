@@ -33,25 +33,10 @@ import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
 import org.apache.parquet.column.values.bitpacking.Packer;
 
 /**
- * PFOR (Patched Frame of Reference) values writer for INT32 and INT64 columns.
- *
- * <p>PFOR compresses integer columns by subtracting each vector's minimum value (its frame of
- * reference), choosing a bit width with {@link PforPlanner}, bit-packing the residuals, and storing
- * the values that do not fit as exceptions.
- *
- * <p>Values are buffered one vector at a time, and each full vector is encoded as soon as it fills.
- * {@link #getBytes()} encodes the last, partial vector and assembles the page:
- * <pre>
- * ┌─────────┬──────────────────────┬──────────────┬──────────────┬─────┐
- * │ Header  │ Offset Array         │ Vector 0     │ Vector 1     │ ... │
- * │ 7 bytes │ 4B x numVectors      │ info + data  │ info + data  │     │
- * └─────────┴──────────────────────┴──────────────┴──────────────┴─────┘
- * </pre>
- *
- * <p>A vector carries its own info ahead of its data, so it can be decoded without reading any
- * other vector: the frame of reference, the bit width and the exception count (7 bytes for INT32,
- * 11 for INT64), then the packed residuals, then the exception positions, then the exception
- * values.
+ * Writes PFOR pages for INT32 and INT64 columns; the layout is described in {@link PforConstants}.
+ * Values are buffered one vector at a time and each full vector is encoded as it fills;
+ * {@link #getBytes()} encodes the last, partial vector and assembles the page. {@code PforPlanner}
+ * chooses each vector's bit width.
  */
 public abstract class PforValuesWriter extends ValuesWriter {
 
