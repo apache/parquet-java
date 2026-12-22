@@ -1935,8 +1935,6 @@ public class ParquetFileReader implements Closeable {
     if (ref == null) {
       return null;
     }
-    f.seek(ref.getOffset());
-
     BlockCipher.Decryptor columnIndexDecryptor = null;
     byte[] columnIndexAAD = null;
     if (null != fileDecryptor && !fileDecryptor.plaintextFile()) {
@@ -1952,7 +1950,8 @@ public class ParquetFileReader implements Closeable {
       }
     }
     return ParquetMetadataConverter.fromParquetColumnIndex(
-        column.getPrimitiveType(), Util.readColumnIndex(f, columnIndexDecryptor, columnIndexAAD));
+        column.getPrimitiveType(),
+        Util.readColumnIndex(openIndexStream(ref, columnIndexDecryptor), columnIndexDecryptor, columnIndexAAD));
   }
 
   /**
@@ -1967,8 +1966,6 @@ public class ParquetFileReader implements Closeable {
     if (ref == null) {
       return null;
     }
-    f.seek(ref.getOffset());
-
     BlockCipher.Decryptor offsetIndexDecryptor = null;
     byte[] offsetIndexAAD = null;
     if (null != fileDecryptor && !fileDecryptor.plaintextFile()) {
@@ -1984,7 +1981,21 @@ public class ParquetFileReader implements Closeable {
       }
     }
     return ParquetMetadataConverter.fromParquetOffsetIndex(
-        Util.readOffsetIndex(f, offsetIndexDecryptor, offsetIndexAAD));
+        Util.readOffsetIndex(openIndexStream(ref, offsetIndexDecryptor), offsetIndexDecryptor, offsetIndexAAD));
+  }
+
+  /** Seeks {@code f} to the index and returns {@code f} or a stream over the buffered index. */
+  private InputStream openIndexStream(IndexReference ref, BlockCipher.Decryptor decryptor) throws IOException {
+    f.seek(ref.getOffset());
+    int length = ref.getLength();
+    // Decryptors already read the serialized index into a buffer.
+    if (decryptor != null || length <= 0 || length > options.getMaxAllocationSize()) {
+      return f;
+    }
+    // Thrift's compact protocol issues one-byte reads, so fetch the serialized index in one call.
+    byte[] index = new byte[length];
+    f.readFully(index);
+    return new ByteArrayInputStream(index);
   }
 
   /**
