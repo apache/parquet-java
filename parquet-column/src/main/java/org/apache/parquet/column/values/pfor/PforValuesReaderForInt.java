@@ -40,7 +40,7 @@ import org.apache.parquet.io.ParquetDecodingException;
  * ExceptionValues: num_exceptions * 4 bytes
  * </pre>
  */
-public class PforValuesReaderForInt extends PforValuesReader {
+public final class PforValuesReaderForInt extends PforValuesReader {
 
   private int[] decodedValues;
 
@@ -54,7 +54,7 @@ public class PforValuesReaderForInt extends PforValuesReader {
   }
 
   @Override
-  protected void allocateDecodedBuffer(int capacity) {
+  void allocateDecodedBuffer(int capacity) {
     if (decodedValues == null || decodedValues.length < capacity) {
       this.decodedValues = new int[capacity];
       this.residualsBuffer = new int[capacity];
@@ -74,7 +74,7 @@ public class PforValuesReaderForInt extends PforValuesReader {
   }
 
   @Override
-  protected void decodeVector(int vectorIdx) {
+  void decodeVector(int vectorIdx) {
     int vectorLen = getVectorLength(vectorIdx);
     int pos = getVectorDataPosition(vectorIdx);
 
@@ -82,7 +82,7 @@ public class PforValuesReaderForInt extends PforValuesReader {
     int bitWidth = readBitWidth(pos + 4, vectorIdx);
     int numExceptions = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos + 5);
     pos += INT32_VECTOR_INFO_SIZE;
-    checkVectorInfo(pos, bitWidth, numExceptions, vectorLen);
+    checkVectorInfo(vectorIdx, pos, bitWidth, numExceptions, vectorLen);
 
     if (bitWidth > 0) {
       pos = unpackIntsWithBytePacker(vectorsData, pos, residualsBuffer, vectorLen, bitWidth);

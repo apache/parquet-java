@@ -102,7 +102,7 @@ public class TestPforFileRoundTrip {
         .withCompressionCodec(CompressionCodecName.UNCOMPRESSED)
         .withWriterVersion(version)
         .withDictionaryEncoding(false)
-        .withPforEncoding(true)
+        .withPfor()
         .withConf(new Configuration())
         .build()) {
       for (int i = 0; i < ROWS; i++) {

@@ -31,17 +31,17 @@ import org.apache.parquet.Preconditions;
  *   <li>Storing the values that do not fit, the exceptions, with their positions</li>
  * </ol>
  */
-public final class PforConstants {
+final class PforConstants {
 
   private PforConstants() {
     // Utility class
   }
 
-  public static final int PFOR_PACKING_MODE_FOR_BIT_PACK = 0;
-  public static final int PFOR_HEADER_SIZE = 7;
+  static final int PFOR_PACKING_MODE_FOR_BIT_PACK = 0;
+  static final int PFOR_HEADER_SIZE = 7;
 
-  public static final int DEFAULT_VECTOR_SIZE = 1024;
-  public static final int DEFAULT_VECTOR_SIZE_LOG = 10;
+  static final int DEFAULT_VECTOR_SIZE = 1024;
+  static final int DEFAULT_VECTOR_SIZE_LOG = 10;
 
   // num_exceptions is 16 bits, so a vector of 2^15 values is the largest whose exceptions can all
   // be counted.
@@ -52,11 +52,11 @@ public final class PforConstants {
   // because a later version of the format may give it a meaning.
   static final int RESERVED_BIT_WIDTH_BIT = 0x80;
 
-  public static final int INT32_VECTOR_INFO_SIZE = 7;
-  public static final int INT64_VECTOR_INFO_SIZE = 11;
+  static final int INT32_VECTOR_INFO_SIZE = 7;
+  static final int INT64_VECTOR_INFO_SIZE = 11;
 
-  public static final int INT32_VALUE_BYTE_WIDTH = 4;
-  public static final int INT64_VALUE_BYTE_WIDTH = 8;
+  static final int INT32_VALUE_BYTE_WIDTH = 4;
+  static final int INT64_VALUE_BYTE_WIDTH = 8;
 
   static int validateVectorSize(int vectorSize) {
     Preconditions.checkArgument(

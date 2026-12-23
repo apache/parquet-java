@@ -42,6 +42,7 @@ import org.apache.parquet.column.values.bitpacking.DevNullValuesWriter;
 import org.apache.parquet.column.values.bloomfilter.BloomFilterWriteStore;
 import org.apache.parquet.column.values.factory.DefaultValuesWriterFactory;
 import org.apache.parquet.column.values.factory.ValuesWriterFactory;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.column.values.rle.RunLengthBitPackingHybridEncoder;
 import org.apache.parquet.column.values.rle.RunLengthBitPackingHybridValuesWriter;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
@@ -58,7 +59,6 @@ public class ParquetProperties {
   public static final int DEFAULT_DICTIONARY_PAGE_SIZE = DEFAULT_PAGE_SIZE;
   public static final boolean DEFAULT_IS_DICTIONARY_ENABLED = true;
   public static final boolean DEFAULT_IS_BYTE_STREAM_SPLIT_ENABLED = false;
-  public static final boolean DEFAULT_IS_PFOR_ENABLED = false;
   public static final WriterVersion DEFAULT_WRITER_VERSION = WriterVersion.PARQUET_1_0;
   public static final boolean DEFAULT_ESTIMATE_ROW_COUNT_FOR_PAGE_SIZE_CHECK = true;
   public static final int DEFAULT_MINIMUM_RECORD_COUNT_FOR_CHECK = 100;
@@ -142,7 +142,7 @@ public class ParquetProperties {
   private final boolean pageWriteChecksumEnabled;
   private final ColumnProperty<ByteStreamSplitMode> byteStreamSplitEnabled;
   private final ColumnProperty<AlpConfig> alp;
-  private final ColumnProperty<Boolean> pforEnabled;
+  private final ColumnProperty<PforConfig> pfor;
   private final Map<String, String> extraMetaData;
   private final ColumnProperty<Boolean> statistics;
   private final ColumnProperty<Boolean> sizeStatistics;
@@ -179,7 +179,7 @@ public class ParquetProperties {
     this.pageWriteChecksumEnabled = builder.pageWriteChecksumEnabled;
     this.byteStreamSplitEnabled = builder.byteStreamSplitEnabled.build();
     this.alp = builder.alp.build();
-    this.pforEnabled = builder.pforEnabled.build();
+    this.pfor = builder.pfor.build();
     this.extraMetaData = builder.extraMetaData;
     this.statistics = builder.statistics.build();
     this.sizeStatistics = builder.sizeStatistics.build();
@@ -301,20 +301,30 @@ public class ParquetProperties {
   }
 
   /**
-   * Check if PFOR encoding is enabled for the given column.
+   * Returns the PFOR configuration for the given column, or null if PFOR is not enabled for it.
    * PFOR encoding is only supported for INT32 and INT64 types.
+   *
+   * @param column the column descriptor
+   * @return the PFOR configuration for this column, or null if the column is not PFOR encoded
+   */
+  public PforConfig getPforConfig(ColumnDescriptor column) {
+    switch (column.getPrimitiveType().getPrimitiveTypeName()) {
+      case INT32:
+      case INT64:
+        return pfor.getValue(column);
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Check if PFOR encoding is enabled for the given column.
    *
    * @param column the column descriptor
    * @return true if PFOR encoding is enabled for this column
    */
   public boolean isPforEnabled(ColumnDescriptor column) {
-    switch (column.getPrimitiveType().getPrimitiveTypeName()) {
-      case INT32:
-      case INT64:
-        return pforEnabled.getValue(column);
-      default:
-        return false;
-    }
+    return getPforConfig(column) != null;
   }
 
   public ByteBufferAllocator getAllocator() {
@@ -362,8 +372,8 @@ public class ParquetProperties {
    * @throws IllegalArgumentException if a column is misconfigured
    */
   private void validatePfor(MessageType schema) {
-    Set<ColumnPath> pforColumns = pforEnabled.getColumnPaths();
-    if (!pforEnabled.getDefaultValue() && pforColumns.isEmpty()) {
+    Set<ColumnPath> pforColumns = pfor.getColumnPaths();
+    if (pfor.getDefaultValue() == null && pforColumns.isEmpty()) {
       return;
     }
 
@@ -371,7 +381,7 @@ public class ParquetProperties {
       ColumnPath path = ColumnPath.get(column.getPath());
       PrimitiveTypeName type = column.getPrimitiveType().getPrimitiveTypeName();
 
-      boolean enabledExplicitly = pforColumns.contains(path) && pforEnabled.getValue(path);
+      boolean enabledExplicitly = pforColumns.contains(path) && pfor.getValue(path) != null;
       if (enabledExplicitly && type != PrimitiveTypeName.INT32 && type != PrimitiveTypeName.INT64) {
         throw new IllegalArgumentException("PFOR encoding is enabled for column " + path.toDotString()
             + " of type " + type + ", but PFOR only supports INT32 and INT64 columns");
@@ -383,6 +393,24 @@ public class ParquetProperties {
                 + " has both PFOR and BYTE_STREAM_SPLIT encoding enabled, but a column can only use one of them");
       }
     }
+  }
+
+  /** Renders the PFOR property, showing "off" rather than "null" wherever PFOR is not configured. */
+  private String pforToString() {
+    PforConfig defaultConfig = pfor.getDefaultValue();
+    String rendered = defaultConfig == null ? "off" : defaultConfig.toString();
+
+    Set<ColumnPath> columns = pfor.getColumnPaths();
+    if (columns.isEmpty()) {
+      return rendered;
+    }
+
+    StringJoiner perColumn = new StringJoiner(", ", " {", "}");
+    for (ColumnPath column : columns) {
+      PforConfig columnConfig = pfor.getValue(column);
+      perColumn.add(column.toDotString() + "=" + (columnConfig == null ? "off" : columnConfig));
+    }
+    return rendered + perColumn;
   }
 
   /** Renders the ALP property, showing "off" rather than "null" wherever ALP is not configured. */
@@ -589,7 +617,7 @@ public class ParquetProperties {
         + "Statistics enabled: " + statisticsEnabled + '\n'
         + "Size statistics enabled: " + sizeStatisticsEnabled + '\n'
         + "ALP: " + alpToString() + '\n'
-        + "PFOR enabled: " + pforEnabled;
+        + "PFOR: " + pforToString();
     String perColumn = "";
     if (!columnCodecs.toString().equals(Objects.toString(columnCodecs.getDefaultValue()))) {
       perColumn = "Per-column codecs: " + columnCodecs;
@@ -630,7 +658,7 @@ public class ParquetProperties {
     private boolean pageWriteChecksumEnabled = DEFAULT_PAGE_WRITE_CHECKSUM_ENABLED;
     private final ColumnProperty.Builder<ByteStreamSplitMode> byteStreamSplitEnabled;
     private final ColumnProperty.Builder<AlpConfig> alp;
-    private final ColumnProperty.Builder<Boolean> pforEnabled;
+    private final ColumnProperty.Builder<PforConfig> pfor;
     private Map<String, String> extraMetaData = new HashMap<>();
     private final ColumnProperty.Builder<Boolean> statistics;
     private final ColumnProperty.Builder<Boolean> sizeStatistics;
@@ -646,7 +674,7 @@ public class ParquetProperties {
                   ? ByteStreamSplitMode.FLOATING_POINT
                   : ByteStreamSplitMode.NONE);
       alp = ColumnProperty.<AlpConfig>builder().withDefaultValue(null);
-      pforEnabled = ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_IS_PFOR_ENABLED);
+      pfor = ColumnProperty.<PforConfig>builder().withDefaultValue(null);
       bloomFilterEnabled = ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_BLOOM_FILTER_ENABLED);
       bloomFilterNDVs = ColumnProperty.<Long>builder().withDefaultValue(null);
       bloomFilterFPPs = ColumnProperty.<Double>builder().withDefaultValue(DEFAULT_BLOOM_FILTER_FPP);
@@ -684,7 +712,7 @@ public class ParquetProperties {
       this.maxBloomFilterBytes = toCopy.maxBloomFilterBytes;
       this.byteStreamSplitEnabled = ColumnProperty.builder(toCopy.byteStreamSplitEnabled);
       this.alp = ColumnProperty.builder(toCopy.alp);
-      this.pforEnabled = ColumnProperty.builder(toCopy.pforEnabled);
+      this.pfor = ColumnProperty.builder(toCopy.pfor);
       this.extraMetaData = toCopy.extraMetaData;
       this.statistics = ColumnProperty.builder(toCopy.statistics);
       this.statisticsEnabled = toCopy.statisticsEnabled;
@@ -833,25 +861,67 @@ public class ParquetProperties {
     }
 
     /**
-     * Enable or disable PFOR encoding for INT32 and INT64 columns.
+     * Enable PFOR encoding for INT32 and INT64 columns, using the default configuration.
      *
-     * @param enable whether PFOR encoding should be enabled
      * @return this builder for method chaining.
      */
-    public Builder withPforEncoding(boolean enable) {
-      this.pforEnabled.withDefaultValue(enable);
+    public Builder withPfor() {
+      return withPfor(PforConfig.DEFAULT);
+    }
+
+    /**
+     * Enable PFOR encoding for INT32 and INT64 columns with the given configuration.
+     *
+     * @param config the PFOR configuration
+     * @return this builder for method chaining.
+     */
+    public Builder withPfor(PforConfig config) {
+      this.pfor.withDefaultValue(Objects.requireNonNull(config, "PFOR config cannot be null"));
       return this;
     }
 
     /**
-     * Enable or disable PFOR encoding for the specified column.
+     * Enable PFOR encoding for the specified column, using the default configuration.
      *
      * @param columnPath the path of the column (dot-string)
-     * @param enable     whether PFOR encoding should be enabled
      * @return this builder for method chaining.
      */
-    public Builder withPforEncoding(String columnPath, boolean enable) {
-      this.pforEnabled.withValue(columnPath, enable);
+    public Builder withPfor(String columnPath) {
+      return withPfor(columnPath, PforConfig.DEFAULT);
+    }
+
+    /**
+     * Enable PFOR encoding for the specified column with the given configuration.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param config     the PFOR configuration
+     * @return this builder for method chaining.
+     */
+    public Builder withPfor(String columnPath, PforConfig config) {
+      this.pfor.withValue(columnPath, Objects.requireNonNull(config, "PFOR config cannot be null"));
+      return this;
+    }
+
+    /**
+     * Disable PFOR encoding for the specified column, overriding any default set by
+     * {@link #withPfor()}.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @return this builder for method chaining.
+     */
+    public Builder withoutPfor(String columnPath) {
+      this.pfor.withValue(columnPath, null);
+      return this;
+    }
+
+    /**
+     * Disable PFOR encoding by default. Columns enabled individually by
+     * {@link #withPfor(String)} keep it.
+     *
+     * @return this builder for method chaining.
+     */
+    public Builder withoutPfor() {
+      this.pfor.withDefaultValue(null);
       return this;
     }
 

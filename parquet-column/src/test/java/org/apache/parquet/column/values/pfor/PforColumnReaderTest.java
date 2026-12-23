@@ -60,7 +60,7 @@ public class PforColumnReaderTest {
   private static final ParquetProperties PROPS = ParquetProperties.builder()
       .withWriterVersion(WriterVersion.PARQUET_2_0)
       .withDictionaryEncoding(false)
-      .withPforEncoding(true)
+      .withPfor()
       .build();
 
   // Rows 0 and 1 of every 5 are null.

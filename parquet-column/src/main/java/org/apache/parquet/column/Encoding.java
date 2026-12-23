@@ -181,6 +181,9 @@ public enum Encoding {
   PFOR {
     @Override
     public ValuesReader getValuesReader(ColumnDescriptor descriptor, ValuesType valuesType) {
+      if (valuesType != ValuesType.VALUES) {
+        throw new ParquetDecodingException("PFOR encoding is only supported for VALUES, not " + valuesType);
+      }
       switch (descriptor.getType()) {
         case INT32:
           return new PforValuesReaderForInt();

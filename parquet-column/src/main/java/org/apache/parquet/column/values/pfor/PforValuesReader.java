@@ -33,17 +33,17 @@ import org.apache.parquet.io.ParquetDecodingException;
  */
 abstract class PforValuesReader extends ValuesReader {
 
-  protected int vectorSize;
-  protected int totalCount;
-  protected int numVectors;
-  protected int currentIndex;
-  protected int currentVectorIndex;
-  protected int valueByteWidth;
-  protected int vectorInfoSize;
+  int vectorSize;
+  int totalCount;
+  int numVectors;
+  int currentIndex;
+  int currentVectorIndex;
+  int valueByteWidth;
+  int vectorInfoSize;
 
-  protected int[] vectorOffsets;
-  protected ByteBuffer vectorsData;
-  protected int offsetArraySize;
+  int[] vectorOffsets;
+  ByteBuffer vectorsData;
+  int offsetArraySize;
 
   // The value width of the reader's column type. A page must declare the same width.
   private final int columnValueByteWidth;
@@ -147,7 +147,7 @@ abstract class PforValuesReader extends ValuesReader {
     }
   }
 
-  protected int getVectorLength(int vectorIdx) {
+  int getVectorLength(int vectorIdx) {
     if (vectorIdx < numVectors - 1) {
       return vectorSize;
     }
@@ -155,11 +155,21 @@ abstract class PforValuesReader extends ValuesReader {
     return lastVectorLen == 0 ? vectorSize : lastVectorLen;
   }
 
+  // Returns the exclusive end offset of vectorIdx inside vectorsData, bounded by the next
+  // vector's offset so overlapping vectors are rejected.
+  int getVectorEndPosition(int vectorIdx) {
+    if (vectorIdx + 1 < numVectors) {
+      return vectorOffsets[vectorIdx + 1] - offsetArraySize;
+    }
+    return vectorsData.limit();
+  }
+
   // vectorsData starts after the offset array, so the offset is rebased. It comes off the wire, so
-  // it must leave room for the vector info.
-  protected int getVectorDataPosition(int vectorIdx) {
+  // it must leave room for the vector info within this vector's own slice.
+  int getVectorDataPosition(int vectorIdx) {
     int pos = vectorOffsets[vectorIdx] - offsetArraySize;
-    if (pos < 0 || pos + vectorInfoSize > vectorsData.limit()) {
+    int end = getVectorEndPosition(vectorIdx);
+    if (pos < 0 || end < pos || end - pos < vectorInfoSize) {
       throw new ParquetDecodingException("PFOR vector " + vectorIdx + " offset "
           + vectorOffsets[vectorIdx] + " is outside a page body of " + vectorsData.limit()
           + " bytes");
@@ -172,7 +182,7 @@ abstract class PforValuesReader extends ValuesReader {
    *
    * @param pos position of the width byte
    */
-  protected int readBitWidth(int pos, int vectorIdx) {
+  int readBitWidth(int pos, int vectorIdx) {
     int widthByte = vectorsData.get(pos) & 0xFF;
     if ((widthByte & RESERVED_BIT_WIDTH_BIT) != 0) {
       throw new ParquetDecodingException(
@@ -182,12 +192,13 @@ abstract class PforValuesReader extends ValuesReader {
   }
 
   /**
-   * Checks a vector's bit width, exception count and size against the bytes that remain. They come
-   * off the wire and size the writes into the fixed-size decode buffers.
+   * Checks a vector's bit width, exception count and size against the bytes belonging to this
+   * vector. They come off the wire and size the writes into the fixed-size decode buffers.
    *
+   * @param vectorIdx index of the vector being decoded
    * @param pos position of the packed values, that is, just past the vector info
    */
-  protected void checkVectorInfo(int pos, int bitWidth, int numExceptions, int vectorLen) {
+  void checkVectorInfo(int vectorIdx, int pos, int bitWidth, int numExceptions, int vectorLen) {
     int maxBitWidth = valueByteWidth * Byte.SIZE;
     if (bitWidth > maxBitWidth) {
       throw new ParquetDecodingException("PFOR bit width " + bitWidth + " exceeds " + maxBitWidth);
@@ -197,7 +208,7 @@ abstract class PforValuesReader extends ValuesReader {
           "PFOR vector has " + numExceptions + " exceptions but only " + vectorLen + " elements");
     }
     long needed = ((long) vectorLen * bitWidth + 7) / 8 + (long) numExceptions * (Short.BYTES + valueByteWidth);
-    long remaining = vectorsData.limit() - (long) pos;
+    long remaining = getVectorEndPosition(vectorIdx) - (long) pos;
     if (needed > remaining) {
       throw new ParquetDecodingException(
           "PFOR vector needs " + needed + " bytes but only " + remaining + " remain");
@@ -205,7 +216,7 @@ abstract class PforValuesReader extends ValuesReader {
   }
 
   /** Exception positions index the decode buffer, so one past the end is a bad write. */
-  protected static void checkExceptionPosition(int position, int vectorLen) {
+  static void checkExceptionPosition(int position, int vectorLen) {
     if (position >= vectorLen) {
       throw new ParquetDecodingException(
           "PFOR exception position " + position + " is outside a vector of " + vectorLen + " elements");
@@ -228,7 +239,7 @@ abstract class PforValuesReader extends ValuesReader {
     currentIndex += n;
   }
 
-  protected void ensureVectorDecoded() {
+  void ensureVectorDecoded() {
     int vectorIdx = currentIndex / vectorSize;
     if (vectorIdx != currentVectorIndex) {
       decodeVector(vectorIdx);
@@ -236,7 +247,7 @@ abstract class PforValuesReader extends ValuesReader {
     }
   }
 
-  protected abstract void allocateDecodedBuffer(int capacity);
+  abstract void allocateDecodedBuffer(int capacity);
 
-  protected abstract void decodeVector(int vectorIdx);
+  abstract void decodeVector(int vectorIdx);
 }

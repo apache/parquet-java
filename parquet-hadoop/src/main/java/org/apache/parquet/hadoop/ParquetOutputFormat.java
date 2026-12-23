@@ -298,7 +298,7 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
   }
 
   public static boolean getPforEnabled(Configuration configuration) {
-    return configuration.getBoolean(ENABLE_PFOR, ParquetProperties.DEFAULT_IS_PFOR_ENABLED);
+    return configuration.getBoolean(ENABLE_PFOR, false);
   }
 
   public static int getMinRowCountForPageSizeCheck(Configuration configuration) {
@@ -535,7 +535,6 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
         .withDictionaryPageSize(getDictionaryPageSize(conf))
         .withDictionaryEncoding(getEnableDictionary(conf))
         .withByteStreamSplitEncoding(getByteStreamSplitEnabled(conf))
-        .withPforEncoding(getPforEnabled(conf))
         .withWriterVersion(getWriterVersion(conf))
         .estimateRowCountForPageSizeCheck(getEstimatePageSizeCheck(conf))
         .withMinRowCountForPageSizeCheck(getMinRowCountForPageSizeCheck(conf))
@@ -557,13 +556,19 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
           conf.getLong(CONTENT_DEFINED_CHUNKING_MAX_SIZE, defaults.getMaxChunkSize()),
           conf.getInt(CONTENT_DEFINED_CHUNKING_NORM_LEVEL, defaults.getNormLevel())));
     }
+    if (getPforEnabled(conf)) {
+      propsBuilder.withPfor();
+    }
     new ColumnConfigParser()
         .withColumnConfig(
             ENABLE_DICTIONARY, key -> conf.getBoolean(key, false), propsBuilder::withDictionaryEncoding)
-        .withColumnConfig(
-            ENABLE_PFOR,
-            key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_ENABLED),
-            propsBuilder::withPforEncoding)
+        .withColumnConfig(ENABLE_PFOR, key -> conf.getBoolean(key, false), (col, enabled) -> {
+          if (enabled) {
+            propsBuilder.withPfor(col);
+          } else {
+            propsBuilder.withoutPfor(col);
+          }
+        })
         .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(

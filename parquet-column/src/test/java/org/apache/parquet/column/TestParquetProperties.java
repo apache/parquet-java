@@ -220,8 +220,7 @@ public class TestParquetProperties {
 
   @Test
   public void pfor_onNonIntegerColumn_fails() {
-    ParquetProperties props =
-        ParquetProperties.builder().withPforEncoding("col_c", true).build();
+    ParquetProperties props = ParquetProperties.builder().withPfor("col_c").build();
 
     assertThatThrownBy(() -> createWriteStore(props))
         .isInstanceOf(IllegalArgumentException.class)
@@ -231,8 +230,7 @@ public class TestParquetProperties {
 
   @Test
   public void pfor_byDefault_skipsNonIntegerColumns() {
-    ParquetProperties props =
-        ParquetProperties.builder().withPforEncoding(true).build();
+    ParquetProperties props = ParquetProperties.builder().withPfor().build();
 
     assertThat(props.isPforEnabled(colB)).isTrue();
     assertThat(props.isPforEnabled(colC)).isFalse();
@@ -243,7 +241,7 @@ public class TestParquetProperties {
   @Test
   public void pfor_withByteStreamSplitOnTheSameColumn_fails() {
     ParquetProperties props = ParquetProperties.builder()
-        .withPforEncoding(true)
+        .withPfor()
         .withExtendedByteStreamSplitEncoding(true)
         .build();
 
@@ -256,7 +254,7 @@ public class TestParquetProperties {
   @Test
   public void pfor_withByteStreamSplitOnDifferentColumns_isAllowed() {
     ParquetProperties props = ParquetProperties.builder()
-        .withPforEncoding("col_b", true)
+        .withPfor("col_b")
         .withByteStreamSplitEncoding("col_c", true)
         .build();
 

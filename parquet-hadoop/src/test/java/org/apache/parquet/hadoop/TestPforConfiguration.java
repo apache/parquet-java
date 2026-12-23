@@ -58,7 +58,7 @@ public class TestPforConfiguration {
   public void testDefault() throws Exception {
     Configuration conf = new Configuration();
     // PFOR is off unless a job asks for it
-    assertThat(ParquetOutputFormat.getPforEnabled(conf)).isEqualTo(ParquetProperties.DEFAULT_IS_PFOR_ENABLED);
+    assertThat(ParquetOutputFormat.getPforEnabled(conf)).isFalse();
   }
 
   @Test
@@ -86,9 +86,11 @@ public class TestPforConfiguration {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
 
-    ParquetProperties props = ParquetProperties.builder()
-        .withPforEncoding(ParquetOutputFormat.getPforEnabled(conf))
-        .build();
+    ParquetProperties.Builder builder = ParquetProperties.builder();
+    if (ParquetOutputFormat.getPforEnabled(conf)) {
+      builder.withPfor();
+    }
+    ParquetProperties props = builder.build();
 
     assertThat(props.isPforEnabled(intColumn())).isTrue();
     // PFOR encodes INT32 and INT64 only, whatever the configuration says
