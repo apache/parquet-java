@@ -999,9 +999,12 @@ public class ParquetRewriter implements Closeable {
     ColumnWriteStore cStore = props.newColumnWriteStore(newSchema, cPageStore);
     ColumnWriter cWriter = cStore.getColumnWriter(descriptor);
 
-    for (int i = 0; i < totalChunkValues; i++) {
+    for (long i = 0; i < totalChunkValues; i++) {
       int rlvl = cReader.getCurrentRepetitionLevel();
       int dlvl = cReader.getCurrentDefinitionLevel();
+      if (i > 0 && rlvl == 0) {
+        cStore.endRecord();
+      }
       if (dlvl == dMax) {
         // since we checked ether optional or repeated, dlvl should be > 0
         if (dlvl == 0) {
@@ -1016,6 +1019,9 @@ public class ParquetRewriter implements Closeable {
       } else {
         cWriter.writeNull(rlvl, dlvl);
       }
+      cReader.consume();
+    }
+    if (totalChunkValues > 0) {
       cStore.endRecord();
     }
 
