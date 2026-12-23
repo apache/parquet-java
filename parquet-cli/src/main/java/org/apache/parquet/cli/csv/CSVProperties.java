@@ -69,7 +69,7 @@ public class CSVProperties {
 
     private static String unescapeJava(String str) {
       // StringEscapeUtils removes the single escape character
-      if (str == "\\") {
+      if ("\\".equals(str)) {
         return str;
       }
       return StringEscapeUtils.unescapeJava(str);
