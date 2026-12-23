@@ -48,6 +48,10 @@ Arguments:
 
 Options:
   --rc <num>            Override RC number (default: auto-detect)
+  --base-release <version>
+                        Earlier release the GitHub release notes are generated
+                        against, e.g. 1.18.0 (default: previous minor X.(Y-1).0
+                        for X.Y.0, previous patch for X.Y.Z)
   --skip-branch-creation  Do not create the release branch
   --help                Show this help
 
@@ -71,6 +75,7 @@ EOF
 # ---------------------------------------------------------------------------
 version=""
 rc_override=""
+base_release_override=""
 skip_branch=false
 
 while [[ $# -gt 0 ]]; do
@@ -85,6 +90,14 @@ while [[ $# -gt 0 ]]; do
         print_error "--rc value must be a non-negative integer, got: '${rc_override}'"
         exit 1
       fi
+      shift 2
+      ;;
+    --base-release)
+      if [[ -z "${2:-}" ]]; then
+        print_error "--base-release requires a value"
+        usage 1
+      fi
+      base_release_override="$2"
       shift 2
       ;;
     --skip-branch-creation)
@@ -140,6 +153,11 @@ fi
 step_summary "| Parameter | Value |"
 step_summary "| --- | --- |"
 step_summary "| Version | \`${version}\` |"
+
+if ! resolve_base_release "${version}" "${base_release_override}"; then
+  exit 1
+fi
+step_summary "| Base release | \`${base_release}\` |"
 
 # Check prerequisites
 if ! command -v gpg &>/dev/null; then
@@ -377,6 +395,7 @@ if [[ -n "${GITHUB_TOKEN:-}" ]]; then
     --title "Apache Parquet ${version} RC${rc_number}" \
     --prerelease \
     --generate-notes \
+    --notes-start-tag "${base_release_tag}" \
     --target "${tag_commit}"
   step_summary "Created GitHub pre-release for \`${rc_tag}\`"
 else

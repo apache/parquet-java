@@ -35,7 +35,7 @@ source "${LIBS_DIR}/_svn.sh"
 # ---------------------------------------------------------------------------
 function usage {
   cat <<EOF
-Usage: $0 <version> <staging-repo-id> [--rc <num>] [--allow-description-mismatch]
+Usage: $0 <version> <staging-repo-id> [--rc <num>] [--base-release <version>] [--allow-description-mismatch]
 
 Publish a release after the vote passes.
 
@@ -45,6 +45,10 @@ Arguments:
 
 Options:
   --rc <num>            RC number that passed the vote (default: auto-detect latest)
+  --base-release <version>
+                        Earlier release the GitHub release notes are generated
+                        against, e.g. 1.18.0 (default: previous minor X.(Y-1).0
+                        for X.Y.0, previous patch for X.Y.Z)
   --allow-description-mismatch
                         Bypass the staging-repo description check (for recovery scenarios)
   --help                Show this help
@@ -76,6 +80,7 @@ EOF
 version=""
 staging_repo_id=""
 rc_num=""
+base_release_override=""
 allow_description_mismatch=0
 positional=()
 
@@ -87,6 +92,14 @@ while [[ $# -gt 0 ]]; do
         usage 1
       fi
       rc_num="$2"
+      shift 2
+      ;;
+    --base-release)
+      if [[ -z "${2:-}" ]]; then
+        print_error "--base-release requires a value"
+        usage 1
+      fi
+      base_release_override="$2"
       shift 2
       ;;
     --allow-description-mismatch)
@@ -138,6 +151,10 @@ if ! validate_and_extract_version "${version}"; then
 fi
 
 next_dev_version="${major}.${minor}.$(( patch + 1 ))"
+
+if ! resolve_base_release "${version}" "${base_release_override}"; then
+  exit 1
+fi
 
 if ! [[ "${staging_repo_id}" =~ ^[a-zA-Z][a-zA-Z0-9._-]*$ ]]; then
   print_error "Invalid staging repository ID: '${staging_repo_id}'. Expected alphanumeric with dots/hyphens (e.g., orgapacheparquet-1234)."
@@ -205,6 +222,7 @@ step_summary "| --- | --- |"
 step_summary "| Version | \`${version}\` |"
 step_summary "| RC tag | \`${rc_tag}\` |"
 step_summary "| Final tag | \`${final_tag}\` |"
+step_summary "| Base release | \`${base_release}\` |"
 step_summary "| Staging repo | \`${staging_repo_id}\` |"
 step_summary "| Next dev version | \`${next_dev_version}-SNAPSHOT\` |"
 step_summary "| Commit | \`${rc_commit}\` |"
@@ -265,6 +283,7 @@ if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   exec_process gh release create "${final_tag}" \
     --title "Apache Parquet ${version}" \
     --generate-notes \
+    --notes-start-tag "${base_release_tag}" \
     --latest \
     --target "${rc_commit}"
 
