@@ -56,44 +56,44 @@ public class DefaultValuesWriterFactory implements ValuesWriterFactory {
         throw new IllegalArgumentException("no dictionary encoding for BOOLEAN");
       case BINARY:
         return new DictionaryValuesWriter.PlainBinaryDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             dataPageEncoding,
             dictPageEncoding,
             properties.getAllocator());
       case INT32:
         return new DictionaryValuesWriter.PlainIntegerDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             dataPageEncoding,
             dictPageEncoding,
             properties.getAllocator());
       case INT64:
         return new DictionaryValuesWriter.PlainLongDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             dataPageEncoding,
             dictPageEncoding,
             properties.getAllocator());
       case INT96:
         return new DictionaryValuesWriter.PlainFixedLenArrayDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             12,
             dataPageEncoding,
             dictPageEncoding,
             properties.getAllocator());
       case DOUBLE:
         return new DictionaryValuesWriter.PlainDoubleDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             dataPageEncoding,
             dictPageEncoding,
             properties.getAllocator());
       case FLOAT:
         return new DictionaryValuesWriter.PlainFloatDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             dataPageEncoding,
             dictPageEncoding,
             properties.getAllocator());
       case FIXED_LEN_BYTE_ARRAY:
         return new DictionaryValuesWriter.PlainFixedLenArrayDictionaryValuesWriter(
-            properties.getDictionaryPageSizeThreshold(),
+            properties.getDictionaryPageSizeThreshold(path),
             path.getTypeLength(),
             dataPageEncoding,
             dictPageEncoding,

@@ -720,6 +720,19 @@ public class ParquetWriter<T> implements Closeable {
     }
 
     /**
+     * Set the Parquet format dictionary page size of the specified column used by the constructed
+     * writer.
+     *
+     * @param columnPath         the path of the column (dot-string)
+     * @param dictionaryPageSize an integer size in bytes
+     * @return this builder for method chaining.
+     */
+    public SELF withDictionaryPageSize(String columnPath, int dictionaryPageSize) {
+      encodingPropsBuilder.withDictionaryPageSize(columnPath, dictionaryPageSize);
+      return self();
+    }
+
+    /**
      * Set the maximum amount of padding, in bytes, that will be used to align
      * row groups with blocks in the underlying filesystem. If the underlying
      * filesystem is not a block filesystem like HDFS, this has no effect.
