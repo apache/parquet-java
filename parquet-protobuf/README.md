@@ -22,6 +22,16 @@ parquet-protobuf
 
 Protocol Buffer support for Parquet columnar format.
 
+## Unwrapping wrapper messages
+
+Set `parquet.proto.unwrapProtoWrappers=true` to write supported protobuf message fields as
+Parquet primitives. For example, `google.protobuf.BoolValue` becomes a `BOOLEAN` column,
+and `google.protobuf.Timestamp` becomes an `INT64` column with a UTC-adjusted `TIMESTAMP` annotation.
+
+For unwrapped `Timestamp` fields, set `parquet.proto.timestampUnit` to `NANOS` (the default),
+`MICROS`, or `MILLIS`. The writer rounds each timestamp down to the configured unit. This setting
+only affects `google.protobuf.Timestamp` (unwrapped `google.type.TimeOfDay` remains `TIME(NANOS)`).
+
 ## Message fields stored as proto bytes
 
 Two kinds of message fields cannot be mapped to a Parquet group, so `ProtoSchemaConverter`
