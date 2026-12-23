@@ -107,8 +107,7 @@ public class TestPforFileRoundTrip {
     }
 
     boolean fastLanes = deltaMode == PforConfig.DeltaMode.FASTLANES;
-    Path file = temp.resolve(
-        "pfor_" + version.name().toLowerCase() + (fastLanes ? "_fastlanes" : "") + ".parquet");
+    Path file = temp.resolve("pfor_" + version.name().toLowerCase() + (fastLanes ? "_fastlanes" : "") + ".parquet");
     try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
         .withType(SCHEMA)
         .withCompressionCodec(CompressionCodecName.UNCOMPRESSED)
@@ -159,9 +158,7 @@ public class TestPforFileRoundTrip {
       byte[] data = page instanceof DataPageV2
           ? ((DataPageV2) page).getData().toByteArray()
           : ((DataPageV1) page).getBytes().toByteArray();
-      assertThat((int) data[0])
-          .as("packing mode at " + version)
-          .isEqualTo(fastLanes ? 1 : 0);
+      assertThat((int) data[0]).as("packing mode at " + version).isEqualTo(fastLanes ? 1 : 0);
     }
 
     assertThat(rows).hasSize(ROWS);

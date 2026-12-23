@@ -18,7 +18,7 @@
  */
 package org.apache.parquet.column.values.pfor;
 
-import org.apache.parquet.column.values.fastlanes.FastLanes;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanes;
 
 /**
  * Packing mode 1. A delta vector of one full block of INT32 values stores its differences in

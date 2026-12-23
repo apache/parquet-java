@@ -313,7 +313,11 @@ public class TestParquetProperties {
     PforConfig sequential = new PforConfig(PforConfig.DeltaMode.SEQUENTIAL);
     assertThat(ParquetProperties.builder().withPfor(fastLanes).build().getPforConfig(colB))
         .isEqualTo(fastLanes);
-    assertThat(ParquetProperties.builder().withPfor().withPfor("col_b", fastLanes).build().getPforConfig(colB))
+    assertThat(ParquetProperties.builder()
+            .withPfor()
+            .withPfor("col_b", fastLanes)
+            .build()
+            .getPforConfig(colB))
         .isEqualTo(fastLanes);
     assertThat(ParquetProperties.builder()
             .withPfor(fastLanes)
@@ -321,7 +325,8 @@ public class TestParquetProperties {
             .build()
             .getPforConfig(colB))
         .isEqualTo(sequential);
-    assertThat(ParquetProperties.copy(ParquetProperties.builder().withPfor(fastLanes).build())
+    assertThat(ParquetProperties.copy(
+                ParquetProperties.builder().withPfor(fastLanes).build())
             .build()
             .getPforConfig(colB))
         .isEqualTo(fastLanes);

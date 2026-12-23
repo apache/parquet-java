@@ -32,8 +32,8 @@ import org.apache.parquet.column.values.ValuesWriter;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
 import org.apache.parquet.column.values.bitpacking.Packer;
-import org.apache.parquet.column.values.fastlanes.FastLanes;
-import org.apache.parquet.column.values.fastlanes.FastLanesKernels;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanes;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanesKernels;
 
 /**
  * Writes PFOR pages for INT32 and INT64 columns.
@@ -237,8 +237,8 @@ public abstract class PforValuesWriter extends ValuesWriter {
       this.deltaScratch = new int[vectorSize];
       this.exceptionPositions = new short[vectorSize];
       this.exceptionValues = new int[vectorSize];
-      boolean fastLanesPage =
-          config.getDeltaMode() == PforConfig.DeltaMode.FASTLANES && PforFastLanes.pageCanUseFastLanes(vectorSize);
+      boolean fastLanesPage = config.getDeltaMode() == PforConfig.DeltaMode.FASTLANES
+          && PforFastLanes.pageCanUseFastLanes(vectorSize);
       this.packingMode = fastLanesPage ? PFOR_PACKING_MODE_FASTLANES_DELTA : PFOR_PACKING_MODE_FOR_BIT_PACK;
       this.fastLanesGrid = fastLanesPage ? new int[FastLanes.BLOCK_SIZE] : null;
       this.laneBases = fastLanesPage ? new int[FastLanes.LANES] : null;

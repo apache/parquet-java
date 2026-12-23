@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.parquet.column.values.fastlanes;
+package org.apache.parquet.internal.column.values.fastlanes;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

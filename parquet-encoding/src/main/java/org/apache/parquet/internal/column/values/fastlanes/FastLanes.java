@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.parquet.column.values.fastlanes;
+package org.apache.parquet.internal.column.values.fastlanes;
 
 /**
  * FastLanes' FL_ORDER permutation (Afroozeh and Boncz, VLDB 2023) for one block, at 32-bit lanes.
@@ -62,8 +62,15 @@ public final class FastLanes {
   /**
    * The run start of {@code lane}: the lane holds file indexes {@code runStart(lane)} to
    * {@code runStart(lane) + 31}.
+   *
+   * @param lane lane index in {@code [0, LANES)}
+   * @return starting file index for {@code lane}
+   * @throws IllegalArgumentException if {@code lane} is outside {@code [0, LANES)}
    */
   public static int runStart(int lane) {
+    if (lane < 0 || lane >= LANES) {
+      throw new IllegalArgumentException("FastLanes lane out of range [0, " + LANES + "): " + lane);
+    }
     return (lane % 16) * 64 + FL_ORDER[lane / 16] * 8;
   }
 

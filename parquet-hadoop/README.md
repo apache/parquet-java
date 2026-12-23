@@ -131,9 +131,11 @@ conf.setBoolean("parquet.enable.pfor#column.path", false);
 ---
 
 **Property:** `parquet.pfor.delta.mode`  
-**Description:** Delta mode for PFOR-encoded columns: `disabled` (raw values only) or `sequential` (choose per vector
-between raw values and sequential differences). It has an effect only on columns that PFOR encodes, and it can be set
-per column like `parquet.enable.pfor`.  
+**Description:** Delta mode for PFOR-encoded columns: `disabled` (raw values only), `sequential` (choose per vector
+between raw values and sequential differences, packing mode 0), or `fastlanes` (choose per vector between raw values
+and FastLanes `FL_ORDER` differences for 1024-value INT32 vectors, packing mode 1; adds 31 32-bit lane bases per
+FL_ORDER vector and declares packing mode 1 on INT32 pages, while partial vectors and INT64 columns stay sequential).
+It has an effect only on columns that PFOR encodes, and it can be set per column like `parquet.enable.pfor`.  
 **Default value:** `sequential`  
 **Example:**
 ```java
@@ -141,25 +143,8 @@ per column like `parquet.enable.pfor`.
 conf.setBoolean("parquet.enable.pfor", true);
 // Keep 'column.path' to packed values, without the delta mode
 conf.set("parquet.pfor.delta.mode#column.path", "disabled");
-```
-
----
-
-**Property:** `parquet.enable.pfor.fastlanes.delta`  
-**Description:** Whether PFOR stores each delta vector of 1024 INT32 values in FastLanes' FL_ORDER,
-which splits the vector's running sum into 32 lane sums that a reader can compute independently. Each such vector
-stores 31 32-bit lane bases after its start value, 124 bytes per 1024 values or about 1 bit per value, which is a
-large share of a page whose differences pack to a few bits. Non-delta vectors, partial vectors and INT64 columns stay
-sequential, and the option has no effect with the delta mode off. With the delta mode on, every INT32 page declares
-packing mode 1, including a page that holds no FL_ORDER vector, and a reader that predates packing mode 1 rejects it.
-It can be set per column like `parquet.enable.pfor`.  
-**Default value:** `false`  
-**Example:**
-```java
-// Enable PFOR for all INT32 and INT64 columns
-conf.setBoolean("parquet.enable.pfor", true);
-// Store the delta vectors of 'column.path' in FL_ORDER
-conf.setBoolean("parquet.enable.pfor.fastlanes.delta#column.path", true);
+// Store the delta vectors of 'fast.col' in FL_ORDER
+conf.set("parquet.pfor.delta.mode#fast.col", "fastlanes");
 ```
 
 ---

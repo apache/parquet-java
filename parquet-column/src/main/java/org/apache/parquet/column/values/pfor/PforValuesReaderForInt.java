@@ -25,8 +25,8 @@ import java.util.Arrays;
 import org.apache.parquet.bytes.BytesUtils;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.Packer;
-import org.apache.parquet.column.values.fastlanes.FastLanes;
-import org.apache.parquet.column.values.fastlanes.FastLanesKernels;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanes;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanesKernels;
 import org.apache.parquet.io.ParquetDecodingException;
 
 /**

@@ -88,7 +88,8 @@ public class PforMalformedPageTest {
     pages.add(new Page("int exceptions", writeInts(outliers, PforConfig.DeltaMode.DISABLED, false), n, false));
     pages.add(new Page("int delta", writeInts(sorted, PforConfig.DeltaMode.SEQUENTIAL, true), n, false));
     pages.add(new Page("int FL_ORDER", writeInts(sorted, PforConfig.DeltaMode.FASTLANES, true), n, false));
-    pages.add(new Page("int FL_ORDER exceptions", writeInts(outliers, PforConfig.DeltaMode.FASTLANES, true), n, false));
+    pages.add(new Page(
+        "int FL_ORDER exceptions", writeInts(outliers, PforConfig.DeltaMode.FASTLANES, true), n, false));
     pages.add(new Page("int small vectors", PforTestPages.intPage(64, sorted), n, false));
     pages.add(new Page("long sequential", PforTestPages.longPage(1024, false, longOutliers), n, true));
     pages.add(new Page("long delta", PforTestPages.longPage(1024, true, longSorted), n, true));

@@ -41,7 +41,7 @@ public class FastLanesKernelsGenerator {
   private static final int ROWS_PER_LOOP = 4;
 
   public static void main(String[] args) throws IOException {
-    File file = new File(args[0] + "/org/apache/parquet/column/values/fastlanes/FastLanesKernels.java")
+    File file = new File(args[0] + "/org/apache/parquet/internal/column/values/fastlanes/FastLanesKernels.java")
         .getAbsoluteFile();
     if (!file.getParentFile().exists()) {
       file.getParentFile().mkdirs();
@@ -53,7 +53,7 @@ public class FastLanesKernelsGenerator {
 
   static String generate() {
     StringBuilder s = new StringBuilder();
-    s.append("package org.apache.parquet.column.values.fastlanes;\n\n");
+    s.append("package org.apache.parquet.internal.column.values.fastlanes;\n\n");
     s.append("import java.util.Arrays;\n\n");
     s.append("/**\n");
     javadoc(

@@ -31,8 +31,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import org.apache.parquet.bytes.HeapByteBufferAllocator;
-import org.apache.parquet.column.values.fastlanes.FastLanes;
-import org.apache.parquet.column.values.fastlanes.FastLanesKernels;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanes;
+import org.apache.parquet.internal.column.values.fastlanes.FastLanesKernels;
 import org.apache.parquet.io.ParquetDecodingException;
 import org.junit.jupiter.api.Test;
 
@@ -84,8 +84,11 @@ public class PforFastLanesDeltaTest {
 
   private static byte[] page(int[] values, boolean deltaEnabled, boolean fastLanesDeltaEnabled, boolean forceDelta)
       throws Exception {
+    PforConfig.DeltaMode mode = !deltaEnabled
+        ? PforConfig.DeltaMode.DISABLED
+        : (fastLanesDeltaEnabled ? PforConfig.DeltaMode.FASTLANES : PforConfig.DeltaMode.SEQUENTIAL);
     PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        1 << 16, 1 << 20, new HeapByteBufferAllocator(), 1024, deltaEnabled, fastLanesDeltaEnabled);
+        1 << 16, 1 << 20, new HeapByteBufferAllocator(), 1024, new PforConfig(mode));
     writer.setForceDelta(forceDelta);
     return intPage(writer, values);
   }
@@ -240,7 +243,7 @@ public class PforFastLanesDeltaTest {
   @Test
   public void otherVectorSizesStaySequential() throws Exception {
     PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        1 << 16, 1 << 20, new HeapByteBufferAllocator(), 256, true, true);
+        1 << 16, 1 << 20, new HeapByteBufferAllocator(), 256, new PforConfig(PforConfig.DeltaMode.FASTLANES));
     writer.setForceDelta(true);
     byte[] page = intPage(writer, columns().get("sorted"));
     assertThat((int) page[0]).isEqualTo(PforConstants.PFOR_PACKING_MODE_FOR_BIT_PACK);
@@ -305,10 +308,10 @@ public class PforFastLanesDeltaTest {
   // The scratch for FL_ORDER vectors is allocated in packing mode 1 only.
   @Test
   public void onlyTheFastLanesModeAllocatesItsScratch() {
-    PforValuesWriter.IntPforValuesWriter sequential =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1024, new HeapByteBufferAllocator(), 1024, true, false);
-    PforValuesWriter.IntPforValuesWriter fastLanes =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1024, new HeapByteBufferAllocator(), 1024, true, true);
+    PforValuesWriter.IntPforValuesWriter sequential = new PforValuesWriter.IntPforValuesWriter(
+        1024, 1024, new HeapByteBufferAllocator(), 1024, new PforConfig(PforConfig.DeltaMode.SEQUENTIAL));
+    PforValuesWriter.IntPforValuesWriter fastLanes = new PforValuesWriter.IntPforValuesWriter(
+        1024, 1024, new HeapByteBufferAllocator(), 1024, new PforConfig(PforConfig.DeltaMode.FASTLANES));
     long scratch = (long) (2 * FastLanes.BLOCK_SIZE + FastLanes.LANES) * Integer.BYTES;
     assertThat(fastLanes.getAllocatedSize()).isEqualTo(sequential.getAllocatedSize() + scratch);
     sequential.close();

@@ -192,7 +192,7 @@ public class TestPforConfiguration {
     }
   }
 
-  // With the FastLanes delta key enabled for one column only, that column's pages declare packing
+  // With the FastLanes delta mode enabled for one column only, that column's pages declare packing
   // mode 1 while the other column stays on packing mode 0.
   @ParameterizedTest
   @EnumSource(WriterVersion.class)
@@ -200,7 +200,7 @@ public class TestPforConfiguration {
     MessageType schema = MessageTypeParser.parseMessageType("message m { required int32 a; required int32 b; }");
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_FASTLANES_DELTA + "#a", true);
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE + "#a", "fastlanes");
     conf.setBoolean(ParquetOutputFormat.ENABLE_DICTIONARY, false);
     conf.set(ParquetOutputFormat.WRITER_VERSION, version.name());
     GroupWriteSupport.setSchema(schema, conf);
@@ -225,9 +225,7 @@ public class TestPforConfiguration {
             ? ((DataPageV2) page).getData().toByteArray()
             : ((DataPageV1) page).getBytes().toByteArray();
         int packingMode = data[0] & 0xFF;
-        int expectedMode = column.getPath()[0].equals("a")
-            ? PforConstants.PFOR_PACKING_MODE_FASTLANES_DELTA
-            : PforConstants.PFOR_PACKING_MODE_FOR_BIT_PACK;
+        int expectedMode = column.getPath()[0].equals("a") ? 1 : 0;
         assertThat(packingMode).as("packing mode in " + column).isEqualTo(expectedMode);
       }
     }
