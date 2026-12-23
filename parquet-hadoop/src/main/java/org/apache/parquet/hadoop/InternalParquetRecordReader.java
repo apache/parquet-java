@@ -151,11 +151,7 @@ class InternalParquetRecordReader<T> {
       long timeSpentReading = System.currentTimeMillis() - t0;
       totalTimeSpentReadingBytes += timeSpentReading;
       BenchmarkCounter.incrementTime(timeSpentReading);
-      if (LOG.isDebugEnabled())
-        LOG.debug(
-            "block read in memory in {} ms. row count = {}",
-            timeSpentReading,
-            currentRowGroup.getRowCount());
+      LOG.debug("block read in memory in {} ms. row count = {}", timeSpentReading, currentRowGroup.getRowCount());
       LOG.debug("initializing Record assembly with requested schema {}", requestedSchema);
       MessageColumnIO columnIO = columnIOFactory.getColumnIO(requestedSchema, fileSchema, strictTypeChecking);
       recordReader = columnIO.getRecordReader(
