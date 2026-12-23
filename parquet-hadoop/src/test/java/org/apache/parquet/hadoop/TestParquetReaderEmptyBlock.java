@@ -27,6 +27,7 @@ import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.ParquetReadOptions;
@@ -47,7 +48,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestParquetReaderEmptyBlock {
-  private static final int SKIPPED_GROUPS = 50_000;
+  private static final int SKIPPED_GROUPS = 2_000;
+  private static final long READER_STACK_SIZE = 128 * 1024;
 
   @TempDir
   private java.nio.file.Path tempDir;
@@ -200,20 +202,22 @@ public class TestParquetReaderEmptyBlock {
     blocks.add(source.get(3));
     blocks.addAll(Collections.nCopies(SKIPPED_GROUPS, source.get(1)));
     ParquetMetadata repeatedFooter = new ParquetMetadata(footer.getFileMetaData(), blocks);
-    try (ParquetFileReader reader =
-        new ParquetFileReader(inputFile, repeatedFooter, options, inputFile.newStream())) {
-      assertThat(reader.getRowGroups()).hasSize(3 * SKIPPED_GROUPS + 2);
-      PageReadStore first = filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup();
-      assertThat(first).isNotNull();
-      assertThat(first.getRowCount()).isEqualTo(1);
-      assertThat(reader.getCurrentRowGroupIndex()).isEqualTo(SKIPPED_GROUPS);
-      PageReadStore last = filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup();
-      assertThat(last).isNotNull();
-      assertThat(last.getRowCount()).isEqualTo(4);
-      assertThat(reader.getCurrentRowGroupIndex()).isEqualTo(2 * SKIPPED_GROUPS + 1);
-      assertThat(filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup())
-          .isNull();
-    }
+    runWithSmallStack(() -> {
+      try (ParquetFileReader reader =
+          new ParquetFileReader(inputFile, repeatedFooter, options, inputFile.newStream())) {
+        assertThat(reader.getRowGroups()).hasSize(3 * SKIPPED_GROUPS + 2);
+        PageReadStore first = filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup();
+        assertThat(first).isNotNull();
+        assertThat(first.getRowCount()).isEqualTo(1);
+        assertThat(reader.getCurrentRowGroupIndex()).isEqualTo(SKIPPED_GROUPS);
+        PageReadStore last = filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup();
+        assertThat(last).isNotNull();
+        assertThat(last.getRowCount()).isEqualTo(4);
+        assertThat(reader.getCurrentRowGroupIndex()).isEqualTo(2 * SKIPPED_GROUPS + 1);
+        assertThat(filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup())
+            .isNull();
+      }
+    });
   }
 
   @ParameterizedTest
@@ -228,12 +232,14 @@ public class TestParquetReaderEmptyBlock {
     ParquetMetadata repeatedFooter = new ParquetMetadata(
         footer.getFileMetaData(),
         Collections.nCopies(SKIPPED_GROUPS, footer.getBlocks().get(0)));
-    try (ParquetFileReader reader =
-        new ParquetFileReader(inputFile, repeatedFooter, options, inputFile.newStream())) {
-      assertThat(reader.getRowGroups()).hasSize(SKIPPED_GROUPS);
-      assertThat(filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup())
-          .isNull();
-    }
+    runWithSmallStack(() -> {
+      try (ParquetFileReader reader =
+          new ParquetFileReader(inputFile, repeatedFooter, options, inputFile.newStream())) {
+        assertThat(reader.getRowGroups()).hasSize(SKIPPED_GROUPS);
+        assertThat(filtered ? reader.readNextFilteredRowGroup() : reader.readNextRowGroup())
+            .isNull();
+      }
+    });
   }
 
   @Test
@@ -265,14 +271,53 @@ public class TestParquetReaderEmptyBlock {
     blocks.add(footer.getBlocks().get(1));
     blocks.addAll(Collections.nCopies(SKIPPED_GROUPS, footer.getBlocks().get(0)));
     ParquetMetadata repeatedFooter = new ParquetMetadata(footer.getFileMetaData(), blocks);
-    try (ParquetFileReader reader =
-        new ParquetFileReader(inputFile, repeatedFooter, options, inputFile.newStream())) {
-      assertThat(reader.getRowGroups()).hasSize(2 * SKIPPED_GROUPS + 1);
-      PageReadStore pages = reader.readNextFilteredRowGroup();
-      assertThat(pages).isNotNull();
-      assertThat(pages.getRowCount()).isEqualTo(1);
-      assertThat(reader.getCurrentRowGroupIndex()).isEqualTo(SKIPPED_GROUPS);
-      assertThat(reader.readNextFilteredRowGroup()).isNull();
+    runWithSmallStack(() -> {
+      try (ParquetFileReader reader =
+          new ParquetFileReader(inputFile, repeatedFooter, options, inputFile.newStream())) {
+        assertThat(reader.getRowGroups()).hasSize(2 * SKIPPED_GROUPS + 1);
+        PageReadStore pages = reader.readNextFilteredRowGroup();
+        assertThat(pages).isNotNull();
+        assertThat(pages.getRowCount()).isEqualTo(1);
+        assertThat(reader.getCurrentRowGroupIndex()).isEqualTo(SKIPPED_GROUPS);
+        assertThat(reader.readNextFilteredRowGroup()).isNull();
+      }
+    });
+  }
+
+  @FunctionalInterface
+  private interface ThrowingRunnable {
+    void run() throws IOException;
+  }
+
+  private static void runWithSmallStack(ThrowingRunnable action) throws IOException {
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread thread = new Thread(
+        null,
+        () -> {
+          try {
+            action.run();
+          } catch (Throwable t) {
+            failure.set(t);
+          }
+        },
+        "reader",
+        READER_STACK_SIZE);
+    thread.start();
+    try {
+      thread.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("Interrupted waiting for reader thread", e);
+    }
+    Throwable thrown = failure.get();
+    if (thrown instanceof IOException) {
+      throw (IOException) thrown;
+    } else if (thrown instanceof RuntimeException) {
+      throw (RuntimeException) thrown;
+    } else if (thrown instanceof Error) {
+      throw (Error) thrown;
+    } else if (thrown != null) {
+      throw new AssertionError(thrown);
     }
   }
 
