@@ -19,6 +19,7 @@
 package org.apache.parquet.hadoop;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import org.apache.hadoop.conf.Configuration;
@@ -31,7 +32,7 @@ import org.apache.parquet.column.page.DataPage;
 import org.apache.parquet.column.page.DataPageV1;
 import org.apache.parquet.column.page.DataPageV2;
 import org.apache.parquet.column.page.PageReadStore;
-import org.apache.parquet.column.values.pfor.PforConstants;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroup;
 import org.apache.parquet.hadoop.example.GroupWriteSupport;
@@ -46,6 +47,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestPforConfiguration {
+
+  private static final int PFOR_HEADER_SIZE = 7;
+  private static final int DELTA_FLAG = 0x80;
 
   private static final MessageType SCHEMA =
       MessageTypeParser.parseMessageType("message m { required int32 i; required double d; }");
@@ -64,62 +68,48 @@ public class TestPforConfiguration {
   @Test
   public void testDefault() throws Exception {
     Configuration conf = new Configuration();
-    // PFOR is off unless a job asks for it, and the delta mode is on wherever PFOR is
+    // PFOR is off unless a job asks for it, and the delta mode defaults to SEQUENTIAL wherever PFOR is on
     assertThat(ParquetOutputFormat.getPforEnabled(conf)).isFalse();
-    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isTrue();
+    assertThat(ParquetOutputFormat.getPforDeltaMode(conf)).isEqualTo(PforConfig.DeltaMode.SEQUENTIAL);
   }
 
   @Test
   public void testTheKeyNamesAreTheDocumentedOnes() throws Exception {
     assertThat(ParquetOutputFormat.ENABLE_PFOR).isEqualTo("parquet.enable.pfor");
-    assertThat(ParquetOutputFormat.ENABLE_PFOR_DELTA).isEqualTo("parquet.enable.pfor.delta");
+    assertThat(ParquetOutputFormat.PFOR_DELTA_MODE).isEqualTo("parquet.pfor.delta.mode");
   }
 
   @Test
-  public void testSetTrue() throws Exception {
+  public void testSetModes() throws Exception {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, true);
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "sequential");
     assertThat(ParquetOutputFormat.getPforEnabled(conf)).isTrue();
-    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isTrue();
-  }
+    assertThat(ParquetOutputFormat.getPforDeltaMode(conf)).isEqualTo(PforConfig.DeltaMode.SEQUENTIAL);
 
-  @Test
-  public void testSetFalse() throws Exception {
-    Configuration conf = new Configuration();
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, false);
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, false);
-    assertThat(ParquetOutputFormat.getPforEnabled(conf)).isFalse();
-    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isFalse();
-  }
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "DISABLED");
+    assertThat(ParquetOutputFormat.getPforDeltaMode(conf)).isEqualTo(PforConfig.DeltaMode.DISABLED);
 
-  @Test
-  public void testTheDeltaModeCanBeTurnedOffWhilePforStaysOn() throws Exception {
-    Configuration conf = new Configuration();
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, false);
-    assertThat(ParquetOutputFormat.getPforEnabled(conf)).isTrue();
-    assertThat(ParquetOutputFormat.getPforDeltaEnabled(conf)).isFalse();
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "bogus");
+    assertThatThrownBy(() -> ParquetOutputFormat.getPforDeltaMode(conf))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("bogus");
   }
 
   @Test
   public void testTheKeysReachTheWriterProperties() throws Exception {
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA, false);
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE, "disabled");
 
     ParquetProperties.Builder builder = ParquetProperties.builder();
     if (ParquetOutputFormat.getPforEnabled(conf)) {
-      builder.withPfor(new org.apache.parquet.column.values.pfor.PforConfig(
-          ParquetOutputFormat.getPforDeltaEnabled(conf)
-              ? org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.SEQUENTIAL
-              : org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.DISABLED));
+      builder.withPfor(new PforConfig(ParquetOutputFormat.getPforDeltaMode(conf)));
     }
     ParquetProperties props = builder.build();
 
     assertThat(props.isPforEnabled(intColumn())).isTrue();
-    assertThat(props.getPforConfig(intColumn()).getDeltaMode())
-        .isEqualTo(org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.DISABLED);
+    assertThat(props.getPforConfig(intColumn()).getDeltaMode()).isEqualTo(PforConfig.DeltaMode.DISABLED);
     // PFOR encodes INT32 and INT64 only, whatever the configuration says
     assertThat(props.isPforEnabled(doubleColumn())).isFalse();
   }
@@ -159,7 +149,7 @@ public class TestPforConfiguration {
     }
   }
 
-  // A delta vector sets bit 7 of its width byte. With the delta key off for one column, that
+  // A delta vector sets bit 7 of its width byte. With the delta mode disabled for one column, that
   // column's pages hold no delta vector, while the other column's sorted values still use one.
   @ParameterizedTest
   @EnumSource(WriterVersion.class)
@@ -167,7 +157,7 @@ public class TestPforConfiguration {
     MessageType schema = MessageTypeParser.parseMessageType("message m { required int32 a; required int32 b; }");
     Configuration conf = new Configuration();
     conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR, true);
-    conf.setBoolean(ParquetOutputFormat.ENABLE_PFOR_DELTA + "#b", false);
+    conf.set(ParquetOutputFormat.PFOR_DELTA_MODE + "#b", "disabled");
     conf.setBoolean(ParquetOutputFormat.ENABLE_DICTIONARY, false);
     conf.set(ParquetOutputFormat.WRITER_VERSION, version.name());
     GroupWriteSupport.setSchema(schema, conf);
@@ -184,7 +174,7 @@ public class TestPforConfiguration {
     writer.close(null);
 
     // The first vector's width byte follows the page header, the two offsets and the frame.
-    int widthByteAt = PforConstants.PFOR_HEADER_SIZE + 2 * Integer.BYTES + Integer.BYTES;
+    int widthByteAt = PFOR_HEADER_SIZE + 2 * Integer.BYTES + Integer.BYTES;
     try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(local))) {
       PageReadStore rowGroup = reader.readNextRowGroup();
       for (ColumnDescriptor column : schema.getColumns()) {
@@ -193,7 +183,7 @@ public class TestPforConfiguration {
         byte[] data = page instanceof DataPageV2
             ? ((DataPageV2) page).getData().toByteArray()
             : ((DataPageV1) page).getBytes().toByteArray();
-        boolean delta = (data[widthByteAt] & PforConstants.DELTA_FLAG) != 0;
+        boolean delta = (data[widthByteAt] & DELTA_FLAG) != 0;
         assertThat(delta).as("delta vector in " + column).isEqualTo(column.getPath()[0].equals("a"));
       }
     }

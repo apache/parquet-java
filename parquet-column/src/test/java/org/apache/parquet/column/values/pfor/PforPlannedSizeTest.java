@@ -52,8 +52,9 @@ public class PforPlannedSizeTest {
   }
 
   private static void assertIntSizes(String name, int[] values, boolean delta) throws Exception {
+    PforConfig config = new PforConfig(delta ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
     PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), delta);
+        new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), config);
     for (int value : values) {
       writer.writeInteger(value);
     }
@@ -73,8 +74,9 @@ public class PforPlannedSizeTest {
   }
 
   private static void assertLongSizes(String name, long[] values, boolean delta) throws Exception {
+    PforConfig config = new PforConfig(delta ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
     PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), delta);
+        new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), config);
     for (long value : values) {
       writer.writeLong(value);
     }

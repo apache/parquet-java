@@ -94,43 +94,41 @@ public class PforMalformedPageTest {
       longSorted[i] = y += random.nextInt(1000);
       longOutliers[i] = i % 89 == 0 ? random.nextLong() : 7 + random.nextInt(8);
     }
+    PforConfig raw = new PforConfig(PforConfig.DeltaMode.DISABLED);
+    PforConfig seq = new PforConfig(PforConfig.DeltaMode.SEQUENTIAL);
     List<Page> pages = new ArrayList<>();
     pages.add(new Page(
         "int sequential",
         ints(
-            new PforValuesWriter.IntPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
+            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), raw),
             noisy),
         n,
         false));
     pages.add(new Page(
         "int exceptions",
         ints(
-            new PforValuesWriter.IntPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
+            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), raw),
             outliers),
         n,
         false));
     pages.add(new Page(
         "int delta",
         ints(
-            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), true),
+            new PforValuesWriter.IntPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), seq),
             sorted),
         n,
         false));
     pages.add(new Page(
         "long sequential",
         longs(
-            new PforValuesWriter.LongPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), false),
+            new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), raw),
             longOutliers),
         n,
         true));
     pages.add(new Page(
         "long delta",
         longs(
-            new PforValuesWriter.LongPforValuesWriter(
-                1 << 16, 1 << 20, new HeapByteBufferAllocator(), true),
+            new PforValuesWriter.LongPforValuesWriter(1 << 16, 1 << 20, new HeapByteBufferAllocator(), seq),
             longSorted),
         n,
         true));

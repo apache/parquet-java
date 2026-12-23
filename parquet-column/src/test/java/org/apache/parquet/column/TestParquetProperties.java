@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.parquet.column.page.mem.MemPageStore;
 import org.apache.parquet.column.values.alp.AlpConfig;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeEach;
@@ -265,40 +266,45 @@ public class TestParquetProperties {
   }
 
   @Test
-  public void pforDelta_isOnByDefault() {
-    // Leaving it on cannot make a page larger, because the writer keeps whichever mode costs fewer
-    // bits.
-    assertThat(ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED).isTrue();
-    assertThat(ParquetProperties.builder().build().isPforDeltaEnabled(colB)).isTrue();
+  public void pforDelta_isSequentialByDefault() {
+    // Leaving sequential delta on cannot make a page larger, because the writer keeps whichever mode
+    // costs fewer bits.
+    assertThat(PforConfig.DEFAULT_DELTA_MODE).isEqualTo(PforConfig.DeltaMode.SEQUENTIAL);
+    assertThat(ParquetProperties.builder()
+            .withPfor()
+            .build()
+            .getPforConfig(colB)
+            .getDeltaMode())
+        .isEqualTo(PforConfig.DeltaMode.SEQUENTIAL);
   }
 
   @Test
   public void pforDelta_isSetGloballyAndOverriddenPerColumn() {
+    PforConfig disabled = new PforConfig(PforConfig.DeltaMode.DISABLED);
+    PforConfig sequential = new PforConfig(PforConfig.DeltaMode.SEQUENTIAL);
+    assertThat(ParquetProperties.builder().withPfor(disabled).build().getPforConfig(colB))
+        .isEqualTo(disabled);
     assertThat(ParquetProperties.builder()
-            .withPforDeltaEncoding(false)
+            .withPfor()
+            .withPfor("col_b", disabled)
             .build()
-            .isPforDeltaEnabled(colB))
-        .isFalse();
+            .getPforConfig(colB))
+        .isEqualTo(disabled);
     assertThat(ParquetProperties.builder()
-            .withPforDeltaEncoding("col_b", false)
+            .withPfor(disabled)
+            .withPfor("col_b", sequential)
             .build()
-            .isPforDeltaEnabled(colB))
-        .isFalse();
-    assertThat(ParquetProperties.builder()
-            .withPforDeltaEncoding(false)
-            .withPforDeltaEncoding("col_b", true)
-            .build()
-            .isPforDeltaEnabled(colB))
-        .isTrue();
+            .getPforConfig(colB))
+        .isEqualTo(sequential);
   }
 
   @Test
-  public void copyBuilder_preservesPforDelta() {
+  public void copyBuilder_preservesPforConfig() {
+    PforConfig disabled = new PforConfig(PforConfig.DeltaMode.DISABLED);
     ParquetProperties original =
-        ParquetProperties.builder().withPforDeltaEncoding(false).build();
+        ParquetProperties.builder().withPfor(disabled).build();
 
-    assertThat(ParquetProperties.copy(original).build().isPforDeltaEnabled(colB))
-        .isFalse();
+    assertThat(ParquetProperties.copy(original).build().getPforConfig(colB)).isEqualTo(disabled);
   }
 
   @Test

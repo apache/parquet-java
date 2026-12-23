@@ -36,8 +36,10 @@ final class PforTestPages {
 
   static byte[] intPage(int vectorSize, boolean deltaEnabled, int... values) throws IOException {
     int capacity = Math.max(512, values.length * 16);
+    PforConfig config =
+        new PforConfig(deltaEnabled ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
     PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        capacity, capacity, new HeapByteBufferAllocator(), vectorSize, deltaEnabled);
+        capacity, capacity, new HeapByteBufferAllocator(), vectorSize, config);
     try {
       for (int value : values) {
         writer.writeInteger(value);
@@ -54,8 +56,10 @@ final class PforTestPages {
 
   static byte[] longPage(int vectorSize, boolean deltaEnabled, long... values) throws IOException {
     int capacity = Math.max(512, values.length * 16);
+    PforConfig config =
+        new PforConfig(deltaEnabled ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
     PforValuesWriter.LongPforValuesWriter writer = new PforValuesWriter.LongPforValuesWriter(
-        capacity, capacity, new HeapByteBufferAllocator(), vectorSize, deltaEnabled);
+        capacity, capacity, new HeapByteBufferAllocator(), vectorSize, config);
     try {
       for (long value : values) {
         writer.writeLong(value);

@@ -122,7 +122,7 @@ public class DefaultV2ValuesWriterFactory implements ValuesWriterFactory {
           parquetProperties.getInitialSlabSize(),
           parquetProperties.getPageSizeThreshold(),
           parquetProperties.getAllocator(),
-          parquetProperties.getPforConfig(path).getDeltaMode() != org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.DISABLED);
+          parquetProperties.getPforConfig(path));
     } else if (parquetProperties.isByteStreamSplitEnabled(path)) {
       fallbackWriter = new ByteStreamSplitValuesWriter.IntegerByteStreamSplitValuesWriter(
           parquetProperties.getInitialSlabSize(),
@@ -145,7 +145,7 @@ public class DefaultV2ValuesWriterFactory implements ValuesWriterFactory {
           parquetProperties.getInitialSlabSize(),
           parquetProperties.getPageSizeThreshold(),
           parquetProperties.getAllocator(),
-          parquetProperties.getPforConfig(path).getDeltaMode() != org.apache.parquet.column.values.pfor.PforConfig.DeltaMode.DISABLED);
+          parquetProperties.getPforConfig(path));
     } else if (parquetProperties.isByteStreamSplitEnabled(path)) {
       fallbackWriter = new ByteStreamSplitValuesWriter.LongByteStreamSplitValuesWriter(
           parquetProperties.getInitialSlabSize(),

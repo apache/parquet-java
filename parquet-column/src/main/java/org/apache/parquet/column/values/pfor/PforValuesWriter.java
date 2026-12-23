@@ -23,6 +23,7 @@ import static org.apache.parquet.column.values.pfor.PforConstants.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.Objects;
 import org.apache.parquet.bytes.ByteBufferAllocator;
 import org.apache.parquet.bytes.BytesInput;
 import org.apache.parquet.bytes.CapacityByteArrayOutputStream;
@@ -33,7 +34,7 @@ import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
 import org.apache.parquet.column.values.bitpacking.Packer;
 
 /**
- * Writes PFOR pages for INT32 and INT64 columns; the layout is described in {@link PforConstants}.
+ * Writes PFOR pages for INT32 and INT64 columns.
  * Values are buffered one vector at a time and each full vector is encoded as it fills;
  * {@link #getBytes()} encodes the last, partial vector and assembles the page. {@code PforPlanner}
  * chooses each vector's frame, width and delta mode.
@@ -54,9 +55,10 @@ public abstract class PforValuesWriter extends ValuesWriter {
   int bufferCount;
 
   PforValuesWriter(
-      int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize, boolean deltaEnabled) {
+      int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize, PforConfig config) {
     this.vectorSize = PforConstants.validateVectorSize(vectorSize);
-    this.deltaEnabled = deltaEnabled;
+    Objects.requireNonNull(config, "PFOR config cannot be null");
+    this.deltaEnabled = config.getDeltaMode() != PforConfig.DeltaMode.DISABLED;
     this.logVectorSize = Integer.numberOfTrailingZeros(vectorSize);
     this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
   }
@@ -69,10 +71,9 @@ public abstract class PforValuesWriter extends ValuesWriter {
   abstract long vectorBufferBytes();
 
   /**
-   * Takes the delta mode for every vector, whatever it costs. For tests and benchmarks; no writer
-   * option sets it. It is public because the golden-page test in parquet-hadoop calls it.
+   * Takes the delta mode for every vector, whatever it costs. For tests; no writer option sets it.
    */
-  public void setForceDelta(boolean forceDelta) {
+  void setForceDelta(boolean forceDelta) {
     this.forceDelta = forceDelta;
   }
 
@@ -200,18 +201,18 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private final byte[] packedGroup = new byte[Integer.SIZE];
     private final int[] paddedGroup = new int[8];
 
+    public IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, PforConfig.DEFAULT);
+    }
+
     public IntPforValuesWriter(
-        int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
+        int initialCapacity, int pageSize, ByteBufferAllocator allocator, PforConfig config) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, config);
     }
 
     IntPforValuesWriter(
-        int initialCapacity,
-        int pageSize,
-        ByteBufferAllocator allocator,
-        int vectorSize,
-        boolean deltaEnabled) {
-      super(initialCapacity, pageSize, allocator, vectorSize, deltaEnabled);
+        int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize, PforConfig config) {
+      super(initialCapacity, pageSize, allocator, vectorSize, config);
       this.vectorBuffer = new int[vectorSize];
       this.residualsBuffer = new int[vectorSize];
       this.deltaScratch = new int[vectorSize];
@@ -316,18 +317,18 @@ public abstract class PforValuesWriter extends ValuesWriter {
     private final byte[] packedGroup = new byte[Long.SIZE];
     private final long[] paddedGroup = new long[8];
 
+    public LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, PforConfig.DEFAULT);
+    }
+
     public LongPforValuesWriter(
-        int initialCapacity, int pageSize, ByteBufferAllocator allocator, boolean deltaEnabled) {
-      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, deltaEnabled);
+        int initialCapacity, int pageSize, ByteBufferAllocator allocator, PforConfig config) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE, config);
     }
 
     LongPforValuesWriter(
-        int initialCapacity,
-        int pageSize,
-        ByteBufferAllocator allocator,
-        int vectorSize,
-        boolean deltaEnabled) {
-      super(initialCapacity, pageSize, allocator, vectorSize, deltaEnabled);
+        int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize, PforConfig config) {
+      super(initialCapacity, pageSize, allocator, vectorSize, config);
       this.vectorBuffer = new long[vectorSize];
       this.residualsBuffer = new long[vectorSize];
       this.deltaScratch = new long[vectorSize];

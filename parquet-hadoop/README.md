@@ -130,17 +130,17 @@ conf.setBoolean("parquet.enable.pfor#column.path", false);
 
 ---
 
-**Property:** `parquet.enable.pfor.delta`  
-**Description:** Whether PFOR may encode a vector of values as the differences between neighboring values. The writer
-decides per vector, keeping whichever of the two encodings is smaller, so the setting only allows the choice. It has
-an effect only on columns that PFOR encodes, and it can be set per column like `parquet.enable.pfor`.  
-**Default value:** `true`  
+**Property:** `parquet.pfor.delta.mode`  
+**Description:** Delta mode for PFOR-encoded columns: `disabled` (raw values only) or `sequential` (choose per vector
+between raw values and sequential differences). It has an effect only on columns that PFOR encodes, and it can be set
+per column like `parquet.enable.pfor`.  
+**Default value:** `sequential`  
 **Example:**
 ```java
 // Enable PFOR for all INT32 and INT64 columns
 conf.setBoolean("parquet.enable.pfor", true);
 // Keep 'column.path' to packed values, without the delta mode
-conf.setBoolean("parquet.enable.pfor.delta#column.path", false);
+conf.set("parquet.pfor.delta.mode#column.path", "disabled");
 ```
 
 ---

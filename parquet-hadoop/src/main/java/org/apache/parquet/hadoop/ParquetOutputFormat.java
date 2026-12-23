@@ -23,7 +23,11 @@ import static org.apache.parquet.column.ParquetProperties.DEFAULT_BLOOM_FILTER_E
 import static org.apache.parquet.hadoop.ParquetWriter.DEFAULT_BLOCK_SIZE;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.mapred.JobConf;
@@ -152,7 +156,7 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
   public static final String ENABLE_DICTIONARY = "parquet.enable.dictionary";
   public static final String ENABLE_BYTE_STREAM_SPLIT = "parquet.enable.bytestreamsplit";
   public static final String ENABLE_PFOR = "parquet.enable.pfor";
-  public static final String ENABLE_PFOR_DELTA = "parquet.enable.pfor.delta";
+  public static final String PFOR_DELTA_MODE = "parquet.pfor.delta.mode";
   public static final String VALIDATION = "parquet.validation";
   public static final String WRITER_VERSION = "parquet.writer.version";
   public static final String MEMORY_POOL_RATIO = "parquet.memory.pool.ratio";
@@ -308,9 +312,9 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
     return configuration.getBoolean(ENABLE_PFOR, false);
   }
 
-  public static boolean getPforDeltaEnabled(Configuration configuration) {
-    return configuration.getBoolean(
-        ENABLE_PFOR_DELTA, PforConfig.DEFAULT_DELTA_MODE != PforConfig.DeltaMode.DISABLED);
+  public static PforConfig.DeltaMode getPforDeltaMode(Configuration configuration) {
+    String mode = configuration.get(PFOR_DELTA_MODE);
+    return mode == null ? PforConfig.DEFAULT_DELTA_MODE : PforConfig.DeltaMode.fromString(mode);
   }
 
   public static int getMinRowCountForPageSizeCheck(Configuration configuration) {
@@ -568,25 +572,19 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
           conf.getLong(CONTENT_DEFINED_CHUNKING_MAX_SIZE, defaults.getMaxChunkSize()),
           conf.getInt(CONTENT_DEFINED_CHUNKING_NORM_LEVEL, defaults.getNormLevel())));
     }
-    PforConfig defaultPfor = new PforConfig(
-        getPforDeltaEnabled(conf) ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
-    if (getPforEnabled(conf)) {
-      propsBuilder.withPfor(defaultPfor);
+    boolean defaultPforEnabled = getPforEnabled(conf);
+    PforConfig.DeltaMode defaultPforDeltaMode = getPforDeltaMode(conf);
+    if (defaultPforEnabled) {
+      propsBuilder.withPfor(new PforConfig(defaultPforDeltaMode));
     }
+    Map<String, Boolean> pforEnabledCols = new HashMap<>();
+    Map<String, PforConfig.DeltaMode> pforDeltaModeCols = new HashMap<>();
     new ColumnConfigParser()
         .withColumnConfig(
             ENABLE_DICTIONARY, key -> conf.getBoolean(key, false), propsBuilder::withDictionaryEncoding)
-        .withColumnConfig(ENABLE_PFOR, key -> conf.getBoolean(key, false), (col, enabled) -> {
-          if (enabled) {
-            propsBuilder.withPfor(col, defaultPfor);
-          } else {
-            propsBuilder.withoutPfor(col);
-          }
-        })
+        .withColumnConfig(ENABLE_PFOR, key -> conf.getBoolean(key, false), pforEnabledCols::put)
         .withColumnConfig(
-            ENABLE_PFOR_DELTA,
-            key -> conf.getBoolean(key, ParquetProperties.DEFAULT_IS_PFOR_DELTA_ENABLED),
-            propsBuilder::withPforDeltaEncoding)
+            PFOR_DELTA_MODE, key -> PforConfig.DeltaMode.fromString(conf.get(key)), pforDeltaModeCols::put)
         .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(
@@ -612,6 +610,18 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
             key -> conf.getInt(key, -1),
             propsBuilder::withCompressionLevel)
         .parseConfig(conf);
+
+    Set<String> pforOverrideCols = new LinkedHashSet<>(pforEnabledCols.keySet());
+    pforOverrideCols.addAll(pforDeltaModeCols.keySet());
+    for (String col : pforOverrideCols) {
+      boolean colEnabled = pforEnabledCols.getOrDefault(col, defaultPforEnabled);
+      if (colEnabled) {
+        PforConfig.DeltaMode colMode = pforDeltaModeCols.getOrDefault(col, defaultPforDeltaMode);
+        propsBuilder.withPfor(col, new PforConfig(colMode));
+      } else if (pforEnabledCols.containsKey(col)) {
+        propsBuilder.withoutPfor(col);
+      }
+    }
 
     ParquetProperties props = propsBuilder.build();
 

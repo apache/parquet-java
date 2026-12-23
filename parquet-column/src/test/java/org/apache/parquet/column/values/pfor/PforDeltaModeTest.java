@@ -485,11 +485,12 @@ public class PforDeltaModeTest {
   // Goes through the writer factory rather than constructing the PFOR writer directly,
   // so the property is read where a real writer reads it.
   private static byte[] pforPage(int[] values, boolean deltaEnabled) throws Exception {
+    PforConfig config =
+        new PforConfig(deltaEnabled ? PforConfig.DeltaMode.SEQUENTIAL : PforConfig.DeltaMode.DISABLED);
     ParquetProperties props = ParquetProperties.builder()
         .withWriterVersion(ParquetProperties.WriterVersion.PARQUET_2_0)
         .withDictionaryEncoding(false)
-        .withPforEncoding(true)
-        .withPforDeltaEncoding(deltaEnabled)
+        .withPfor(config)
         .withAllocator(new DirectByteBufferAllocator())
         .build();
 

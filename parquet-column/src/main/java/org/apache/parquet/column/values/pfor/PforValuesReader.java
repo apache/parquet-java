@@ -28,8 +28,8 @@ import org.apache.parquet.column.values.ValuesReader;
 import org.apache.parquet.io.ParquetDecodingException;
 
 /**
- * Reads a PFOR page, whose layout is described in {@link PforConstants}. A vector is decoded on first
- * access, so skipping values does not decode the vectors it passes.
+ * Reads a PFOR page. A vector is decoded on first access, so skipping values does not decode the
+ * vectors it passes.
  */
 abstract class PforValuesReader extends ValuesReader {
 

@@ -181,7 +181,7 @@ public class PforValuesEndToEndTest {
   @Test
   public void testIntWriterReset() throws Exception {
     PforValuesWriter.IntPforValuesWriter writer =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1024, new HeapByteBufferAllocator(), true);
+        new PforValuesWriter.IntPforValuesWriter(1024, 1024, new HeapByteBufferAllocator());
     assertThat(writer.getEncoding()).isEqualTo(Encoding.PFOR);
 
     for (int i = 0; i < 100; i++) {
@@ -204,7 +204,7 @@ public class PforValuesEndToEndTest {
   @Test
   public void testLongWriterReset() throws Exception {
     PforValuesWriter.LongPforValuesWriter writer =
-        new PforValuesWriter.LongPforValuesWriter(1024, 1024, new HeapByteBufferAllocator(), true);
+        new PforValuesWriter.LongPforValuesWriter(1024, 1024, new HeapByteBufferAllocator());
 
     for (int i = 0; i < 100; i++) {
       writer.writeLong(i * 1000L);
@@ -265,9 +265,9 @@ public class PforValuesEndToEndTest {
   @Test
   public void bufferedSizeMatchesPageSizeAtVectorBoundary() throws Exception {
     PforValuesWriter.IntPforValuesWriter intWriter =
-        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new HeapByteBufferAllocator(), true);
+        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new HeapByteBufferAllocator());
     PforValuesWriter.LongPforValuesWriter longWriter =
-        new PforValuesWriter.LongPforValuesWriter(1024, 1 << 20, new HeapByteBufferAllocator(), true);
+        new PforValuesWriter.LongPforValuesWriter(1024, 1 << 20, new HeapByteBufferAllocator());
     assertThat(intWriter.getBufferedSize()).isZero();
     Random random = new Random(7);
     for (int i = 0; i < 3 * 1024; i++) {

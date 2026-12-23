@@ -18,6 +18,7 @@
  */
 package org.apache.parquet.column.values.pfor;
 
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -33,7 +34,25 @@ public final class PforConfig {
     /** Always store raw values without delta encoding. */
     DISABLED,
     /** Choose per vector between raw values and sequential differences (packing mode 0). */
-    SEQUENTIAL
+    SEQUENTIAL;
+
+    /**
+     * Parses a delta mode name case-insensitively.
+     *
+     * @param value mode name ({@code disabled} or {@code sequential})
+     * @return the matching {@link DeltaMode}
+     * @throws IllegalArgumentException if {@code value} is null or not a recognized mode
+     */
+    public static DeltaMode fromString(String value) {
+      if (value == null) {
+        throw new IllegalArgumentException("PFOR delta mode cannot be null");
+      }
+      try {
+        return DeltaMode.valueOf(value.trim().toUpperCase(Locale.ROOT));
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("Unknown PFOR delta mode: " + value, e);
+      }
+    }
   }
 
   /** Default delta mode ({@link DeltaMode#SEQUENTIAL}). */

@@ -100,8 +100,8 @@ public class PforEncodingBenchmark {
   @Benchmark
   @OperationsPerInvocation(VALUE_COUNT)
   public byte[] encodeInt() throws IOException {
-    return encodeInts(new PforValuesWriter.IntPforValuesWriter(
-        INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true));
+    return encodeInts(
+        new PforValuesWriter.IntPforValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()));
   }
 
   @Benchmark
@@ -113,8 +113,8 @@ public class PforEncodingBenchmark {
   @Benchmark
   @OperationsPerInvocation(VALUE_COUNT)
   public byte[] encodeLong() throws IOException {
-    return encodeLongs(new PforValuesWriter.LongPforValuesWriter(
-        INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator(), true));
+    return encodeLongs(
+        new PforValuesWriter.LongPforValuesWriter(INIT_SLAB_SIZE, PAGE_SIZE, new HeapByteBufferAllocator()));
   }
 
   @Benchmark

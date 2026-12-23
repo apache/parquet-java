@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.parquet.hadoop;
+package org.apache.parquet.column.values.pfor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,9 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import org.apache.parquet.bytes.ByteBufferInputStream;
 import org.apache.parquet.bytes.DirectByteBufferAllocator;
-import org.apache.parquet.column.values.pfor.PforValuesReaderForInt;
-import org.apache.parquet.column.values.pfor.PforValuesReaderForLong;
-import org.apache.parquet.column.values.pfor.PforValuesWriter;
+import org.apache.parquet.hadoop.InterOpTester;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -87,19 +85,19 @@ public class TestInterOpPforPages {
 
   /** A family of golden pages: the file suffix and the writer settings that reproduce it. */
   private enum PageFamily {
-    PLAIN("plain", false, false),
-    RAW("raw", false, false),
-    AUTO("auto", true, false),
+    PLAIN("plain", PforConfig.DeltaMode.DISABLED, false),
+    RAW("raw", PforConfig.DeltaMode.DISABLED, false),
+    AUTO("auto", PforConfig.DeltaMode.SEQUENTIAL, false),
     // Every vector a delta vector, whatever it costs, so the delta path runs on every column.
-    SEQ("seq", true, true);
+    SEQ("seq", PforConfig.DeltaMode.SEQUENTIAL, true);
 
     final String suffix;
-    final boolean deltaEnabled;
+    final PforConfig config;
     final boolean forceDelta;
 
-    PageFamily(String suffix, boolean deltaEnabled, boolean forceDelta) {
+    PageFamily(String suffix, PforConfig.DeltaMode deltaMode, boolean forceDelta) {
       this.suffix = suffix;
-      this.deltaEnabled = deltaEnabled;
+      this.config = new PforConfig(deltaMode);
       this.forceDelta = forceDelta;
     }
   }
@@ -117,8 +115,8 @@ public class TestInterOpPforPages {
     if (!reencode) {
       return;
     }
-    PforValuesWriter.IntPforValuesWriter writer = new PforValuesWriter.IntPforValuesWriter(
-        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
+    PforValuesWriter.IntPforValuesWriter writer =
+        new PforValuesWriter.IntPforValuesWriter(1024, 1 << 20, new DirectByteBufferAllocator(), family.config);
     writer.setForceDelta(family.forceDelta);
     for (int value : values) {
       writer.writeInteger(value);
@@ -141,7 +139,7 @@ public class TestInterOpPforPages {
       return;
     }
     PforValuesWriter.LongPforValuesWriter writer = new PforValuesWriter.LongPforValuesWriter(
-        1024, 1 << 20, new DirectByteBufferAllocator(), family.deltaEnabled);
+        1024, 1 << 20, new DirectByteBufferAllocator(), family.config);
     writer.setForceDelta(family.forceDelta);
     for (long value : values) {
       writer.writeLong(value);
