@@ -31,6 +31,11 @@ on:
         required: false
         type: string
         default: ''
+      base_release:
+        description: 'Base release version for the release notes, e.g. 1.18.0 (leave empty to derive from the version)'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Dry run mode (no actual changes)'
         required: false
@@ -90,9 +95,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_RC_NUMBER: ${{ inputs.rc_number }}
+          INPUT_BASE_RELEASE: ${{ inputs.base_release }}
         run: |
           args=("${INPUT_VERSION}")
           if [[ -n "${INPUT_RC_NUMBER}" ]]; then
             args+=(--rc "${INPUT_RC_NUMBER}")
+          fi
+          if [[ -n "${INPUT_BASE_RELEASE}" ]]; then
+            args+=(--base-release "${INPUT_BASE_RELEASE}")
           fi
           ./release/bin/prepare-rc.sh "${args[@]}"

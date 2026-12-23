@@ -83,6 +83,39 @@ function find_latest_rc_number {
   return 0
 }
 
+# Sets base_release and base_release_tag: the earlier release that the GitHub
+# release notes are generated against.
+# Usage: resolve_base_release <version> [override-version]
+# A new minor release X.Y.0 uses X.(Y-1).0 and a patch release X.Y.Z uses
+# X.Y.(Z-1). The POM's previous.version is not used: it can name a release on
+# another branch, which is not an ancestor of this release.
+function resolve_base_release {
+  local version="$1"
+  local override="${2:-}"
+
+  if [[ -n "${override}" ]]; then
+    base_release="${override}"
+  else
+    local v_major v_minor v_patch
+    IFS=. read -r v_major v_minor v_patch <<< "${version}"
+    if [[ "${v_patch}" -gt 0 ]]; then
+      base_release="${v_major}.${v_minor}.$(( v_patch - 1 ))"
+    elif [[ "${v_minor}" -gt 0 ]]; then
+      base_release="${v_major}.$(( v_minor - 1 )).0"
+    else
+      print_error "Cannot derive the base release for ${version}. Pass --base-release."
+      return 1
+    fi
+  fi
+  base_release_tag="${TAG_PREFIX}${base_release}"
+
+  if ! git rev-parse --quiet --verify "refs/tags/${base_release_tag}" >/dev/null; then
+    print_error "Base release tag ${base_release_tag} does not exist. Pass --base-release."
+    return 1
+  fi
+  return 0
+}
+
 function set_pom_version {
   local version="$1"
   exec_process ./mvnw versions:set -DnewVersion="${version}" -DgenerateBackupPoms=false --batch-mode -q

@@ -269,3 +269,46 @@ SCRIPT
   [ "$result" = "1.18.0-SNAPSHOT" ]
   rm -rf "${tmpbin}"
 }
+
+# ---- resolve_base_release ----
+
+_repo_with_tags() {
+  cd "$(mktemp -d)"
+  git init -q
+  git commit --allow-empty -m "init" -q
+  local t
+  for t in "$@"; do git tag "$t"; done
+}
+
+@test "resolve_base_release: new minor starts from previous minor" {
+  _repo_with_tags apache-parquet-1.18.0
+  resolve_base_release "1.19.0"
+  [ "$base_release" = "1.18.0" ]
+}
+
+@test "resolve_base_release: patch starts from previous patch" {
+  _repo_with_tags apache-parquet-1.18.2
+  resolve_base_release "1.18.3"
+  [ "$base_release" = "1.18.2" ]
+}
+
+@test "resolve_base_release: X.0.0 requires an override" {
+  _repo_with_tags apache-parquet-1.99.0
+  run resolve_base_release "2.0.0"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--base-release"* ]]
+}
+
+@test "resolve_base_release: honors override" {
+  _repo_with_tags apache-parquet-1.99.0
+  resolve_base_release "2.0.0" "1.99.0"
+  [ "$base_release" = "1.99.0" ]
+  [ "$base_release_tag" = "apache-parquet-1.99.0" ]
+}
+
+@test "resolve_base_release: fails when the tag does not exist" {
+  _repo_with_tags apache-parquet-1.17.0
+  run resolve_base_release "1.19.0"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"apache-parquet-1.18.0 does not exist"* ]]
+}
