@@ -147,13 +147,13 @@ public class ColumnIndexFilter implements Visitor<RowRanges> {
 
   @Override
   public <T extends Comparable<T>> RowRanges visit(Operators.In<T> in) {
-    boolean isNull = in.getValues().contains(null);
+    boolean isNull = in.valuesContainNull();
     return applyPredicate(in.getColumn(), ci -> ci.visit(in), isNull ? allRows() : RowRanges.EMPTY);
   }
 
   @Override
   public <T extends Comparable<T>> RowRanges visit(Operators.NotIn<T> notIn) {
-    boolean isNull = notIn.getValues().contains(null);
+    boolean isNull = notIn.valuesContainNull();
     return applyPredicate(notIn.getColumn(), ci -> ci.visit(notIn), isNull ? RowRanges.EMPTY : allRows());
   }
 

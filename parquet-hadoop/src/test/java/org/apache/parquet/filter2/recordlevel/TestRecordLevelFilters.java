@@ -172,6 +172,13 @@ public class TestRecordLevelFilters {
     }
   }
 
+  private static File writeLonFile() throws IOException {
+    return PhoneBookWriter.writeToFile(List.of(
+        new User(300, "lon-1", null, new Location(1.0, null)),
+        new User(301, "lon-2", null, new Location(2.0, null)),
+        new User(302, "lon-3", null, new Location(3.0, null))));
+  }
+
   @Test
   public void testNoFilter() throws Exception {
     List<Group> found = PhoneBookWriter.readFile(phonebookFile, FilterCompat.NOOP);
@@ -185,10 +192,7 @@ public class TestRecordLevelFilters {
 
   @Test
   public void testNotInChecksAllValues() throws Exception {
-    File file = PhoneBookWriter.writeToFile(List.of(
-        new User(300, "lon-1", null, new Location(1.0, null)),
-        new User(301, "lon-2", null, new Location(2.0, null)),
-        new User(302, "lon-3", null, new Location(3.0, null))));
+    File file = writeLonFile();
     DoubleColumn lon = doubleColumn("location.lon");
 
     Set<Double> values = new LinkedHashSet<>();
@@ -210,6 +214,26 @@ public class TestRecordLevelFilters {
     values.add(3.0);
     assertPredicate(file, in(lon, values), 300L, 302L);
     assertPredicate(file, notIn(lon, values), 301L);
+  }
+
+  @Test
+  public void testInAndNotInWithNullRejectingSets() throws Exception {
+    File file = writeLonFile();
+    DoubleColumn lon = doubleColumn("location.lon");
+
+    assertPredicate(file, in(lon, Set.of(1.0, 3.0)), 300L, 302L);
+    assertPredicate(file, notIn(lon, Set.of(1.0, 3.0)), 301L);
+  }
+
+  @Test
+  public void testArrayContainsInWithNullRejectingSet() throws Exception {
+    assertPredicate(
+        contains(in(
+            binaryColumn("phoneNumbers.phone.kind"),
+            Set.of(Binary.fromString("apartment"), Binary.fromString("home")))),
+        27L,
+        28L,
+        30L);
   }
 
   @Test

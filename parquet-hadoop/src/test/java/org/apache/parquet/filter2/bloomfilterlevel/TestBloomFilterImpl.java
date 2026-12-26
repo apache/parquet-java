@@ -23,6 +23,7 @@ import static org.apache.parquet.filter2.predicate.FilterApi.doubleColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.eq;
 import static org.apache.parquet.filter2.predicate.FilterApi.floatColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.in;
+import static org.apache.parquet.filter2.predicate.FilterApi.intColumn;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.HashSet;
@@ -35,6 +36,7 @@ import org.apache.parquet.column.values.bloomfilter.BloomFilter;
 import org.apache.parquet.filter2.predicate.Operators.BinaryColumn;
 import org.apache.parquet.filter2.predicate.Operators.DoubleColumn;
 import org.apache.parquet.filter2.predicate.Operators.FloatColumn;
+import org.apache.parquet.filter2.predicate.Operators.IntColumn;
 import org.apache.parquet.hadoop.BloomFilterReader;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
@@ -67,6 +69,16 @@ public class TestBloomFilterImpl {
     values.add(DOUBLE_NAN);
     assertThat(BloomFilterImpl.canDrop(in(column, values), List.of(meta), reader))
         .isFalse();
+  }
+
+  @Test
+  public void testInWithNullRejectingSet() {
+    IntColumn column = intColumn("int_column");
+    ColumnChunkMetaData meta = columnMeta("int_column", PrimitiveTypeName.INT32);
+    BloomFilterReader reader = bloomFilterReader(meta, new BlockSplitBloomFilter(0));
+
+    assertThat(BloomFilterImpl.canDrop(in(column, Set.of(1, 3)), List.of(meta), reader))
+        .isTrue();
   }
 
   @Test

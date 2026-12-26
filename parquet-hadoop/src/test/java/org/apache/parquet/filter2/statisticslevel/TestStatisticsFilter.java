@@ -401,6 +401,24 @@ public class TestStatisticsFilter {
   }
 
   @Test
+  public void testInAndNotInWithNullRejectingSets() {
+    Set<Integer> nullRejecting = Set.of(10, 100);
+    Set<Integer> nullTolerant = new HashSet<>(nullRejecting);
+
+    for (List<ColumnChunkMetaData> metas : List.of(columnMetas, nullColumnMetas, missingMinMaxColumnMetas)) {
+      assertThat(canDrop(in(intColumn, nullRejecting), metas))
+          .isEqualTo(canDrop(in(intColumn, nullTolerant), metas));
+      assertThat(canDrop(notIn(intColumn, nullRejecting), metas))
+          .isEqualTo(canDrop(notIn(intColumn, nullTolerant), metas));
+    }
+
+    assertThat(canDrop(in(missingColumn2, nullRejecting), columnMetas))
+        .isEqualTo(canDrop(in(missingColumn2, nullTolerant), columnMetas));
+    assertThat(canDrop(notIn(missingColumn2, nullRejecting), columnMetas))
+        .isEqualTo(canDrop(notIn(missingColumn2, nullTolerant), columnMetas));
+  }
+
+  @Test
   public void testInWithNullLiteralAndUnsetNumNulls() {
     // Reproduces the bug where StatisticsFilter drops a row group for IN (..., null) when num_nulls
     // is unset. min/max are present but the number of nulls is unknown, so we must not fall through
