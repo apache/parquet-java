@@ -117,16 +117,7 @@ public final class PforValuesReaderForInt extends PforValuesReader {
       decodedValues[i] = residualsBuffer[i] + frameOfReference;
     }
 
-    for (int e = 0; e < numExceptions; e++) {
-      int position = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos);
-      checkExceptionPosition(position, vectorLen);
-      excPositionsBuffer[e] = position;
-      pos += Short.BYTES;
-    }
-    for (int e = 0; e < numExceptions; e++) {
-      decodedValues[excPositionsBuffer[e]] = vectorsData.getInt(pos);
-      pos += Integer.BYTES;
-    }
+    patchExceptions(pos, numExceptions, vectorLen, decodedValues);
 
     // A delta vector sums its differences after the patch, because summing first would carry an
     // exception's zero placeholder into every later value. The sum wraps, as the writer's
@@ -162,17 +153,21 @@ public final class PforValuesReaderForInt extends PforValuesReader {
     } else {
       Arrays.fill(fastLanesGrid, frameOfReference);
     }
+    patchExceptions(pos, numExceptions, FastLanes.BLOCK_SIZE, fastLanesGrid);
+    FastLanesKernels.prefixSumAndUntranspose(fastLanesGrid, laneBases, decodedValues);
+  }
+
+  private void patchExceptions(int pos, int numExceptions, int vectorLen, int[] target) {
     for (int e = 0; e < numExceptions; e++) {
       int position = BytesUtils.readUnsignedShortLittleEndian(vectorsData, pos);
-      checkExceptionPosition(position, FastLanes.BLOCK_SIZE);
+      checkExceptionPosition(position, vectorLen);
       excPositionsBuffer[e] = position;
       pos += Short.BYTES;
     }
     for (int e = 0; e < numExceptions; e++) {
-      fastLanesGrid[excPositionsBuffer[e]] = vectorsData.getInt(pos);
+      target[excPositionsBuffer[e]] = vectorsData.getInt(pos);
       pos += Integer.BYTES;
     }
-    FastLanesKernels.prefixSumAndUntranspose(fastLanesGrid, laneBases, decodedValues);
   }
 
   private int unpackIntsWithBytePacker(ByteBuffer buf, int pos, int[] output, int count, int bitWidth) {

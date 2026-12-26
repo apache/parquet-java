@@ -54,7 +54,6 @@ public class FastLanesKernelsGenerator {
   static String generate() {
     StringBuilder s = new StringBuilder();
     s.append("package org.apache.parquet.internal.column.values.fastlanes;\n\n");
-    s.append("import java.util.Arrays;\n\n");
     s.append("/**\n");
     javadoc(
         s,
@@ -164,30 +163,40 @@ public class FastLanesKernelsGenerator {
     if (w == 32) {
       s.append("    System.arraycopy(in, 0, packed, 0, 1024);\n");
     } else {
-      s.append("    Arrays.fill(packed, 0, ").append(w * 32).append(", 0);\n");
-      for (int row = 0; row < 32; row++) {
-        int start = row * w;
-        int word = start / 32;
-        int shift = start % 32;
-        int endWord = (start + w - 1) / 32;
+      // Compute each packed word directly in one store per lane instead of zero-filling and
+      // read-modify-writing each word once per row.
+      String m = mask(w);
+      for (int word = 0; word < w; word++) {
         s.append("    for (int l = 0; l < 32; l++) {\n");
-        s.append("      int v = in[")
-            .append(row * 32)
-            .append(" + l] & ")
-            .append(mask(w))
-            .append(";\n");
-        s.append("      packed[")
-            .append(word * 32)
-            .append(" + l] |= v << ")
-            .append(shift)
-            .append(";\n");
-        if (word != endWord) {
-          s.append("      packed[")
-              .append(endWord * 32)
-              .append(" + l] |= v >>> ")
-              .append(32 - shift)
-              .append(";\n");
+        s.append("      packed[").append(word * 32).append(" + l] = ");
+        boolean first = true;
+        for (int row = 0; row < 32; row++) {
+          int start = row * w;
+          int w0 = start / 32;
+          int shift = start % 32;
+          int w1 = (start + w - 1) / 32;
+          if (w0 == word) {
+            if (!first) {
+              s.append("\n          | ");
+            }
+            first = false;
+            String v = "(in[" + (row * 32) + " + l] & " + m + ")";
+            s.append(shift == 0 ? v : "(" + v + " << " + shift + ")");
+          } else if (w1 == word) {
+            if (!first) {
+              s.append("\n          | ");
+            }
+            first = false;
+            s.append("((in[")
+                .append(row * 32)
+                .append(" + l] & ")
+                .append(m)
+                .append(") >>> ")
+                .append(32 - shift)
+                .append(")");
+          }
         }
+        s.append(";\n");
         s.append("    }\n");
       }
     }
@@ -244,7 +253,7 @@ public class FastLanesKernelsGenerator {
     s.append("  }\n");
   }
 
-  // Lane j + 16 * half starts its run at file index 64 * j + 32 * half, and its steps are stored
+  // Lane l starts its run at file index 64 * (l % 16) + 32 * (l / 16), and its steps are stored
   // one after another from there.
   private static void prefixSumAndUntranspose(StringBuilder s) {
     s.append("\n  /**\n");
@@ -252,17 +261,14 @@ public class FastLanesKernelsGenerator {
     s.append("   * {@code bases[l]}, and writes the values to {@code out} in file order.\n");
     s.append("   */\n");
     s.append("  public static void prefixSumAndUntranspose(int[] grid, int[] bases, int[] out) {\n");
-    for (int half = 0; half < 2; half++) {
-      s.append("    for (int j = 0; j < 16; j++) {\n");
-      s.append("      int l = j + ").append(16 * half).append(";\n");
-      s.append("      int d = 64 * j + ").append(32 * half).append(";\n");
-      s.append("      int a = bases[l];\n");
-      for (int k = 0; k < 32; k++) {
-        s.append("      a += grid[").append(chainRow(k) * 32).append(" + l];\n");
-        s.append("      out[d + ").append(k).append("] = a;\n");
-      }
-      s.append("    }\n");
+    s.append("    for (int l = 0; l < 32; l++) {\n");
+    s.append("      int d = ((l & 15) << 6) | ((l & 16) << 1);\n");
+    s.append("      int a = bases[l];\n");
+    for (int k = 0; k < 32; k++) {
+      s.append("      a += grid[").append(chainRow(k) * 32).append(" + l];\n");
+      s.append("      out[d + ").append(k).append("] = a;\n");
     }
+    s.append("    }\n");
     s.append("  }\n");
   }
 
@@ -273,30 +279,25 @@ public class FastLanesKernelsGenerator {
     s.append("\n  private static void fusedDecode")
         .append(w)
         .append("(int[] packed, int frame, int[] bases, int[] out) {\n");
-    for (int half = 0; half < 2; half++) {
-      s.append("    for (int j = 0; j < 16; j++) {\n");
-      s.append("      int l = j + ").append(16 * half).append(";\n");
-      s.append("      int d = 64 * j + ").append(32 * half).append(";\n");
-      s.append("      int a = bases[l];\n");
-      for (int k = 0; k < 32; k++) {
-        int row = chainRow(k);
-        int start = row * w;
-        int word = start / 32;
-        int endWord = (start + w - 1) / 32;
-        String value = w == 32
-            ? "packed[" + (row * 32) + " + l]"
-            : extract(
-                w,
-                word,
-                start % 32,
-                endWord,
-                "packed[" + (word * 32) + " + l]",
-                "packed[" + (endWord * 32) + " + l]");
-        s.append("      a += ").append(value).append(" + frame;\n");
-        s.append("      out[d + ").append(k).append("] = a;\n");
-      }
-      s.append("    }\n");
+    s.append("    for (int l = 0; l < 32; l++) {\n");
+    s.append("      int d = ((l & 15) << 6) | ((l & 16) << 1);\n");
+    s.append("      int a = bases[l];\n");
+    for (int k = 0; k < 32; k++) {
+      int row = chainRow(k);
+      int start = row * w;
+      int word = start / 32;
+      int endWord = (start + w - 1) / 32;
+      String value = extract(
+          w,
+          word,
+          start % 32,
+          endWord,
+          "packed[" + (word * 32) + " + l]",
+          "packed[" + (endWord * 32) + " + l]");
+      s.append("      a += ").append(value).append(" + frame;\n");
+      s.append("      out[d + ").append(k).append("] = a;\n");
     }
+    s.append("    }\n");
     s.append("  }\n");
   }
 }
