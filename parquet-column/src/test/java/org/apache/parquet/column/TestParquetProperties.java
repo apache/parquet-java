@@ -219,6 +219,52 @@ public class TestParquetProperties {
   }
 
   @Test
+  public void pfor_onNonIntegerColumn_fails() {
+    ParquetProperties props = ParquetProperties.builder().withPfor("col_c").build();
+
+    assertThatThrownBy(() -> createWriteStore(props))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("col_c")
+        .hasMessageContaining("only supports INT32 and INT64");
+  }
+
+  @Test
+  public void pfor_byDefault_skipsNonIntegerColumns() {
+    ParquetProperties props = ParquetProperties.builder().withPfor().build();
+
+    assertThat(props.isPforEnabled(colB)).isTrue();
+    assertThat(props.isPforEnabled(colC)).isFalse();
+
+    createWriteStore(props);
+  }
+
+  @Test
+  public void pfor_withByteStreamSplitOnTheSameColumn_fails() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withPfor()
+        .withExtendedByteStreamSplitEncoding(true)
+        .build();
+
+    assertThatThrownBy(() -> createWriteStore(props))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("col_b")
+        .hasMessageContaining("BYTE_STREAM_SPLIT");
+  }
+
+  @Test
+  public void pfor_withByteStreamSplitOnDifferentColumns_isAllowed() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withPfor("col_b")
+        .withByteStreamSplitEncoding("col_c", true)
+        .build();
+
+    assertThat(props.isPforEnabled(colB)).isTrue();
+    assertThat(props.isByteStreamSplitEnabled(colC)).isTrue();
+
+    createWriteStore(props);
+  }
+
+  @Test
   public void copyBuilder_preservesAlp() {
     ParquetProperties original = ParquetProperties.builder()
         .withAlp("col_c", new AlpConfig(2048))

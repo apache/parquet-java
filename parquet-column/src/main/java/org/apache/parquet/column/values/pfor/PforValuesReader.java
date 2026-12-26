@@ -1,0 +1,253 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.parquet.column.values.pfor;
+
+import static org.apache.parquet.column.values.pfor.PforConstants.*;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.apache.parquet.bytes.ByteBufferInputStream;
+import org.apache.parquet.column.values.ValuesReader;
+import org.apache.parquet.io.ParquetDecodingException;
+
+/**
+ * Reads a PFOR page, whose layout is described in {@link PforConstants}. A vector is decoded on first
+ * access, so skipping values does not decode the vectors it passes.
+ */
+abstract class PforValuesReader extends ValuesReader {
+
+  int vectorSize;
+  int totalCount;
+  int numVectors;
+  int currentIndex;
+  int currentVectorIndex;
+  int valueByteWidth;
+  int vectorInfoSize;
+
+  int[] vectorOffsets;
+  ByteBuffer vectorsData;
+  int offsetArraySize;
+
+  // The value width of the reader's column type. A page must declare the same width.
+  private final int columnValueByteWidth;
+
+  PforValuesReader(int columnValueByteWidth) {
+    this.columnValueByteWidth = columnValueByteWidth;
+    this.currentVectorIndex = -1;
+  }
+
+  @Override
+  public void initFromPage(int valuesCount, ByteBufferInputStream stream)
+      throws ParquetDecodingException, IOException {
+    if (stream.available() < PFOR_HEADER_SIZE) {
+      throw new ParquetDecodingException("PFOR page of " + stream.available() + " bytes is shorter than its "
+          + PFOR_HEADER_SIZE + "-byte header");
+    }
+    ByteBuffer headerBuf = stream.slice(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    int packingMode = headerBuf.get() & 0xFF;
+    int logVectorSize = headerBuf.get() & 0xFF;
+    int headerValueByteWidth = headerBuf.get() & 0xFF;
+    int numElements = headerBuf.getInt();
+
+    if (packingMode != PFOR_PACKING_MODE_FOR_BIT_PACK) {
+      throw new ParquetDecodingException("Unsupported PFOR packing mode: " + packingMode);
+    }
+    if (logVectorSize < MIN_LOG_VECTOR_SIZE || logVectorSize > MAX_LOG_VECTOR_SIZE) {
+      throw new ParquetDecodingException("Invalid PFOR log vector size: " + logVectorSize + ", must be between "
+          + MIN_LOG_VECTOR_SIZE + " and " + MAX_LOG_VECTOR_SIZE);
+    }
+    if (headerValueByteWidth != columnValueByteWidth) {
+      throw new ParquetDecodingException("Invalid PFOR value byte width: " + headerValueByteWidth
+          + ", the column type needs " + columnValueByteWidth);
+    }
+    if (numElements < 0) {
+      throw new ParquetDecodingException("Invalid PFOR element count: " + numElements);
+    }
+    if (numElements > valuesCount) {
+      throw new ParquetDecodingException(
+          "PFOR header element count " + numElements + " exceeds page valuesCount " + valuesCount);
+    }
+
+    // The page is checked in locals and the fields are set only once it passes, so a rejected page
+    // leaves the reader unchanged.
+    int pageVectorSize = 1 << logVectorSize;
+    // In long: a count near Integer.MAX_VALUE would overflow the rounding up.
+    int pageNumVectors = (int) (((long) numElements + pageVectorSize - 1) / pageVectorSize);
+
+    long payloadSize = stream.available();
+    if ((long) pageNumVectors * Integer.BYTES > payloadSize) {
+      throw new ParquetDecodingException("PFOR offset array for " + pageNumVectors
+          + " vectors does not fit in a page body of " + payloadSize + " bytes");
+    }
+    int pageOffsetArraySize = pageNumVectors * Integer.BYTES;
+    ByteBuffer offsetBuf = stream.slice(pageOffsetArraySize).order(ByteOrder.LITTLE_ENDIAN);
+    int[] offsets = new int[pageNumVectors];
+    for (int v = 0; v < pageNumVectors; v++) {
+      offsets[v] = offsetBuf.getInt();
+    }
+    validateOffsets(offsets, pageOffsetArraySize, payloadSize);
+
+    int remainingBytes = (int) stream.available();
+    ByteBuffer rawSlice = stream.slice(remainingBytes);
+
+    this.vectorSize = pageVectorSize;
+    this.totalCount = numElements;
+    this.valueByteWidth = headerValueByteWidth;
+    this.vectorInfoSize =
+        headerValueByteWidth == INT32_VALUE_BYTE_WIDTH ? INT32_VECTOR_INFO_SIZE : INT64_VECTOR_INFO_SIZE;
+    this.numVectors = pageNumVectors;
+    this.currentIndex = 0;
+    this.currentVectorIndex = -1;
+    this.offsetArraySize = pageOffsetArraySize;
+    this.vectorOffsets = offsets;
+    this.vectorsData = rawSlice.slice().order(ByteOrder.LITTLE_ENDIAN);
+
+    allocateDecodedBuffer(vectorSize);
+  }
+
+  /**
+   * Checks the offset array when the page is opened: the first vector follows the array, each later
+   * vector starts after the one before it, and every vector starts inside the page body.
+   */
+  private static void validateOffsets(int[] vectorOffsets, int offsetArraySize, long payloadSize) {
+    long previous = -1;
+    for (int v = 0; v < vectorOffsets.length; v++) {
+      long offset = vectorOffsets[v] & 0xFFFFFFFFL;
+      if (v == 0) {
+        if (offset != offsetArraySize) {
+          throw new ParquetDecodingException("PFOR first vector offset " + offset + " does not follow the "
+              + offsetArraySize + " byte offset array");
+        }
+      } else if (offset <= previous) {
+        throw new ParquetDecodingException("PFOR vector " + v + " offset " + offset + " does not follow offset "
+            + previous + " of the vector before it");
+      }
+      if (offset >= payloadSize) {
+        throw new ParquetDecodingException("PFOR vector " + v + " offset " + offset + " is past the end of the "
+            + payloadSize + " byte page body");
+      }
+      previous = offset;
+    }
+  }
+
+  int getVectorLength(int vectorIdx) {
+    if (vectorIdx < numVectors - 1) {
+      return vectorSize;
+    }
+    int lastVectorLen = totalCount % vectorSize;
+    return lastVectorLen == 0 ? vectorSize : lastVectorLen;
+  }
+
+  // Returns the exclusive end offset of vectorIdx inside vectorsData, bounded by the next
+  // vector's offset so overlapping vectors are rejected.
+  int getVectorEndPosition(int vectorIdx) {
+    if (vectorIdx + 1 < numVectors) {
+      return vectorOffsets[vectorIdx + 1] - offsetArraySize;
+    }
+    return vectorsData.limit();
+  }
+
+  // vectorsData starts after the offset array, so the offset is rebased. It comes off the wire, so
+  // it must leave room for the vector info within this vector's own slice.
+  int getVectorDataPosition(int vectorIdx) {
+    int pos = vectorOffsets[vectorIdx] - offsetArraySize;
+    int end = getVectorEndPosition(vectorIdx);
+    if (pos < 0 || end < pos || end - pos < vectorInfoSize) {
+      throw new ParquetDecodingException("PFOR vector " + vectorIdx + " offset "
+          + vectorOffsets[vectorIdx] + " is outside a page body of " + vectorsData.limit()
+          + " bytes");
+    }
+    return pos;
+  }
+
+  /**
+   * Reads a vector's bit width, rejecting a width byte that sets the reserved bit.
+   *
+   * @param pos position of the width byte
+   */
+  int readBitWidth(int pos, int vectorIdx) {
+    int widthByte = vectorsData.get(pos) & 0xFF;
+    if ((widthByte & RESERVED_BIT_WIDTH_BIT) != 0) {
+      throw new ParquetDecodingException(
+          "PFOR vector " + vectorIdx + " sets the reserved bit of its bit width byte: " + widthByte);
+    }
+    return widthByte;
+  }
+
+  /**
+   * Checks a vector's bit width, exception count and size against the bytes belonging to this
+   * vector. They come off the wire and size the writes into the fixed-size decode buffers.
+   *
+   * @param vectorIdx index of the vector being decoded
+   * @param pos position of the packed values, that is, just past the vector info
+   */
+  void checkVectorInfo(int vectorIdx, int pos, int bitWidth, int numExceptions, int vectorLen) {
+    int maxBitWidth = valueByteWidth * Byte.SIZE;
+    if (bitWidth > maxBitWidth) {
+      throw new ParquetDecodingException("PFOR bit width " + bitWidth + " exceeds " + maxBitWidth);
+    }
+    if (numExceptions > vectorLen) {
+      throw new ParquetDecodingException(
+          "PFOR vector has " + numExceptions + " exceptions but only " + vectorLen + " elements");
+    }
+    long needed = ((long) vectorLen * bitWidth + 7) / 8 + (long) numExceptions * (Short.BYTES + valueByteWidth);
+    long remaining = getVectorEndPosition(vectorIdx) - (long) pos;
+    if (needed > remaining) {
+      throw new ParquetDecodingException(
+          "PFOR vector needs " + needed + " bytes but only " + remaining + " remain");
+    }
+  }
+
+  /** Exception positions index the decode buffer, so one past the end is a bad write. */
+  static void checkExceptionPosition(int position, int vectorLen) {
+    if (position >= vectorLen) {
+      throw new ParquetDecodingException(
+          "PFOR exception position " + position + " is outside a vector of " + vectorLen + " elements");
+    }
+  }
+
+  @Override
+  public void skip() {
+    skip(1);
+  }
+
+  @Override
+  public void skip(int n) {
+    // Compared as the room left, since currentIndex + n can overflow.
+    if (n < 0 || n > totalCount - currentIndex) {
+      throw new ParquetDecodingException(String.format(
+          "Cannot skip this many elements. Current index: %d. Skip %d. Total count: %d",
+          currentIndex, n, totalCount));
+    }
+    currentIndex += n;
+  }
+
+  void ensureVectorDecoded() {
+    int vectorIdx = currentIndex / vectorSize;
+    if (vectorIdx != currentVectorIndex) {
+      decodeVector(vectorIdx);
+      currentVectorIndex = vectorIdx;
+    }
+  }
+
+  abstract void allocateDecodedBuffer(int capacity);
+
+  abstract void decodeVector(int vectorIdx);
+}

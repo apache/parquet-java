@@ -1,0 +1,370 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.parquet.column.values.pfor;
+
+import static org.apache.parquet.column.values.pfor.PforConstants.*;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import org.apache.parquet.bytes.ByteBufferAllocator;
+import org.apache.parquet.bytes.BytesInput;
+import org.apache.parquet.bytes.CapacityByteArrayOutputStream;
+import org.apache.parquet.column.Encoding;
+import org.apache.parquet.column.values.ValuesWriter;
+import org.apache.parquet.column.values.bitpacking.BytePacker;
+import org.apache.parquet.column.values.bitpacking.BytePackerForLong;
+import org.apache.parquet.column.values.bitpacking.Packer;
+
+/**
+ * Writes PFOR pages for INT32 and INT64 columns; the layout is described in {@link PforConstants}.
+ * Values are buffered one vector at a time and each full vector is encoded as it fills;
+ * {@link #getBytes()} encodes the last, partial vector and assembles the page. {@code PforPlanner}
+ * chooses each vector's bit width.
+ */
+public abstract class PforValuesWriter extends ValuesWriter {
+
+  final int vectorSize;
+  private final int logVectorSize;
+  private final CapacityByteArrayOutputStream encodedVectors;
+  private final byte[] littleEndianBytes = new byte[Long.BYTES];
+  private int[] vectorByteSizes = new int[16];
+  private int numVectors;
+  private int totalCount;
+
+  int bufferCount;
+
+  PforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
+    this.vectorSize = PforConstants.validateVectorSize(vectorSize);
+    this.logVectorSize = Integer.numberOfTrailingZeros(vectorSize);
+    this.encodedVectors = new CapacityByteArrayOutputStream(initialCapacity, pageSize, allocator);
+  }
+
+  abstract void encodeVector(int vectorLen);
+
+  /** 4 for INT32, 8 for INT64. */
+  abstract int valueByteWidth();
+
+  abstract long vectorBufferBytes();
+
+  @Override
+  public Encoding getEncoding() {
+    return Encoding.PFOR;
+  }
+
+  final void valueBuffered() {
+    bufferCount++;
+    totalCount++;
+    if (bufferCount == vectorSize) {
+      flushVector();
+    }
+  }
+
+  private void flushVector() {
+    long start = encodedVectors.size();
+    encodeVector(bufferCount);
+    if (numVectors == vectorByteSizes.length) {
+      vectorByteSizes = Arrays.copyOf(vectorByteSizes, 2 * numVectors);
+    }
+    vectorByteSizes[numVectors++] = (int) (encodedVectors.size() - start);
+    bufferCount = 0;
+  }
+
+  final void putByte(int value) {
+    encodedVectors.write(value);
+  }
+
+  final void putBytes(byte[] bytes, int length) {
+    encodedVectors.write(bytes, 0, length);
+  }
+
+  final void putShortLE(int value) {
+    littleEndianBytes[0] = (byte) value;
+    littleEndianBytes[1] = (byte) (value >>> 8);
+    encodedVectors.write(littleEndianBytes, 0, Short.BYTES);
+  }
+
+  final void putIntLE(int value) {
+    for (int i = 0; i < Integer.BYTES; i++) {
+      littleEndianBytes[i] = (byte) (value >>> (8 * i));
+    }
+    encodedVectors.write(littleEndianBytes, 0, Integer.BYTES);
+  }
+
+  final void putLongLE(long value) {
+    for (int i = 0; i < Long.BYTES; i++) {
+      littleEndianBytes[i] = (byte) (value >>> (8 * i));
+    }
+    encodedVectors.write(littleEndianBytes, 0, Long.BYTES);
+  }
+
+  @Override
+  public long getBufferedSize() {
+    if (totalCount == 0) {
+      return 0;
+    }
+    // Header and one offset per vector, including the vector still buffered.
+    int vectors = numVectors + (bufferCount > 0 ? 1 : 0);
+    return PFOR_HEADER_SIZE
+        + (long) vectors * Integer.BYTES
+        + encodedVectors.size()
+        + (long) bufferCount * valueByteWidth();
+  }
+
+  @Override
+  public BytesInput getBytes() {
+    if (bufferCount > 0) {
+      flushVector();
+    }
+
+    ByteBuffer header = ByteBuffer.allocate(PFOR_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    header.put((byte) PFOR_PACKING_MODE_FOR_BIT_PACK);
+    header.put((byte) logVectorSize);
+    header.put((byte) valueByteWidth());
+    header.putInt(totalCount);
+    if (totalCount == 0) {
+      return BytesInput.from(header.array());
+    }
+
+    int offsetArraySize = numVectors * Integer.BYTES;
+    ByteBuffer offsets = ByteBuffer.allocate(offsetArraySize).order(ByteOrder.LITTLE_ENDIAN);
+    int currentOffset = offsetArraySize;
+    for (int v = 0; v < numVectors; v++) {
+      offsets.putInt(currentOffset);
+      currentOffset += vectorByteSizes[v];
+    }
+    return BytesInput.concat(
+        BytesInput.from(header.array()), BytesInput.from(offsets.array()), BytesInput.from(encodedVectors));
+  }
+
+  @Override
+  public void reset() {
+    bufferCount = 0;
+    totalCount = 0;
+    numVectors = 0;
+    encodedVectors.reset();
+  }
+
+  @Override
+  public void close() {
+    encodedVectors.close();
+  }
+
+  @Override
+  public long getAllocatedSize() {
+    return vectorBufferBytes() + (long) vectorByteSizes.length * Integer.BYTES + encodedVectors.getCapacity();
+  }
+
+  @Override
+  public String memUsageString(String prefix) {
+    return String.format(
+        "%s %s %d values, %d bytes allocated",
+        prefix, getClass().getSimpleName(), totalCount, getAllocatedSize());
+  }
+
+  public static class IntPforValuesWriter extends PforValuesWriter {
+    private final int[] vectorBuffer;
+    private final int[] residualsBuffer;
+    private final short[] exceptionPositions;
+    private final int[] exceptionValues;
+    private final byte[] packedGroup = new byte[Integer.SIZE];
+    private final int[] paddedGroup = new int[8];
+
+    public IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE);
+    }
+
+    IntPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
+      super(initialCapacity, pageSize, allocator, vectorSize);
+      this.vectorBuffer = new int[vectorSize];
+      this.residualsBuffer = new int[vectorSize];
+      this.exceptionPositions = new short[vectorSize];
+      this.exceptionValues = new int[vectorSize];
+    }
+
+    @Override
+    public void writeInteger(int v) {
+      vectorBuffer[bufferCount] = v;
+      valueBuffered();
+    }
+
+    @Override
+    void encodeVector(int vectorLen) {
+      int minValue = vectorBuffer[0];
+      for (int i = 1; i < vectorLen; i++) {
+        minValue = Math.min(minValue, vectorBuffer[i]);
+      }
+      for (int i = 0; i < vectorLen; i++) {
+        residualsBuffer[i] = vectorBuffer[i] - minValue;
+      }
+      PforPlanner.BitWidthResult width = PforPlanner.findBitWidthForInt(residualsBuffer, vectorLen);
+      int bitWidth = width.bitWidth;
+      int numExceptions = width.numExceptions;
+
+      // A width of 32 fits every residual, so a vector with exceptions packs narrower.
+      if (numExceptions > 0) {
+        int mask = (1 << bitWidth) - 1;
+        int e = 0;
+        for (int i = 0; i < vectorLen; i++) {
+          if (Integer.compareUnsigned(residualsBuffer[i], mask) > 0) {
+            exceptionPositions[e] = (short) i;
+            exceptionValues[e] = vectorBuffer[i];
+            e++;
+            residualsBuffer[i] = 0;
+          }
+        }
+      }
+
+      putIntLE(minValue);
+      putByte(bitWidth);
+      putShortLE(numExceptions);
+      if (bitWidth > 0) {
+        packResiduals(vectorLen, bitWidth);
+      }
+      for (int e = 0; e < numExceptions; e++) {
+        putShortLE(exceptionPositions[e]);
+      }
+      for (int e = 0; e < numExceptions; e++) {
+        putIntLE(exceptionValues[e]);
+      }
+    }
+
+    private void packResiduals(int count, int bitWidth) {
+      BytePacker packer = Packer.LITTLE_ENDIAN.newBytePacker(bitWidth);
+      int numFullGroups = count / 8;
+      for (int g = 0; g < numFullGroups; g++) {
+        packer.pack8Values(residualsBuffer, g * 8, packedGroup, 0);
+        putBytes(packedGroup, bitWidth);
+      }
+      int remaining = count % 8;
+      if (remaining > 0) {
+        Arrays.fill(paddedGroup, 0);
+        System.arraycopy(residualsBuffer, numFullGroups * 8, paddedGroup, 0, remaining);
+        packer.pack8Values(paddedGroup, 0, packedGroup, 0);
+        putBytes(packedGroup, (count * bitWidth + 7) / 8 - numFullGroups * bitWidth);
+      }
+    }
+
+    @Override
+    int valueByteWidth() {
+      return INT32_VALUE_BYTE_WIDTH;
+    }
+
+    @Override
+    long vectorBufferBytes() {
+      return (long) (vectorBuffer.length + residualsBuffer.length + exceptionValues.length) * Integer.BYTES
+          + (long) exceptionPositions.length * Short.BYTES;
+    }
+  }
+
+  public static class LongPforValuesWriter extends PforValuesWriter {
+    private final long[] vectorBuffer;
+    private final long[] residualsBuffer;
+    private final short[] exceptionPositions;
+    private final long[] exceptionValues;
+    private final byte[] packedGroup = new byte[Long.SIZE];
+    private final long[] paddedGroup = new long[8];
+
+    public LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator) {
+      this(initialCapacity, pageSize, allocator, DEFAULT_VECTOR_SIZE);
+    }
+
+    LongPforValuesWriter(int initialCapacity, int pageSize, ByteBufferAllocator allocator, int vectorSize) {
+      super(initialCapacity, pageSize, allocator, vectorSize);
+      this.vectorBuffer = new long[vectorSize];
+      this.residualsBuffer = new long[vectorSize];
+      this.exceptionPositions = new short[vectorSize];
+      this.exceptionValues = new long[vectorSize];
+    }
+
+    @Override
+    public void writeLong(long v) {
+      vectorBuffer[bufferCount] = v;
+      valueBuffered();
+    }
+
+    @Override
+    void encodeVector(int vectorLen) {
+      long minValue = vectorBuffer[0];
+      for (int i = 1; i < vectorLen; i++) {
+        minValue = Math.min(minValue, vectorBuffer[i]);
+      }
+      for (int i = 0; i < vectorLen; i++) {
+        residualsBuffer[i] = vectorBuffer[i] - minValue;
+      }
+      PforPlanner.BitWidthResult width = PforPlanner.findBitWidthForLong(residualsBuffer, vectorLen);
+      int bitWidth = width.bitWidth;
+      int numExceptions = width.numExceptions;
+
+      // A width of 64 fits every residual, so a vector with exceptions packs narrower.
+      if (numExceptions > 0) {
+        long mask = (1L << bitWidth) - 1L;
+        int e = 0;
+        for (int i = 0; i < vectorLen; i++) {
+          if (Long.compareUnsigned(residualsBuffer[i], mask) > 0) {
+            exceptionPositions[e] = (short) i;
+            exceptionValues[e] = vectorBuffer[i];
+            e++;
+            residualsBuffer[i] = 0;
+          }
+        }
+      }
+
+      putLongLE(minValue);
+      putByte(bitWidth);
+      putShortLE(numExceptions);
+      if (bitWidth > 0) {
+        packResiduals(vectorLen, bitWidth);
+      }
+      for (int e = 0; e < numExceptions; e++) {
+        putShortLE(exceptionPositions[e]);
+      }
+      for (int e = 0; e < numExceptions; e++) {
+        putLongLE(exceptionValues[e]);
+      }
+    }
+
+    private void packResiduals(int count, int bitWidth) {
+      BytePackerForLong packer = Packer.LITTLE_ENDIAN.newBytePackerForLong(bitWidth);
+      int numFullGroups = count / 8;
+      for (int g = 0; g < numFullGroups; g++) {
+        packer.pack8Values(residualsBuffer, g * 8, packedGroup, 0);
+        putBytes(packedGroup, bitWidth);
+      }
+      int remaining = count % 8;
+      if (remaining > 0) {
+        Arrays.fill(paddedGroup, 0L);
+        System.arraycopy(residualsBuffer, numFullGroups * 8, paddedGroup, 0, remaining);
+        packer.pack8Values(paddedGroup, 0, packedGroup, 0);
+        putBytes(packedGroup, (count * bitWidth + 7) / 8 - numFullGroups * bitWidth);
+      }
+    }
+
+    @Override
+    int valueByteWidth() {
+      return INT64_VALUE_BYTE_WIDTH;
+    }
+
+    @Override
+    long vectorBufferBytes() {
+      return (long) (vectorBuffer.length + residualsBuffer.length + exceptionValues.length) * Long.BYTES
+          + (long) exceptionPositions.length * Short.BYTES;
+    }
+  }
+}
