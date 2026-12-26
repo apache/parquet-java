@@ -279,6 +279,22 @@ public final class Operators {
       return values;
     }
 
+    /**
+     * Returns whether {@link #getValues()} contains {@code null}.
+     *
+     * <p>{@link Set} implementations that do not permit null elements (e.g. {@code Set.of(...)} or a
+     * {@code TreeSet} in natural order) throw {@link NullPointerException} from {@code contains(null)}.
+     * Such a set can never hold null, so this method returns {@code false} for them instead of
+     * propagating the exception.
+     */
+    public boolean valuesContainNull() {
+      try {
+        return values.contains(null);
+      } catch (NullPointerException e) {
+        return false;
+      }
+    }
+
     @Override
     public String toString() {
       String name = getClass().getSimpleName().toLowerCase(Locale.ENGLISH);
@@ -468,9 +484,7 @@ public final class Operators {
       super(underlying.getColumn());
       if ((underlying instanceof ColumnFilterPredicate && ((ColumnFilterPredicate) underlying).getValue() == null)
           || (underlying instanceof SetColumnFilterPredicate
-              && ((SetColumnFilterPredicate) underlying)
-                  .getValues()
-                  .contains(null))) {
+              && ((SetColumnFilterPredicate) underlying).valuesContainNull())) {
         throw new IllegalArgumentException("Contains predicate does not support null element value(s)");
       }
       this.underlying = underlying;
