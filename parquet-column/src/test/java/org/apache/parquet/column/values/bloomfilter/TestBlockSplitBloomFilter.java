@@ -24,13 +24,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import net.openhft.hashing.LongHashFunction;
 import org.apache.parquet.io.api.Binary;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestBlockSplitBloomFilter {
 
@@ -187,6 +192,53 @@ public class TestBlockSplitBloomFilter {
     numBits = -8 * ndv / Math.log(1 - Math.pow(fpp, 1.0 / 8));
     bytes = (int) numBits / 8;
     assertThat(bytes).isLessThan(5 * 1024 * 1024);
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {0.001, 0.01, 0.05, 0.1, 0.5})
+  public void testOptimalNumOfBitsIsBlockAlignedAndNotBelowOptimum(double fpp) {
+    final int bitsPerBlock = 256;
+    final long lowerBoundBits = BlockSplitBloomFilter.LOWER_BOUND_BYTES * 8L;
+    final long upperBoundBits = BlockSplitBloomFilter.UPPER_BOUND_BYTES * 8L;
+
+    List<Long> ndvs = new ArrayList<>();
+    for (long n = 1; n <= 100_000; n++) {
+      ndvs.add(n);
+    }
+    for (long n = 1_000_000; n <= 1_000_000_000L; n *= 10) {
+      ndvs.add(n);
+    }
+    ndvs.add(1L << 40);
+
+    for (long n : ndvs) {
+      int numBits = BlockSplitBloomFilter.optimalNumOfBits(n, fpp);
+      // optimalNumOfBits truncates the optimum to a whole number of bits before rounding up
+      long optimum = (long) (-8 * n / Math.log(1 - Math.pow(fpp, 1.0 / 8)));
+      long expectedMinimum = Math.min(Math.max(optimum, lowerBoundBits), upperBoundBits);
+
+      assertThat(numBits % bitsPerBlock).as("n=%d, fpp=%s", n, fpp).isZero();
+      assertThat((long) numBits)
+          .as("n=%d, fpp=%s", n, fpp)
+          .isGreaterThanOrEqualTo(expectedMinimum)
+          .isLessThan(expectedMinimum + bitsPerBlock);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // n, expected bits, expected bitset bytes
+    "53, 768, 128",
+    "100, 1024, 128",
+    "106, 1280, 256",
+    "847, 8448, 2048",
+    "1732911, 16777472, 4194304"
+  })
+  public void testOptimalNumOfBitsDoesNotUndersizeBitset(long ndv, int expectedBits, int expectedBitsetBytes) {
+    int numBits = BlockSplitBloomFilter.optimalNumOfBits(ndv, 0.01);
+    assertThat(numBits).isEqualTo(expectedBits);
+
+    BlockSplitBloomFilter bloomFilter = new BlockSplitBloomFilter(numBits / 8);
+    assertThat(bloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
   }
 
   @Test
