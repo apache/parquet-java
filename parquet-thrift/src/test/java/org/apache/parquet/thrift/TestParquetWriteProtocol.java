@@ -18,6 +18,8 @@
  */
 package org.apache.parquet.thrift;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -33,6 +35,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.parquet.io.ColumnIOFactory;
 import org.apache.parquet.io.ExpectationValidatingRecordConsumer;
 import org.apache.parquet.io.MessageColumnIO;
+import org.apache.parquet.io.ParquetEncodingException;
 import org.apache.parquet.io.RecordConsumerLoggingWrapper;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.thrift.struct.ThriftType.StructType;
@@ -41,6 +44,8 @@ import org.apache.parquet.thrift.test.addressbook.Name;
 import org.apache.parquet.thrift.test.addressbook.Person;
 import org.apache.parquet.thrift.test.addressbook.PhoneNumber;
 import org.apache.parquet.thrift.test.addressbook.PhoneType;
+import org.apache.parquet.thrift.test.compat.EmptyStruct;
+import org.apache.parquet.thrift.test.compat.StructWithOptionalEmpty;
 import org.apache.parquet.thrift.test.containers.TestMap;
 import org.apache.parquet.thrift.test.containers.TestMapInList;
 import org.apache.parquet.thrift.test.containers.TestMapInSet;
@@ -60,6 +65,15 @@ import org.slf4j.LoggerFactory;
 public class TestParquetWriteProtocol {
 
   private static final Logger LOG = LoggerFactory.getLogger(TestParquetWriteProtocol.class);
+
+  @Test
+  public void testRejectPresentEmptyStruct() {
+    StructWithOptionalEmpty record = new StructWithOptionalEmpty("test", 42).setEmpty(new EmptyStruct());
+    String[] expectations = {"startMessage()", "startField(name, 0)", "addBinary(test)", "endField(name, 0)"};
+    assertThatThrownBy(() -> validateThrift(expectations, record))
+        .isInstanceOf(ParquetEncodingException.class)
+        .hasMessage("Cannot write empty struct field 'empty' because it has no Parquet column");
+  }
 
   @Test
   public void testMap() throws Exception {

@@ -55,6 +55,7 @@ import org.apache.parquet.thrift.test.compat.MapWithStructMapValue;
 import org.apache.parquet.thrift.test.compat.MapWithStructValue;
 import org.apache.parquet.thrift.test.compat.StructV3;
 import org.apache.parquet.thrift.test.compat.StructV4WithExtracStructField;
+import org.apache.parquet.thrift.test.compat.StructWithOptionalEmpty;
 import org.apache.thrift.TBase;
 import org.apache.thrift.protocol.TCompactProtocol;
 import org.apache.thrift.protocol.TProtocol;
@@ -118,6 +119,12 @@ public class TestParquetToThriftReadWriteAndProjection {
     toWrite.setFieldThree(3);
     shouldDoProjectionWithThriftColumnFilter(
         projectionFilter, toWrite, toWrite, StructWithReorderedOptionalFields.class);
+  }
+
+  @Test
+  public void testUnsetEmptyStructBetweenFields() throws Exception {
+    StructWithOptionalEmpty record = new StructWithOptionalEmpty("test", 42);
+    shouldDoProjectionWithThriftColumnFilter("**", record, record, StructWithOptionalEmpty.class);
   }
 
   @Test
