@@ -292,7 +292,7 @@ public class BlockSplitBloomFilter implements BloomFilter {
     }
 
     // Round numBits up to (k * BITS_PER_BLOCK)
-    numBits = (numBits + BITS_PER_BLOCK - 1) & ~BITS_PER_BLOCK;
+    numBits = (numBits + BITS_PER_BLOCK - 1) & ~(BITS_PER_BLOCK - 1);
 
     if (numBits < (LOWER_BOUND_BYTES << 3)) {
       numBits = LOWER_BOUND_BYTES << 3;
