@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.parquet.column.page.mem.MemPageStore;
 import org.apache.parquet.column.values.alp.AlpConfig;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeEach;
@@ -216,6 +217,94 @@ public class TestParquetProperties {
     assertThat(props.isByteStreamSplitEnabled(colB)).isTrue();
 
     createWriteStore(props);
+  }
+
+  @Test
+  public void pfor_onNonIntegerColumn_fails() {
+    ParquetProperties props = ParquetProperties.builder().withPfor("col_c").build();
+
+    assertThatThrownBy(() -> createWriteStore(props))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("col_c")
+        .hasMessageContaining("only supports INT32 and INT64");
+  }
+
+  @Test
+  public void pfor_byDefault_skipsNonIntegerColumns() {
+    ParquetProperties props = ParquetProperties.builder().withPfor().build();
+
+    assertThat(props.isPforEnabled(colB)).isTrue();
+    assertThat(props.isPforEnabled(colC)).isFalse();
+
+    createWriteStore(props);
+  }
+
+  @Test
+  public void pfor_withByteStreamSplitOnTheSameColumn_fails() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withPfor()
+        .withExtendedByteStreamSplitEncoding(true)
+        .build();
+
+    assertThatThrownBy(() -> createWriteStore(props))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("col_b")
+        .hasMessageContaining("BYTE_STREAM_SPLIT");
+  }
+
+  @Test
+  public void pfor_withByteStreamSplitOnDifferentColumns_isAllowed() {
+    ParquetProperties props = ParquetProperties.builder()
+        .withPfor("col_b")
+        .withByteStreamSplitEncoding("col_c", true)
+        .build();
+
+    assertThat(props.isPforEnabled(colB)).isTrue();
+    assertThat(props.isByteStreamSplitEnabled(colC)).isTrue();
+
+    createWriteStore(props);
+  }
+
+  @Test
+  public void pforDelta_isSequentialByDefault() {
+    // Leaving sequential delta on cannot make a page larger, because the writer keeps whichever mode
+    // costs fewer bits.
+    assertThat(PforConfig.DEFAULT_DELTA_MODE).isEqualTo(PforConfig.DeltaMode.SEQUENTIAL);
+    assertThat(ParquetProperties.builder()
+            .withPfor()
+            .build()
+            .getPforConfig(colB)
+            .getDeltaMode())
+        .isEqualTo(PforConfig.DeltaMode.SEQUENTIAL);
+  }
+
+  @Test
+  public void pforDelta_isSetGloballyAndOverriddenPerColumn() {
+    PforConfig disabled = new PforConfig(PforConfig.DeltaMode.DISABLED);
+    PforConfig sequential = new PforConfig(PforConfig.DeltaMode.SEQUENTIAL);
+    assertThat(ParquetProperties.builder().withPfor(disabled).build().getPforConfig(colB))
+        .isEqualTo(disabled);
+    assertThat(ParquetProperties.builder()
+            .withPfor()
+            .withPfor("col_b", disabled)
+            .build()
+            .getPforConfig(colB))
+        .isEqualTo(disabled);
+    assertThat(ParquetProperties.builder()
+            .withPfor(disabled)
+            .withPfor("col_b", sequential)
+            .build()
+            .getPforConfig(colB))
+        .isEqualTo(sequential);
+  }
+
+  @Test
+  public void copyBuilder_preservesPforConfig() {
+    PforConfig disabled = new PforConfig(PforConfig.DeltaMode.DISABLED);
+    ParquetProperties original =
+        ParquetProperties.builder().withPfor(disabled).build();
+
+    assertThat(ParquetProperties.copy(original).build().getPforConfig(colB)).isEqualTo(disabled);
   }
 
   @Test
