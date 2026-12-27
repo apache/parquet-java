@@ -39,6 +39,8 @@ public class GroupColumnIO extends ColumnIO {
   private final Map<String, ColumnIO> childrenByName = new HashMap<>();
   private final List<ColumnIO> children = new ArrayList<>();
   private int childrenSize = 0;
+  private PrimitiveColumnIO firstLeaf;
+  private PrimitiveColumnIO lastLeaf;
 
   GroupColumnIO(GroupType groupType, GroupColumnIO parent, int index) {
     super(groupType, parent, index);
@@ -77,6 +79,15 @@ public class GroupColumnIO extends ColumnIO {
           newIndexFieldPath,
           newRepetition,
           newPath);
+
+      // A projected group can have no matching leaves. Keep its field index,
+      // but skip it when determining the boundaries of a repetition level.
+      if (child.getFirst() != null) {
+        if (firstLeaf == null) {
+          firstLeaf = child.getFirst();
+        }
+        lastLeaf = child.getLast();
+      }
     }
   }
 
@@ -91,12 +102,12 @@ public class GroupColumnIO extends ColumnIO {
 
   @Override
   PrimitiveColumnIO getLast() {
-    return children.get(children.size() - 1).getLast();
+    return lastLeaf;
   }
 
   @Override
   PrimitiveColumnIO getFirst() {
-    return children.get(0).getFirst();
+    return firstLeaf;
   }
 
   public ColumnIO getChild(String name) {

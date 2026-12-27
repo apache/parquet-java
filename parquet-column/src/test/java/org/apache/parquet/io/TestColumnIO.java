@@ -253,6 +253,39 @@ public class TestColumnIO {
   }
 
   @Test
+  public void testReadWhenProjectedGroupsHaveNoMatchingColumns() {
+    MessageType fileSchema =
+        MessageTypeParser.parseMessageType("message doc { required int32 header; repeated group items {"
+            + " optional group before { required int32 original; }"
+            + " required int32 id;"
+            + " optional group after { required int32 original; }"
+            + " } }");
+    MessageType requestedSchema =
+        MessageTypeParser.parseMessageType("message doc { required int32 header; repeated group items {"
+            + " optional group before { optional int32 missing; }"
+            + " required int32 id;"
+            + " optional group after { optional int32 missing; }"
+            + " } }");
+    Group record = new SimpleGroupFactory(fileSchema).newGroup().append("header", 7);
+    Group first = record.addGroup("items").append("id", 1);
+    first.addGroup("before").append("original", 10);
+    record.addGroup("items").append("id", 2).addGroup("after").append("original", 20);
+    MemPageStore pages = new MemPageStore(1);
+    writeGroups(fileSchema, pages, useDictionary, record);
+
+    MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(requestedSchema, fileSchema);
+    GroupColumnIO items = (GroupColumnIO) columnIO.getChild("items");
+    assertThat(items.getChild(1)).isSameAs(items.getChild("id"));
+
+    Group result = readGroups(pages, fileSchema, requestedSchema, 1).get(0);
+
+    assertThat(result.getInteger("header", 0)).isEqualTo(7);
+    assertThat(result.getFieldRepetitionCount("items")).isEqualTo(2);
+    assertThat(result.getGroup("items", 0).getInteger("id", 0)).isEqualTo(1);
+    assertThat(result.getGroup("items", 1).getInteger("id", 0)).isEqualTo(2);
+  }
+
+  @Test
   public void testColumnIOAllowsProjectionWithinFileGroup() {
     GroupType fileGroup = Types.optionalGroup()
         .as(LogicalTypeAnnotation.fileType())
