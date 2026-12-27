@@ -284,7 +284,7 @@ public class BlockSplitBloomFilter implements BloomFilter {
   public static int optimalNumOfBits(long n, double p) {
     Preconditions.checkArgument((p > 0.0 && p < 1.0), "FPP should be less than 1.0 and great than 0.0");
     final double m = -8 * n / Math.log(1 - Math.pow(p, 1.0 / 8));
-    int numBits = (int) m;
+    int numBits = (int) Math.ceil(m);
 
     // Handle overflow.
     if (numBits > UPPER_BOUND_BYTES << 3 || m < 0) {

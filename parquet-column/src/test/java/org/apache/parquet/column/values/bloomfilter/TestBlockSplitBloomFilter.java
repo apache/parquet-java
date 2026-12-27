@@ -212,29 +212,32 @@ public class TestBlockSplitBloomFilter {
 
     for (long n : ndvs) {
       int numBits = BlockSplitBloomFilter.optimalNumOfBits(n, fpp);
-      // optimalNumOfBits truncates the optimum to a whole number of bits before rounding up
-      long optimum = (long) (-8 * n / Math.log(1 - Math.pow(fpp, 1.0 / 8)));
-      long expectedMinimum = Math.min(Math.max(optimum, lowerBoundBits), upperBoundBits);
+      double optimum = -8 * n / Math.log(1 - Math.pow(fpp, 1.0 / 8));
+      // the smallest whole number of blocks that holds the untruncated optimum, within the size bounds
+      long expectedBits = (long) Math.ceil(optimum / bitsPerBlock) * bitsPerBlock;
+      expectedBits = Math.min(Math.max(expectedBits, lowerBoundBits), upperBoundBits);
 
-      assertThat(numBits % bitsPerBlock).as("n=%d, fpp=%s", n, fpp).isZero();
-      assertThat((long) numBits)
+      assertThat((double) numBits)
           .as("n=%d, fpp=%s", n, fpp)
-          .isGreaterThanOrEqualTo(expectedMinimum)
-          .isLessThan(expectedMinimum + bitsPerBlock);
+          .isGreaterThanOrEqualTo(Math.min(optimum, upperBoundBits));
+      assertThat((long) numBits).as("n=%d, fpp=%s", n, fpp).isEqualTo(expectedBits);
     }
   }
 
   @ParameterizedTest
   @CsvSource({
-    // n, expected bits, expected bitset bytes
-    "53, 768, 128",
-    "100, 1024, 128",
-    "106, 1280, 256",
-    "847, 8448, 2048",
-    "1732911, 16777472, 4194304"
+    // n, fpp, expected bits, expected bitset bytes
+    "53, 0.01, 768, 128",
+    "100, 0.01, 1024, 128",
+    "106, 0.01, 1280, 256",
+    "847, 0.01, 8448, 2048",
+    "1732911, 0.01, 16777472, 4194304",
+    // the optimum (~1024.36 bits) is just above a whole block, so it must not be truncated to 1024
+    "149, 0.05, 1280, 256"
   })
-  public void testOptimalNumOfBitsDoesNotUndersizeBitset(long ndv, int expectedBits, int expectedBitsetBytes) {
-    int numBits = BlockSplitBloomFilter.optimalNumOfBits(ndv, 0.01);
+  public void testOptimalNumOfBitsDoesNotUndersizeBitset(
+      long ndv, double fpp, int expectedBits, int expectedBitsetBytes) {
+    int numBits = BlockSplitBloomFilter.optimalNumOfBits(ndv, fpp);
     assertThat(numBits).isEqualTo(expectedBits);
 
     BlockSplitBloomFilter bloomFilter = new BlockSplitBloomFilter(numBits / 8);
