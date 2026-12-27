@@ -31,6 +31,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.openhft.hashing.LongHashFunction;
 import org.apache.parquet.io.api.Binary;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestBlockSplitBloomFilter {
 
@@ -225,6 +227,37 @@ public class TestBlockSplitBloomFilter {
     // the number of distinct value exceeds the maximum candidate's expected NDV, so only the maximum candidate is
     // kept
     assertThat(adaptiveBloomFilter.getCandidates()).hasSize(1);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // distinct values, expected bitset bytes
+    "500, 1024",
+    "100, 256"
+  })
+  public void testAdaptiveBloomFilterWhenLargestCandidateHoldsFewerThanNdvStep(
+      int numDistinctValues, int expectedBitsetBytes) {
+    // at this fpp a 1024-byte bloom filter holds just under 500 (NDV_STEP) distinct values
+    double fpp = Math.pow(1 - Math.exp(-4000.0 / 7937.5), 8);
+    AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(1024, 5, fpp, null);
+    assertThat(adaptiveBloomFilter.getCandidates())
+        .extracting(candidate -> candidate.getBloomFilter().getBitsetSize())
+        .containsExactly(1024, 512, 256, 128, 64);
+
+    for (int i = 0; i < numDistinctValues; i++) {
+      adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
+    }
+    assertThat(adaptiveBloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+  }
+
+  @Test
+  public void testAdaptiveBloomFilterWithSmallMaximumBytes() {
+    // a 64-byte bloom filter holds fewer than 500 (NDV_STEP) distinct values at fpp 0.01
+    AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(64, 5, 0.01, null);
+    for (int i = 0; i < 20; i++) {
+      adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
+    }
+    assertThat(adaptiveBloomFilter.getBitsetSize()).isEqualTo(64);
   }
 
   @Test
