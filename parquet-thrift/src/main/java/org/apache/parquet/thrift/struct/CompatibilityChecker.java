@@ -19,12 +19,15 @@
 package org.apache.parquet.thrift.struct;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.apache.parquet.thrift.projection.FieldsPath;
 import org.apache.parquet.thrift.struct.ThriftType.BoolType;
 import org.apache.parquet.thrift.struct.ThriftType.ByteType;
 import org.apache.parquet.thrift.struct.ThriftType.DoubleType;
 import org.apache.parquet.thrift.struct.ThriftType.EnumType;
+import org.apache.parquet.thrift.struct.ThriftType.EnumValue;
 import org.apache.parquet.thrift.struct.ThriftType.I16Type;
 import org.apache.parquet.thrift.struct.ThriftType.I32Type;
 import org.apache.parquet.thrift.struct.ThriftType.I64Type;
@@ -36,6 +39,7 @@ import org.apache.parquet.thrift.struct.ThriftType.StringType;
  * 2. Should not change field type for an existing field
  * 3. Should not delete existing field
  * 4. Should not make requirement type more restrictive for a field in new thrift struct
+ * 5. Should preserve the name and ID of each existing enum value
  */
 public class CompatibilityChecker {
 
@@ -215,6 +219,20 @@ class CompatibleCheckerVisitor implements ThriftType.StateVisitor<Void, State> {
 
   @Override
   public Void visit(EnumType enumType, State state) {
+    EnumType oldEnum = (EnumType) state.oldType;
+    Map<Integer, EnumValue> valuesById = new HashMap<>();
+    enumType.getValues().forEach(value -> valuesById.put(value.getId(), value));
+    for (EnumValue oldValue : oldEnum.getValues()) {
+      EnumValue newValue = valuesById.get(oldValue.getId());
+      if (newValue == null) {
+        incompatible("missing enum value " + oldValue.getName() + " with id " + oldValue.getId(), state.path);
+      } else if (!oldValue.equals(newValue)) {
+        incompatible(
+            "enum value with id " + oldValue.getId() + " changed from " + oldValue.getName() + " to "
+                + newValue.getName(),
+            state.path);
+      }
+    }
     return null;
   }
 

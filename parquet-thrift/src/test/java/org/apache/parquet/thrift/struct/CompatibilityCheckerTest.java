@@ -37,6 +37,10 @@ import org.apache.parquet.thrift.test.compat.SetStructV1;
 import org.apache.parquet.thrift.test.compat.SetStructV2;
 import org.apache.parquet.thrift.test.compat.StructV1;
 import org.apache.parquet.thrift.test.compat.StructV2;
+import org.apache.parquet.thrift.test.compat.StructWithEnum;
+import org.apache.parquet.thrift.test.compat.StructWithMoreEnum;
+import org.apache.parquet.thrift.test.compat.StructWithRenamedEnum;
+import org.apache.parquet.thrift.test.compat.StructWithRenumberedEnum;
 import org.apache.parquet.thrift.test.compat.TypeChangeStructV1;
 import org.junit.jupiter.api.Test;
 
@@ -120,6 +124,30 @@ public class CompatibilityCheckerTest {
   public void testList() {
     verifyCompatible(ListStructV2.class, ListStructV1.class, false);
     verifyCompatible(ListStructV1.class, ListStructV2.class, true);
+  }
+
+  @Test
+  public void testAddEnumValue() {
+    verifyCompatible(StructWithEnum.class, StructWithMoreEnum.class, true);
+  }
+
+  @Test
+  public void testRemoveEnumValue() {
+    CompatibilityReport report = getCompatibilityReport(StructWithMoreEnum.class, StructWithEnum.class);
+    assertThat(report.isCompatible()).isFalse();
+    assertThat(report.getMessages()).containsExactly("at num:missing enum value FOUR with id 4");
+  }
+
+  @Test
+  public void testRenameEnumValue() {
+    CompatibilityReport report = getCompatibilityReport(StructWithEnum.class, StructWithRenamedEnum.class);
+    assertThat(report.isCompatible()).isFalse();
+    assertThat(report.getMessages()).containsExactly("at num:enum value with id 2 changed from TWO to SECOND");
+  }
+
+  @Test
+  public void testRenumberEnumValue() {
+    verifyCompatible(StructWithEnum.class, StructWithRenumberedEnum.class, false);
   }
 
   @Test
