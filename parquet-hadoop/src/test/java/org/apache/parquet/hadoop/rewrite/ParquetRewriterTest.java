@@ -611,6 +611,71 @@ public class ParquetRewriterTest {
     validateRowGroupRowCount();
   }
 
+  @Test
+  public void testNullifyMapValuesKeepsEntries() throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType("message m {"
+        + " required int64 id;"
+        + " optional group m (MAP) { repeated group key_value {"
+        + " required binary key (STRING); optional int32 value; } } }");
+    // Row i has i % 4 entries, and every third value is already null
+    Path inputPath = new Path(TestFileBuilder.createTempFile("nullify-map"));
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(inputPath)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      for (int i = 0; i < numRecord; i++) {
+        Group group = factory.newGroup().append("id", (long) i);
+        Group map = group.addGroup("m");
+        for (int j = 0; j < i % 4; j++) {
+          Group entry = map.addGroup("key_value").append("key", "k" + j);
+          if ((i + j) % 3 != 0) {
+            entry.append("value", i * 10 + j);
+          }
+        }
+        writer.write(group);
+      }
+    }
+    inputFiles = Lists.newArrayList(new EncryptionTestFile(inputPath.toString(), null));
+
+    RewriteOptions options = createBuilder(ImmutableList.of(inputPath))
+        .mask(ImmutableMap.of("m.key_value.value", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    rewriter = new ParquetRewriter(options);
+    rewriter.processBlocks();
+    rewriter.close();
+
+    try (ParquetReader<Group> inReader = ParquetReader.builder(new GroupReadSupport(), inputPath)
+            .withConf(conf)
+            .build();
+        ParquetReader<Group> outReader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
+            .withConf(conf)
+            .build()) {
+      int rows = 0;
+      for (Group in = inReader.read(), out = outReader.read();
+          in != null || out != null;
+          in = inReader.read(), out = outReader.read(), rows++) {
+        assertThat(in).isNotNull();
+        assertThat(out).isNotNull();
+        assertThat(out.getLong("id", 0)).isEqualTo(in.getLong("id", 0));
+        Group inMap = in.getGroup("m", 0);
+        Group outMap = out.getGroup("m", 0);
+        int entries = inMap.getFieldRepetitionCount("key_value");
+        assertThat(outMap.getFieldRepetitionCount("key_value")).isEqualTo(entries);
+        for (int j = 0; j < entries; j++) {
+          Group outEntry = outMap.getGroup("key_value", j);
+          assertThat(outEntry.getString("key", 0))
+              .isEqualTo(inMap.getGroup("key_value", j).getString("key", 0));
+          assertThat(outEntry.getFieldRepetitionCount("value")).isZero();
+        }
+      }
+      assertThat(rows).isEqualTo(numRecord);
+    }
+    validateRowGroupRowCount();
+  }
+
   private void testNullifyAndEncryptColumn(List<Path> inputPaths) throws Exception {
     Map<String, MaskMode> maskColumns = new HashMap<>();
     maskColumns.put("Links.Forward", MaskMode.NULLIFY);
