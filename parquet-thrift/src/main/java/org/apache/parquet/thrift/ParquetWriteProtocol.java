@@ -368,13 +368,19 @@ public class ParquetWriteProtocol extends ParquetProtocol {
     }
   }
 
+  private static boolean isEmptyStruct(ThriftType type) {
+    return type instanceof StructType struct
+        && struct.getStructOrUnionType() != StructType.StructOrUnionType.UNION
+        && struct.getChildren().stream().allMatch(child -> isEmptyStruct(child.getType()));
+  }
+
   class StructWriteProtocol extends FieldBaseWriteProtocol {
 
     private final GroupColumnIO schema;
     private final StructType thriftType;
     private final TProtocol[] children;
     private ColumnIO currentType;
-    private ColumnIO[] thriftFieldIdToParquetField;
+    private final ColumnIO[] thriftFieldIdToParquetField;
 
     public StructWriteProtocol(GroupColumnIO schema, StructType thriftType, Events returnClause) {
       super(returnClause);
@@ -387,21 +393,20 @@ public class ParquetWriteProtocol extends ParquetProtocol {
         maxFieldId = Math.max(maxFieldId, field.getFieldId());
       }
       thriftFieldIdToParquetField = new ColumnIO[maxFieldId + 1];
-      for (int i = 0; i < thriftType.getChildren().size(); i++) {
-        thriftFieldIdToParquetField[thriftType.getChildren().get(i).getFieldId()] = schema.getChild(i);
-      }
-      for (ThriftField field : thriftType.getChildren()) {}
       this.schema = schema;
-      children = new TProtocol[thriftType.getChildren().size()];
-      for (int i = 0; i < children.length; i++) {
-        final ThriftField field = thriftType.getChildren().get(i);
+      children = new TProtocol[schema.getChildrenCount()];
+      for (ThriftField field : thriftType.getChildren()) {
         final ColumnIO columnIO = schema.getChild(field.getName());
         if (columnIO == null) {
+          // An empty struct has no Parquet column. An optional one can be left unset.
+          if (field.getRequirement() != ThriftField.Requirement.REQUIRED && isEmptyStruct(field.getType())) {
+            continue;
+          }
           throw new RuntimeException("Could not find " + field.getName() + " in " + schema);
         }
+        thriftFieldIdToParquetField[field.getFieldId()] = columnIO;
         try {
-          TProtocol p;
-          p = getProtocol(field, columnIO, new Events() {
+          children[columnIO.getIndex()] = getProtocol(field, columnIO, new Events() {
             @Override
             public void start() {}
 
@@ -410,7 +415,6 @@ public class ParquetWriteProtocol extends ParquetProtocol {
               currentProtocol = StructWriteProtocol.this;
             }
           });
-          children[i] = p;
         } catch (RuntimeException e) {
           throw new ParquetEncodingException("Could not create Protocol for " + field + " to " + columnIO, e);
         }
@@ -437,6 +441,11 @@ public class ParquetWriteProtocol extends ParquetProtocol {
       try {
         currentType = thriftFieldIdToParquetField[field.id];
         if (currentType == null) {
+          ThriftField omitted = thriftType.getChildById(field.id);
+          if (omitted != null) {
+            throw new ParquetEncodingException("Cannot write empty struct field '" + omitted.getName()
+                + "' because it has no Parquet column");
+          }
           throw new ParquetEncodingException(
               "field " + field.id + " was not found in " + thriftType + " and " + schema.getType());
         }

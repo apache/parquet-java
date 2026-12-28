@@ -270,3 +270,10 @@ struct NestedEmptyStruct {
   1: required EmptyStruct required_empty
   2: optional EmptyStruct optional_empty
 }
+
+struct StructWithOptionalEmpty {
+  1: required string name
+  3: optional EmptyStruct empty
+  5: optional NestedEmptyStruct nested
+  7: required i32 count
+}
