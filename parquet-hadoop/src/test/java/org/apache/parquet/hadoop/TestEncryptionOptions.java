@@ -22,9 +22,11 @@ import static org.apache.parquet.hadoop.ParquetFileWriter.Mode.OVERWRITE;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BOOLEAN;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -32,6 +34,8 @@ import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.mapred.FileSplit;
+import org.apache.hadoop.mapred.Reporter;
 import org.apache.parquet.ErrorCollector;
 import org.apache.parquet.crypto.ColumnDecryptionProperties;
 import org.apache.parquet.crypto.ColumnEncryptionProperties;
@@ -43,11 +47,14 @@ import org.apache.parquet.crypto.ParquetCryptoRuntimeException;
 import org.apache.parquet.crypto.SingleRow;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.hadoop.api.ReadSupport;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
+import org.apache.parquet.io.ParquetDecodingException;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -343,6 +350,51 @@ public class TestEncryptionOptions {
   @AfterEach
   public void verifyNoCollectedErrors() {
     errorCollector.assertEmpty();
+  }
+
+  @Test
+  public void testProjectPlaintextFieldWithEncryptedSibling() throws IOException, InterruptedException {
+    java.nio.file.Path output = tempDir.resolve("nested.parquet");
+    Path file = new Path(output.toUri());
+    MessageType schema = MessageTypeParser.parseMessageType(
+        "message data { required group item { required int32 id; required int32 score; } }");
+    ColumnEncryptionProperties id = ColumnEncryptionProperties.builder(ColumnPath.get("item", "id"))
+        .withKey(COLUMN_ENCRYPTION_KEYS[0])
+        .build();
+    FileEncryptionProperties encryption = FileEncryptionProperties.builder(FOOTER_ENCRYPTION_KEY)
+        .withPlaintextFooter()
+        .withEncryptedColumns(Collections.singletonMap(id.getPath(), id))
+        .build();
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(file)
+        .withType(schema)
+        .withEncryption(encryption)
+        .build()) {
+      Group row = new SimpleGroupFactory(schema).newGroup();
+      row.addGroup("item").append("id", 7).append("score", 42);
+      writer.write(row);
+    }
+
+    // PARQUET-2297: split initialization must not inspect the encrypted sibling's encodings.
+    Configuration conf = new Configuration();
+    conf.setBoolean(ParquetInputFormat.SPLIT_FILES, true);
+    conf.set(ReadSupport.PARQUET_READ_SCHEMA, "message data { required group item { required int32 score; } }");
+    FileSplit split = new FileSplit(file, 0, Files.size(output), new String[0]);
+    try (ParquetRecordReader<Group> reader = new ParquetRecordReader<>(new GroupReadSupport())) {
+      reader.initialize(split, conf, Reporter.NULL);
+      assertThat(reader.nextKeyValue()).isTrue();
+      assertThat(reader.getCurrentValue().getGroup("item", 0).getInteger("score", 0))
+          .isEqualTo(42);
+      assertThat(reader.nextKeyValue()).isFalse();
+    }
+
+    conf.unset(ReadSupport.PARQUET_READ_SCHEMA);
+    try (ParquetRecordReader<Group> reader = new ParquetRecordReader<>(new GroupReadSupport())) {
+      reader.initialize(split, conf, Reporter.NULL);
+      assertThatThrownBy(reader::nextKeyValue)
+          .isInstanceOf(ParquetDecodingException.class)
+          .hasMessageContaining("nested.parquet")
+          .hasCauseInstanceOf(ParquetCryptoRuntimeException.class);
+    }
   }
 
   @Test
