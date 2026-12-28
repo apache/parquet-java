@@ -331,17 +331,13 @@ public class CheckParquet251Command extends BaseCommand {
         column.consume();
       }
 
-      if (numNulls != stats.getNumNulls()) {
+      if (stats.isNumNullsSet() && numNulls != stats.getNumNulls()) {
         throw new BadStatsException("Number of nulls doesn't match.");
       }
 
       console.debug(String.format(
           "Validated stats min=%s max=%s nulls=%d for page=%s col=%s",
-          stats.minAsString(),
-          stats.maxAsString(),
-          stats.getNumNulls(),
-          page,
-          Arrays.toString(desc.getPath())));
+          stats.minAsString(), stats.maxAsString(), numNulls, page, Arrays.toString(desc.getPath())));
     }
   }
 }
