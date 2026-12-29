@@ -622,6 +622,7 @@ public class ParquetRewriter implements Closeable {
     long readRows = 0L;
     Statistics<?> statistics = null;
     boolean isColumnStatisticsMalformed = false;
+    boolean hasMissingNullCount = false;
     ParquetMetadataConverter converter = new ParquetMetadataConverter();
     int pageOrdinal = 0;
     long totalChunkValues = chunk.getValueCount();
@@ -775,6 +776,11 @@ public class ParquetRewriter implements Closeable {
           LOG.debug("skipping page of type {} of size {}", pageHeader.getType(), compressedPageSize);
           break;
       }
+      // Page headers can include bounds but omit null_count. The missing count (-1)
+      // cannot be added to the next page's count or used in a new column index.
+      if (statistics != null && !statistics.isNumNullsSet()) {
+        hasMissingNullCount = true;
+      }
     }
 
     Preconditions.checkState(
@@ -783,7 +789,7 @@ public class ParquetRewriter implements Closeable {
         readRows,
         blockRowCount);
 
-    if (isColumnStatisticsMalformed) {
+    if (isColumnStatisticsMalformed || hasMissingNullCount) {
       // Keep the original chunk statistics when the page statistics cannot be reconstructed.
       writer.invalidateStatistics(chunk.getStatistics());
     }

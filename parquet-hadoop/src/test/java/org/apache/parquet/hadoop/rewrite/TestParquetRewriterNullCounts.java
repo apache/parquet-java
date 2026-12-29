@@ -19,15 +19,19 @@
 package org.apache.parquet.hadoop.rewrite;
 
 import static org.apache.parquet.hadoop.metadata.CompressionCodecName.GZIP;
+import static org.apache.parquet.hadoop.metadata.CompressionCodecName.UNCOMPRESSED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.format.Statistics;
+import org.apache.parquet.format.Util;
 import org.apache.parquet.format.converter.ParquetMetadataConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetFileWriter;
@@ -35,6 +39,7 @@ import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
+import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.MessageType;
@@ -44,6 +49,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class TestParquetRewriterNullCounts {
+  private static final MessageType SCHEMA =
+      MessageTypeParser.parseMessageType("message example { optional int32 value; }");
+
   @TempDir
   private Path tempDir;
 
@@ -58,6 +66,16 @@ class TestParquetRewriterNullCounts {
       assertThat(index.getNullCounts()).isNull();
     }
 
+    checkRecompressed(input);
+  }
+
+  @ParameterizedTest
+  @EnumSource(WriterVersion.class)
+  void recompressWithoutFirstPageHeaderNullCount(WriterVersion version) throws IOException {
+    checkRecompressed(fileWithPageHeaders(version));
+  }
+
+  private void checkRecompressed(LocalInputFile input) throws IOException {
     Path output = tempDir.resolve("output.parquet");
     var options = new RewriteOptions.Builder(new PlainParquetConfiguration(), input, new LocalOutputFile(output))
         .transform(GZIP)
@@ -73,6 +91,7 @@ class TestParquetRewriterNullCounts {
       assertThat(column.getStatistics().getNumNulls()).isEqualTo(3);
       assertThat(column.getStatistics().genericGetMin()).isEqualTo(3);
       assertThat(column.getStatistics().genericGetMax()).isEqualTo(21);
+      assertThat(reader.readColumnIndex(column)).isNull();
     }
     try (var reader = ParquetReader.builder(new GroupReadSupport(), new org.apache.hadoop.fs.Path(output.toUri()))
         .build()) {
@@ -86,12 +105,13 @@ class TestParquetRewriterNullCounts {
     }
   }
 
-  private LocalInputFile fileWithoutPageNullCounts(WriterVersion version) throws IOException {
-    MessageType schema = MessageTypeParser.parseMessageType("message example { optional int32 value; }");
-    var groups = new SimpleGroupFactory(schema);
+  private LocalInputFile writeSource(WriterVersion version) throws IOException {
+    var groups = new SimpleGroupFactory(SCHEMA);
     Path source = tempDir.resolve("source.parquet");
     try (var writer = ExampleParquetWriter.builder(new LocalOutputFile(source))
-        .withType(schema)
+        .withType(SCHEMA)
+        .withCompressionCodec(UNCOMPRESSED)
+        .withDictionaryEncoding(false)
         .withWriterVersion(version)
         .withPageRowCountLimit(2)
         .withMinRowCountForPageSizeCheck(1)
@@ -104,19 +124,16 @@ class TestParquetRewriterNullCounts {
       writer.write(groups.newGroup().append("value", 21));
     }
 
+    return new LocalInputFile(source);
+  }
+
+  private LocalInputFile fileWithoutPageNullCounts(WriterVersion version) throws IOException {
     // Copy the original pages and omit only the optional null_counts list from the index.
-    var file = new LocalInputFile(source);
+    var file = writeSource(version);
     Path input = tempDir.resolve("input.parquet");
     try (var reader = ParquetFileReader.open(file);
         var stream = file.newStream();
-        var writer = new ParquetFileWriter(
-            new LocalOutputFile(input),
-            schema,
-            ParquetFileWriter.Mode.CREATE,
-            ParquetWriter.DEFAULT_BLOCK_SIZE,
-            0,
-            null,
-            ParquetProperties.builder().build())) {
+        var writer = newWriter(input)) {
       var block = reader.getFooter().getBlocks().get(0);
       var column = block.getColumns().get(0);
       var index = reader.readColumnIndex(column);
@@ -126,9 +143,76 @@ class TestParquetRewriterNullCounts {
       writer.start();
       writer.startBlock(block.getRowCount());
       writer.appendColumnChunk(
-          schema.getColumns().get(0), stream, column, null, withoutCounts, reader.readOffsetIndex(column));
+          SCHEMA.getColumns().get(0), stream, column, null, withoutCounts, reader.readOffsetIndex(column));
       writer.endBlock();
       writer.end(Map.of());
+    }
+    return new LocalInputFile(input);
+  }
+
+  private ParquetFileWriter newWriter(Path input) throws IOException {
+    return new ParquetFileWriter(
+        new LocalOutputFile(input),
+        SCHEMA,
+        ParquetFileWriter.Mode.CREATE,
+        ParquetWriter.DEFAULT_BLOCK_SIZE,
+        0,
+        null,
+        ParquetProperties.builder().build());
+  }
+
+  private LocalInputFile fileWithPageHeaders(WriterVersion version) throws IOException {
+    // Move the statistics to the page headers, as in files written without a column index.
+    var file = writeSource(version);
+    Path pages = tempDir.resolve("pages");
+    Path input = tempDir.resolve("input.parquet");
+    try (var reader = ParquetFileReader.open(file);
+        var stream = file.newStream()) {
+      var block = reader.getFooter().getBlocks().get(0);
+      var column = block.getColumns().get(0);
+      var index = reader.readColumnIndex(column);
+      stream.seek(column.getFirstDataPageOffset());
+      try (var out = Files.newOutputStream(pages)) {
+        for (int i = 0; i < index.getNullPages().size(); i++) {
+          var page = Util.readPageHeader(stream);
+          var stats = new Statistics();
+          if (!index.getNullPages().get(i)) {
+            stats.setMin_value(index.getMinValues().get(i));
+            stats.setMax_value(index.getMaxValues().get(i));
+          }
+          if (i != 0) {
+            stats.setNull_count(index.getNullCounts().get(i));
+          }
+          if (page.isSetData_page_header()) {
+            page.getData_page_header().setStatistics(stats);
+          } else {
+            page.getData_page_header_v2().setStatistics(stats);
+          }
+          Util.writePageHeader(page, out);
+          out.write(stream.readNBytes(page.getCompressed_page_size()));
+        }
+      }
+      long size = Files.size(pages);
+      var withHeaders = ColumnChunkMetaData.get(
+          column.getPath(),
+          column.getPrimitiveType(),
+          column.getCodec(),
+          column.getEncodingStats(),
+          column.getEncodings(),
+          column.getStatistics(),
+          0,
+          0,
+          column.getValueCount(),
+          size,
+          size);
+      try (var from = new LocalInputFile(pages).newStream();
+          var writer = newWriter(input)) {
+        writer.start();
+        writer.startBlock(block.getRowCount());
+        writer.appendColumnChunk(SCHEMA.getColumns().get(0), from, withHeaders, null, null, null);
+        writer.endBlock();
+        writer.end(Map.of());
+      }
     }
     return new LocalInputFile(input);
   }
