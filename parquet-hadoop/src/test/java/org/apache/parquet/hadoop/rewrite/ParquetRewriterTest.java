@@ -534,6 +534,7 @@ public class ParquetRewriterTest {
   public void testNullifyNestedColumnsKeepsParentLevels() throws Exception {
     MessageType schema = MessageTypeParser.parseMessageType("message m {"
         + " required int64 id;"
+        + " optional group origin { optional double lat; }"
         + " optional group loc { optional double lat; optional double lon; }"
         + " optional group links { repeated binary fwd; } }");
     // The first row has null parents, so its levels differ from most other rows
@@ -547,6 +548,7 @@ public class ParquetRewriterTest {
       for (int i = 0; i < numRecord; i++) {
         Group group = factory.newGroup().append("id", (long) i);
         if (i % 3 != 0) {
+          group.addGroup("origin").append("lat", i + 0.5);
           group.addGroup("loc").append("lat", (double) i).append("lon", (double) -i);
         }
         if (i % 4 != 0) {
@@ -581,6 +583,12 @@ public class ParquetRewriterTest {
         assertThat(in).isNotNull();
         assertThat(out).isNotNull();
         assertThat(out.getLong("id", 0)).isEqualTo(in.getLong("id", 0));
+        // The first lat has the same name and type as loc.lat, but only loc.lat is masked.
+        assertThat(out.getFieldRepetitionCount("origin")).isEqualTo(in.getFieldRepetitionCount("origin"));
+        if (in.getFieldRepetitionCount("origin") > 0) {
+          assertThat(out.getGroup("origin", 0).getDouble("lat", 0))
+              .isEqualTo(in.getGroup("origin", 0).getDouble("lat", 0));
+        }
         assertThat(out.getFieldRepetitionCount("loc")).isEqualTo(in.getFieldRepetitionCount("loc"));
         if (in.getFieldRepetitionCount("loc") > 0) {
           Group outLoc = out.getGroup("loc", 0);
