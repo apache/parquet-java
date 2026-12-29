@@ -999,23 +999,29 @@ public class ParquetRewriter implements Closeable {
     ColumnWriteStore cStore = props.newColumnWriteStore(newSchema, cPageStore);
     ColumnWriter cWriter = cStore.getColumnWriter(descriptor);
 
-    for (int i = 0; i < totalChunkValues; i++) {
+    for (long i = 0; i < totalChunkValues; i++) {
       int rlvl = cReader.getCurrentRepetitionLevel();
       int dlvl = cReader.getCurrentDefinitionLevel();
+      if (i > 0 && rlvl == 0) {
+        cStore.endRecord();
+      }
       if (dlvl == dMax) {
         // since we checked ether optional or repeated, dlvl should be > 0
         if (dlvl == 0) {
           throw new IOException("definition level is detected to be 0 for column "
               + chunk.getPath().toDotString() + " to be nullified");
         }
-        // we just write one null for the whole list at the top level,
-        // instead of nullify the elements in the list one by one
-        if (rlvl == 0) {
+        // Only collapse repeated values of the leaf itself.
+        if (descriptor.getPrimitiveType().isRepetition(Type.Repetition.OPTIONAL)
+            || rlvl < descriptor.getMaxRepetitionLevel()) {
           cWriter.writeNull(rlvl, dlvl - 1);
         }
       } else {
         cWriter.writeNull(rlvl, dlvl);
       }
+      cReader.consume();
+    }
+    if (totalChunkValues > 0) {
       cStore.endRecord();
     }
 

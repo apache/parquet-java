@@ -66,6 +66,7 @@ import org.apache.parquet.crypto.ParquetCipher;
 import org.apache.parquet.crypto.ParquetCryptoRuntimeException;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroup;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.format.DataPageHeader;
 import org.apache.parquet.format.DataPageHeaderV2;
 import org.apache.parquet.format.PageHeader;
@@ -74,6 +75,7 @@ import org.apache.parquet.hadoop.IndexCache;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
@@ -97,6 +99,7 @@ import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.InvalidSchemaException;
 import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.BeforeEach;
@@ -524,6 +527,152 @@ public class ParquetRewriterTest {
 
     // Verify original.created.by is preserved
     validateCreatedBy();
+    validateRowGroupRowCount();
+  }
+
+  @Test
+  public void testNullifyNestedColumnsKeepsParentLevels() throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType("message m {"
+        + " required int64 id;"
+        + " optional group loc { optional double lat; optional double lon; }"
+        + " optional group links { repeated binary fwd; } }");
+    // The first row has null parents, so its levels differ from most other rows
+    Path inputPath = new Path(TestFileBuilder.createTempFile("nullify-nested"));
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(inputPath)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      for (int i = 0; i < numRecord; i++) {
+        Group group = factory.newGroup().append("id", (long) i);
+        if (i % 3 != 0) {
+          group.addGroup("loc").append("lat", (double) i).append("lon", (double) -i);
+        }
+        if (i % 4 != 0) {
+          Group links = group.addGroup("links");
+          for (int j = 0; j < i % 4 - 1; j++) {
+            links.append("fwd", "f" + i + "_" + j);
+          }
+        }
+        writer.write(group);
+      }
+    }
+    inputFiles = Lists.newArrayList(new EncryptionTestFile(inputPath.toString(), null));
+
+    RewriteOptions options = createBuilder(ImmutableList.of(inputPath))
+        .mask(ImmutableMap.of("loc.lat", MaskMode.NULLIFY, "links.fwd", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    rewriter = new ParquetRewriter(options);
+    rewriter.processBlocks();
+    rewriter.close();
+
+    try (ParquetReader<Group> inReader = ParquetReader.builder(new GroupReadSupport(), inputPath)
+            .withConf(conf)
+            .build();
+        ParquetReader<Group> outReader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
+            .withConf(conf)
+            .build()) {
+      int rows = 0;
+      for (Group in = inReader.read(), out = outReader.read();
+          in != null || out != null;
+          in = inReader.read(), out = outReader.read(), rows++) {
+        assertThat(in).isNotNull();
+        assertThat(out).isNotNull();
+        assertThat(out.getLong("id", 0)).isEqualTo(in.getLong("id", 0));
+        assertThat(out.getFieldRepetitionCount("loc")).isEqualTo(in.getFieldRepetitionCount("loc"));
+        if (in.getFieldRepetitionCount("loc") > 0) {
+          Group outLoc = out.getGroup("loc", 0);
+          assertThat(outLoc.getFieldRepetitionCount("lat")).isZero();
+          assertThat(outLoc.getDouble("lon", 0))
+              .isEqualTo(in.getGroup("loc", 0).getDouble("lon", 0));
+        }
+        assertThat(out.getFieldRepetitionCount("links")).isEqualTo(in.getFieldRepetitionCount("links"));
+        if (in.getFieldRepetitionCount("links") > 0) {
+          assertThat(out.getGroup("links", 0).getFieldRepetitionCount("fwd"))
+              .isZero();
+        }
+      }
+      assertThat(rows).isEqualTo(numRecord);
+    }
+
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(new Path(outputFile), conf))) {
+      for (BlockMetaData block : reader.getFooter().getBlocks()) {
+        for (ColumnChunkMetaData chunk : block.getColumns()) {
+          // Every chunk holds one value per row, nullified ones included
+          assertThat(chunk.getValueCount()).isEqualTo(block.getRowCount());
+          OffsetIndex offsetIndex = reader.readOffsetIndex(chunk);
+          assertThat(offsetIndex.getFirstRowIndex(offsetIndex.getPageCount() - 1))
+              .isLessThan(block.getRowCount());
+        }
+      }
+    }
+    validateRowGroupRowCount();
+  }
+
+  @Test
+  public void testNullifyMapValuesKeepsEntries() throws Exception {
+    MessageType schema = MessageTypeParser.parseMessageType("message m {"
+        + " required int64 id;"
+        + " optional group m (MAP) { repeated group key_value {"
+        + " required binary key (STRING); optional int32 value; } } }");
+    // Row i has i % 4 entries, and every third value is already null
+    Path inputPath = new Path(TestFileBuilder.createTempFile("nullify-map"));
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(inputPath)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      for (int i = 0; i < numRecord; i++) {
+        Group group = factory.newGroup().append("id", (long) i);
+        Group map = group.addGroup("m");
+        for (int j = 0; j < i % 4; j++) {
+          Group entry = map.addGroup("key_value").append("key", "k" + j);
+          if ((i + j) % 3 != 0) {
+            entry.append("value", i * 10 + j);
+          }
+        }
+        writer.write(group);
+      }
+    }
+    inputFiles = Lists.newArrayList(new EncryptionTestFile(inputPath.toString(), null));
+
+    RewriteOptions options = createBuilder(ImmutableList.of(inputPath))
+        .mask(ImmutableMap.of("m.key_value.value", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    rewriter = new ParquetRewriter(options);
+    rewriter.processBlocks();
+    rewriter.close();
+
+    try (ParquetReader<Group> inReader = ParquetReader.builder(new GroupReadSupport(), inputPath)
+            .withConf(conf)
+            .build();
+        ParquetReader<Group> outReader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
+            .withConf(conf)
+            .build()) {
+      int rows = 0;
+      for (Group in = inReader.read(), out = outReader.read();
+          in != null || out != null;
+          in = inReader.read(), out = outReader.read(), rows++) {
+        assertThat(in).isNotNull();
+        assertThat(out).isNotNull();
+        assertThat(out.getLong("id", 0)).isEqualTo(in.getLong("id", 0));
+        Group inMap = in.getGroup("m", 0);
+        Group outMap = out.getGroup("m", 0);
+        int entries = inMap.getFieldRepetitionCount("key_value");
+        assertThat(outMap.getFieldRepetitionCount("key_value")).isEqualTo(entries);
+        for (int j = 0; j < entries; j++) {
+          Group outEntry = outMap.getGroup("key_value", j);
+          assertThat(outEntry.getString("key", 0))
+              .isEqualTo(inMap.getGroup("key_value", j).getString("key", 0));
+          assertThat(outEntry.getFieldRepetitionCount("value")).isZero();
+        }
+      }
+      assertThat(rows).isEqualTo(numRecord);
+    }
     validateRowGroupRowCount();
   }
 
