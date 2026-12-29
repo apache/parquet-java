@@ -49,20 +49,20 @@ public class LocalOutputFile implements OutputFile {
 
     @Override
     public void write(int data) throws IOException {
-      pos++;
       stream.write(data);
+      pos++;
     }
 
     @Override
     public void write(byte[] data) throws IOException {
-      pos += data.length;
       stream.write(data);
+      pos += data.length;
     }
 
     @Override
     public void write(byte[] data, int off, int len) throws IOException {
-      pos += len;
       stream.write(data, off, len);
+      pos += len;
     }
 
     @Override
