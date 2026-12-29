@@ -231,14 +231,17 @@ public class TestBlockSplitBloomFilter {
 
   @ParameterizedTest
   @CsvSource({
-    // distinct values, expected bitset bytes
-    "500, 1024",
-    "100, 256"
+    // optimum bits for 500 (NDV_STEP) distinct values, distinct values, expected bitset bytes
+    // a 1024-byte bloom filter holds 500 distinct values at this fpp
+    "7936.5, 500, 1024",
+    "7936.5, 100, 256",
+    // a 1024-byte bloom filter holds just under 500 distinct values at this fpp
+    "7937.5, 500, 1024",
+    "7937.5, 100, 256"
   })
-  public void testAdaptiveBloomFilterWhenLargestCandidateHoldsFewerThanNdvStep(
-      int numDistinctValues, int expectedBitsetBytes) {
-    // at this fpp a 1024-byte bloom filter holds just under 500 (NDV_STEP) distinct values
-    double fpp = Math.pow(1 - Math.exp(-4000.0 / 7937.5), 8);
+  public void testAdaptiveBloomFilterAroundNdvStepBoundary(
+      double optimumBitsForNdvStep, int numDistinctValues, int expectedBitsetBytes) {
+    double fpp = Math.pow(1 - Math.exp(-8.0 * 500 / optimumBitsForNdvStep), 8);
     AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(1024, 5, fpp, null);
     assertThat(adaptiveBloomFilter.getCandidates())
         .extracting(candidate -> candidate.getBloomFilter().getBitsetSize())
