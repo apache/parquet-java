@@ -104,6 +104,7 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
@@ -609,6 +610,50 @@ public class ParquetRewriterTest {
       }
     }
     validateRowGroupRowCount();
+  }
+
+  @Test
+  void testNullifyRepeatedLeafKeepsEachRepeatedParent(@TempDir java.nio.file.Path tempDir) throws IOException {
+    MessageType schema = MessageTypeParser.parseMessageType(
+        "message m { repeated group visit { required int32 day; repeated int32 code; } }");
+    Path input = new Path(tempDir.resolve("visits.parquet").toUri());
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(input)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      Group row = new SimpleGroupFactory(schema).newGroup();
+      row.addGroup("visit").append("day", 1).append("code", 11).append("code", 12);
+      row.addGroup("visit").append("day", 2).append("code", 21).append("code", 22);
+      writer.write(row);
+    }
+
+    RewriteOptions options = createBuilder(ImmutableList.of(input))
+        .mask(ImmutableMap.of("visit.code", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    try (ParquetRewriter rewrite = new ParquetRewriter(options)) {
+      rewrite.processBlocks();
+    }
+
+    Path output = new Path(outputFile);
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(output, conf))) {
+      // The second visit starts at repetition level 1. Each visit needs its own empty code list.
+      assertThat(reader.getFooter().getBlocks().get(0).getColumns().get(1).getValueCount())
+          .isEqualTo(2);
+    }
+    try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), output)
+        .withConf(conf)
+        .build()) {
+      Group row = reader.read();
+      assertThat(row.getFieldRepetitionCount("visit")).isEqualTo(2);
+      for (int i = 0; i < 2; i++) {
+        Group visit = row.getGroup("visit", i);
+        assertThat(visit.getInteger("day", 0)).isEqualTo(i + 1);
+        assertThat(visit.getFieldRepetitionCount("code")).isZero();
+      }
+      assertThat(reader.read()).isNull();
+    }
   }
 
   @Test
