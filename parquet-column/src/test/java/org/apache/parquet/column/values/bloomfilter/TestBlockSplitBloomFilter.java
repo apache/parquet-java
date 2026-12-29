@@ -21,6 +21,7 @@ package org.apache.parquet.column.values.bloomfilter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -31,6 +32,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.openhft.hashing.LongHashFunction;
 import org.apache.parquet.io.api.Binary;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestBlockSplitBloomFilter {
 
@@ -225,6 +228,59 @@ public class TestBlockSplitBloomFilter {
     // the number of distinct value exceeds the maximum candidate's expected NDV, so only the maximum candidate is
     // kept
     assertThat(adaptiveBloomFilter.getCandidates()).hasSize(1);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // optimum bits for 500 (NDV_STEP) distinct values, distinct values, expected bitset bytes
+    // a 1024-byte bloom filter holds 500 distinct values at this fpp
+    "7936.5, 500, 1024",
+    "7936.5, 100, 256",
+    // a 1024-byte bloom filter holds just under 500 distinct values at this fpp
+    "7937.5, 500, 1024",
+    "7937.5, 100, 256"
+  })
+  public void testAdaptiveBloomFilterAroundNdvStepBoundary(
+      double optimumBitsForNdvStep, int numDistinctValues, int expectedBitsetBytes) throws IOException {
+    double fpp = Math.pow(1 - Math.exp(-8.0 * 500 / optimumBitsForNdvStep), 8);
+    AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(1024, 5, fpp, null);
+    assertThat(adaptiveBloomFilter.getCandidates())
+        .extracting(candidate -> candidate.getBloomFilter().getBitsetSize())
+        .containsExactly(1024, 512, 256, 128, 64);
+
+    for (int i = 0; i < numDistinctValues; i++) {
+      adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
+    }
+    assertWrittenBloomFilter(adaptiveBloomFilter, numDistinctValues, expectedBitsetBytes);
+  }
+
+  @Test
+  public void testAdaptiveBloomFilterWithSmallMaximumBytes() throws IOException {
+    // a 64-byte bloom filter holds fewer than 500 (NDV_STEP) distinct values at fpp 0.01
+    AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(64, 5, 0.01, null);
+    for (int i = 0; i < 20; i++) {
+      adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
+    }
+    assertWrittenBloomFilter(adaptiveBloomFilter, 20, 64);
+  }
+
+  /**
+   * Serializes the chosen candidate and reloads it, then checks its size and that it contains the integers
+   * 0 to numDistinctValues - 1. The adaptive filter's own findHash checks the largest candidate, not the one
+   * that is written.
+   */
+  private static void assertWrittenBloomFilter(
+      AdaptiveBlockSplitBloomFilter adaptiveBloomFilter, int numDistinctValues, int expectedBitsetBytes)
+      throws IOException {
+    assertThat(adaptiveBloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    adaptiveBloomFilter.writeTo(out);
+    BlockSplitBloomFilter written = new BlockSplitBloomFilter(out.toByteArray());
+    assertThat(written.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+    for (int i = 0; i < numDistinctValues; i++) {
+      assertThat(written.findHash(written.hash(i))).as("value %d", i).isTrue();
+    }
   }
 
   @Test

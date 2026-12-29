@@ -132,14 +132,23 @@ public class AdaptiveBlockSplitBloomFilter implements BloomFilter {
    * @return the expected number of distinct values
    */
   private int expectedNDV(int numBytes, double fpp) {
+    int expectedNDV = expectedNDV(numBytes, fpp, NDV_STEP);
+    if (expectedNDV <= 0) {
+      // `numBytes` cannot hold NDV_STEP distinct values, search again with the finest step
+      expectedNDV = expectedNDV(numBytes, fpp, 1);
+    }
+    return expectedNDV;
+  }
+
+  private int expectedNDV(int numBytes, double fpp, int ndvStep) {
     int expectedNDV = 0;
     int optimalBytes = 0;
     while (optimalBytes < numBytes) {
-      expectedNDV += NDV_STEP;
+      expectedNDV += ndvStep;
       optimalBytes = BlockSplitBloomFilter.optimalNumOfBits(expectedNDV, fpp) / 8;
     }
     // make sure it is slightly smaller than what `numBytes` can support
-    expectedNDV -= NDV_STEP;
+    expectedNDV -= ndvStep;
     // numBytes is too small
     if (expectedNDV <= 0) {
       expectedNDV = 0;
