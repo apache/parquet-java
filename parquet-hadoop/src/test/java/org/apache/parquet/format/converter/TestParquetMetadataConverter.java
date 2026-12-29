@@ -56,7 +56,6 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -149,6 +148,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestParquetMetadataConverter {
   private static MessageType vectorSchema() {
@@ -206,12 +206,6 @@ public class TestParquetMetadataConverter {
         .isInstanceOf(ParquetDecodingException.class)
         .hasMessageStartingWith(message);
   }
-
-  private static SecureRandom random = new SecureRandom();
-  private static final String CHAR_LOWER = "abcdefghijklmnopqrstuvwxyz";
-  private static final String CHAR_UPPER = CHAR_LOWER.toUpperCase();
-  private static final String NUMBER = "0123456789";
-  private static final String DATA_FOR_RANDOM_STRING = CHAR_LOWER + CHAR_UPPER + NUMBER;
 
   @TempDir
   private java.nio.file.Path tempDir;
@@ -1005,59 +999,56 @@ public class TestParquetMetadataConverter {
         .isTrue();
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 16, 64})
+  public void testBinaryStatsWithTruncation(int length) {
+    int large = (int) ParquetMetadataConverter.MAX_STATS_SIZE;
+    String min = "a".repeat(length);
+    // Truncating the upper bound must round it up to include the original maximum.
+    String max = "b".repeat(length - 1) + "c";
+    assertBounds(binaryStats(60, 70, length), "a".repeat(Math.min(60, length)), max);
+    assertBounds(binaryStats(large, 190, length), min, max);
+    assertBounds(binaryStats(280, large, length), min, max);
+    assertBounds(binaryStats(large, large, length), min, max);
+  }
+
   @Test
-  public void testBinaryStatsWithTruncation() {
-    int defaultTruncLen = ParquetProperties.DEFAULT_STATISTICS_TRUNCATE_LENGTH;
-    int[] validLengths = {1, 2, 16, 64, defaultTruncLen - 1};
-    for (int len : validLengths) {
-      testBinaryStatsWithTruncation(len, 60, 70);
-      testBinaryStatsWithTruncation(len, (int) ParquetMetadataConverter.MAX_STATS_SIZE, 190);
-      testBinaryStatsWithTruncation(len, 280, (int) ParquetMetadataConverter.MAX_STATS_SIZE);
-      testBinaryStatsWithTruncation(
-          len, (int) ParquetMetadataConverter.MAX_STATS_SIZE, (int) ParquetMetadataConverter.MAX_STATS_SIZE);
-    }
+  public void testBinaryStatsSizeLimit() {
+    int half = (int) ParquetMetadataConverter.MAX_STATS_SIZE / 2;
+    int untruncated = ParquetProperties.DEFAULT_STATISTICS_TRUNCATE_LENGTH - 1;
+    String min = "a".repeat(half - 1);
+    assertBounds(binaryStats(half - 1, half, untruncated), min, "b".repeat(half));
+    assertNoBounds(binaryStats(half, half, untruncated));
+    assertBounds(binaryStats(half - 1, half, half), min, "b".repeat(half));
 
-    int[] invalidLengths = {-1, 0, Integer.MAX_VALUE + 1};
-    for (int len : invalidLengths) {
-      assertThatThrownBy(() -> testBinaryStatsWithTruncation(len, 80, 20))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("Truncate length should be greater than 0");
-    }
+    // Apply the same strict size limit to the combined bounds after truncation.
+    assertBounds(binaryStats(half - 1, 2 * half, half), min, "b".repeat(half - 1) + "c");
+    assertNoBounds(binaryStats(half, 2 * half, half));
   }
 
-  // The number of minLen and maxLen shouldn't matter because the comparision is controlled by prefix
-  private void testBinaryStatsWithTruncation(int truncateLen, int minLen, int maxLen) {
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, Integer.MIN_VALUE})
+  public void testInvalidStatisticsTruncateLength(int length) {
+    assertThatThrownBy(() -> new ParquetMetadataConverter(length))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Truncate length should be greater than 0");
+  }
+
+  private static org.apache.parquet.format.Statistics binaryStats(int minLen, int maxLen, int truncateLen) {
     BinaryStatistics stats = new BinaryStatistics();
-    byte[] min = generateRandomString("a", minLen).getBytes();
-    byte[] max = generateRandomString("b", maxLen).getBytes();
-    stats.updateStats(Binary.fromConstantByteArray(min));
-    stats.updateStats(Binary.fromConstantByteArray(max));
-    ParquetMetadataConverter metadataConverter = new ParquetMetadataConverter(truncateLen);
-    org.apache.parquet.format.Statistics formatStats = metadataConverter.toParquetStatistics(stats);
-
-    if (minLen + maxLen >= ParquetMetadataConverter.MAX_STATS_SIZE) {
-      assertThat(formatStats.getMin_value()).isNull();
-      assertThat(formatStats.getMax_value()).isNull();
-    } else {
-      String minString = new String(min, StandardCharsets.UTF_8);
-      String minStatString = new String(formatStats.getMin_value(), StandardCharsets.UTF_8);
-      assertThat(minStatString.compareTo(minString)).isLessThanOrEqualTo(0);
-      String maxString = new String(max, StandardCharsets.UTF_8);
-      String maxStatString = new String(formatStats.getMax_value(), StandardCharsets.UTF_8);
-      assertThat(maxStatString.compareTo(maxString)).isGreaterThanOrEqualTo(0);
-    }
+    stats.updateStats(Binary.fromString("a".repeat(minLen)));
+    stats.updateStats(Binary.fromString("b".repeat(maxLen)));
+    return ParquetMetadataConverter.toParquetStatistics(stats, truncateLen);
   }
 
-  private static String generateRandomString(String prefix, int length) {
-    assertThat(prefix.length()).isLessThanOrEqualTo(length);
-    StringBuilder sb = new StringBuilder(length);
-    sb.append(prefix);
-    for (int i = 0; i < length - prefix.length(); i++) {
-      int rndCharAt = random.nextInt(DATA_FOR_RANDOM_STRING.length());
-      char rndChar = DATA_FOR_RANDOM_STRING.charAt(rndCharAt);
-      sb.append(rndChar);
-    }
-    return sb.toString();
+  private static void assertBounds(org.apache.parquet.format.Statistics stats, String min, String max) {
+    assertThat(stats.getMin_value()).isEqualTo(min.getBytes(StandardCharsets.UTF_8));
+    assertThat(stats.getMax_value()).isEqualTo(max.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static void assertNoBounds(org.apache.parquet.format.Statistics stats) {
+    assertThat(stats.getMin_value()).isNull();
+    assertThat(stats.getMax_value()).isNull();
   }
 
   @Test
