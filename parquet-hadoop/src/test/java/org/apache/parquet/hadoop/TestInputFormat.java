@@ -91,7 +91,7 @@ public class TestInputFormat {
   public void setUp() {
     blocks = new ArrayList<BlockMetaData>();
     for (int i = 0; i < 10; i++) {
-      blocks.add(newBlock(i * 10, 10));
+      blocks.add(newBlock(newColumn("foo", i * 10, 10)));
     }
     schema = MessageTypeParser.parseMessageType("message doc { required binary foo; }");
     fileMetaData = new FileMetaData(schema, new HashMap<String, String>(), "parquet-mr");
@@ -148,6 +148,31 @@ public class TestInputFormat {
     shouldSplitBlockSizeBe(splits, 5, 5);
     shouldSplitLocationBe(splits, 0, 1);
     shouldSplitLengthBe(splits, 50, 50);
+  }
+
+  @Test
+  public void testReorderedColumnsInLastHDFSBlock() throws IOException {
+    // The physical midpoint is 54. Starting at foo would put it at 134, past the end of the file.
+    blocks = List.of(newBlock(newColumn("foo", 84, 20), newColumn("bar", 4, 80)));
+    withHDFSBlockSize(104);
+
+    List<ParquetInputSplit> splits = generateSplitByMinMaxSize(0, Long.MAX_VALUE);
+
+    assertThat(splits).hasSize(1);
+    assertThat(splits.get(0).getRowGroupOffsets()).containsExactly(84L);
+  }
+
+  @Test
+  public void testReorderedColumnsAcrossHDFSBlocks() throws IOException {
+    blocks = List.of(newBlock(newColumn("foo", 84, 20), newColumn("bar", 4, 80)));
+    withHDFSBlockSize(64, 100);
+
+    List<ParquetInputSplit> splits = generateSplitByMinMaxSize(0, Long.MAX_VALUE);
+
+    shouldSplitStartBe(splits, 0);
+    shouldSplitLocationBe(splits, 0);
+    // Readers still identify the row group by its first column in schema order.
+    assertThat(splits.get(0).getRowGroupOffsets()).containsExactly(84L);
   }
 
   @Test
@@ -544,11 +569,21 @@ public class TestInputFormat {
     fileStatus = new FileStatus(offset, false, 2, 50, 0, new Path("hdfs://foo.namenode:1234/bar"));
   }
 
-  private BlockMetaData newBlock(long start, long compressedBlockSize) {
-    BlockMetaData blockMetaData = new BlockMetaData();
+  private BlockMetaData newBlock(ColumnChunkMetaData... columns) {
+    BlockMetaData block = new BlockMetaData();
+    long uncompressedSize = 0;
+    for (ColumnChunkMetaData column : columns) {
+      block.addColumn(column);
+      uncompressedSize += column.getTotalUncompressedSize();
+    }
+    block.setTotalByteSize(uncompressedSize);
+    return block;
+  }
+
+  private ColumnChunkMetaData newColumn(String name, long start, long compressedBlockSize) {
     long uncompressedSize = compressedBlockSize * 2; // assuming the compression ratio is 2
-    ColumnChunkMetaData column = ColumnChunkMetaData.get(
-        ColumnPath.get("foo"),
+    return ColumnChunkMetaData.get(
+        ColumnPath.get(name),
         PrimitiveTypeName.BINARY,
         CompressionCodecName.GZIP,
         new HashSet<Encoding>(List.of(Encoding.PLAIN)),
@@ -558,8 +593,5 @@ public class TestInputFormat {
         0l,
         compressedBlockSize,
         uncompressedSize);
-    blockMetaData.addColumn(column);
-    blockMetaData.setTotalByteSize(uncompressedSize);
-    return blockMetaData;
   }
 }
