@@ -335,6 +335,21 @@ public abstract class TestByteBufferInputStreams {
   }
 
   @Test
+  public void testNegativeSkipDoesNotMovePosition() throws Exception {
+    ByteBufferInputStream stream = newStream();
+
+    assertThat(stream.skip(-1)).isZero();
+    assertThat(stream.read()).isZero();
+    assertThat(stream.skip(-1)).isZero();
+    assertThat(stream.position()).isEqualTo(1);
+    assertThat(stream.read()).isEqualTo(1);
+
+    stream.skipFully(stream.available());
+    assertThat(stream.skip(-1)).isZero();
+    assertThat(stream.available()).isZero();
+  }
+
+  @Test
   public void testSkipFully() throws Exception {
     ByteBufferInputStream stream = newStream();
 
