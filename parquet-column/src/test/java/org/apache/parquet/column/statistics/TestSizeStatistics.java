@@ -112,6 +112,19 @@ public class TestSizeStatistics {
   }
 
   @Test
+  void copyingInvalidStatisticsDoesNotRestoreAByteCount() {
+    PrimitiveType type =
+        Types.optional(PrimitiveType.PrimitiveTypeName.BINARY).named("note");
+    SizeStatistics stats = SizeStatistics.newBuilder(type, 0, 1).build();
+    stats.mergeStatistics(null);
+
+    assertThat(stats.getUnencodedByteArrayDataBytes()).isEmpty();
+    SizeStatistics copy = stats.copy();
+    assertThat(copy.isValid()).isFalse();
+    assertThat(copy.getUnencodedByteArrayDataBytes()).isEmpty();
+  }
+
+  @Test
   public void testMergeThrowException() {
     // Merge different types.
     PrimitiveType type1 = Types.optional(PrimitiveType.PrimitiveTypeName.BINARY)

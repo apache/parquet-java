@@ -44,7 +44,7 @@ public class SizeStatistics {
   /**
    * Whether the statistics has valid value.
    *
-   * It is true by default. Only set to false while it fails to merge statistics.
+   * False when collection is disabled or a merge encountered missing or invalid statistics.
    */
   private boolean valid = true;
 
@@ -233,7 +233,9 @@ public class SizeStatistics {
    * or empty if the count is unknown or the column has a different type.
    */
   public Optional<Long> getUnencodedByteArrayDataBytes() {
-    if (type.getPrimitiveTypeName() != PrimitiveType.PrimitiveTypeName.BINARY || unencodedByteArrayDataBytes < 0) {
+    if (!valid
+        || type.getPrimitiveTypeName() != PrimitiveType.PrimitiveTypeName.BINARY
+        || unencodedByteArrayDataBytes < 0) {
       return Optional.empty();
     }
     return Optional.of(unencodedByteArrayDataBytes);
@@ -276,11 +278,13 @@ public class SizeStatistics {
    * @return a new independent statistics instance of this class.
    */
   public SizeStatistics copy() {
-    return new SizeStatistics(
+    SizeStatistics copy = new SizeStatistics(
         type,
         unencodedByteArrayDataBytes,
         new LongArrayList(repetitionLevelHistogram),
         new LongArrayList(definitionLevelHistogram));
+    copy.valid = valid;
+    return copy;
   }
 
   /**

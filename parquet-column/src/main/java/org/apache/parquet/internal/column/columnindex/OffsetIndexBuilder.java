@@ -248,10 +248,8 @@ public class OffsetIndexBuilder {
     offsetIndex.offsets = offsets;
     offsetIndex.compressedPageSizes = compressedPageSizes.toIntArray();
     offsetIndex.firstRowIndexes = firstRowIndexes.toLongArray();
-    if (!unencodedDataBytes.isEmpty()) {
-      if (unencodedDataBytes.size() != this.offsets.size()) {
-        throw new IllegalStateException("unencodedDataBytes does not have the same size as offsets");
-      }
+    // Byte counts are optional, but when present there must be one per page.
+    if (unencodedDataBytes.size() == offsets.length) {
       offsetIndex.unencodedByteArrayDataBytes = unencodedDataBytes.toLongArray();
     }
 

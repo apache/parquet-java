@@ -157,6 +157,29 @@ public class TestSizeStatisticsRoundTrip {
   }
 
   @Test
+  void offsetIndexDistinguishesDisabledStatisticsFromAnEmptyString() throws IOException {
+    Path input = newTempPath();
+    GroupFactory factory = new SimpleGroupFactory(COPY_SCHEMA);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(input)
+        .withType(COPY_SCHEMA)
+        .withSizeStatisticsEnabled("note", false)
+        .build()) {
+      Group row = factory.newGroup().append("id", 1).append("note", "first");
+      row.addGroup("data").append("tag", "");
+      writer.write(row);
+    }
+
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(input, new Configuration()))) {
+      List<ColumnChunkMetaData> columns =
+          reader.getFooter().getBlocks().get(0).getColumns();
+      assertThat(reader.readOffsetIndex(columns.get(0)).getUnencodedByteArrayDataBytes(0))
+          .contains(0L);
+      assertThat(reader.readOffsetIndex(columns.get(1)).getUnencodedByteArrayDataBytes(0))
+          .isEmpty();
+    }
+  }
+
+  @Test
   void rewriteKeepsSizeStatisticsForRetainedColumns() throws IOException {
     Configuration conf = new Configuration();
     Path input = writeFileForCopy();

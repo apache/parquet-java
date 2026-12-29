@@ -20,6 +20,7 @@ package org.apache.parquet.internal.column.columnindex;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -38,6 +39,20 @@ public class TestOffsetIndexBuilder {
     builder.add(1200, 9);
     assertCorrectValues(builder.build(), 0, 1000, 0, 1000, 2000, 10, 3000, 3000, 29, 6000, 1200, 56);
     assertCorrectValues(builder.build(10000), 10000, 1000, 0, 11000, 2000, 10, 13000, 3000, 29, 16000, 1200, 56);
+  }
+
+  @Test
+  void incompleteByteCountsLeavePageLocationsIntact() {
+    OffsetIndexBuilder builder = OffsetIndexBuilder.getBuilder();
+    builder.add(100, 10, Optional.of(0L));
+    builder.add(150, 20);
+    builder.add(200, 30, Optional.of(42L));
+
+    OffsetIndex index = builder.build(1000);
+    assertCorrectValues(index, 1000, 100, 0, 1100, 150, 10, 1250, 200, 30);
+    for (int i = 0; i < index.getPageCount(); i++) {
+      assertThat(index.getUnencodedByteArrayDataBytes(i)).isEmpty();
+    }
   }
 
   @Test
