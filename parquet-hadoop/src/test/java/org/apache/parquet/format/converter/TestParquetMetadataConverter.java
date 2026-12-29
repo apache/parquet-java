@@ -1936,6 +1936,30 @@ public class TestParquetMetadataConverter {
   }
 
   @Test
+  void sizeStatisticsWithHistogramsCanOmitTheByteCount() {
+    PrimitiveType type = Types.repeated(PrimitiveTypeName.BINARY).named("tag");
+    org.apache.parquet.format.SizeStatistics input = new org.apache.parquet.format.SizeStatistics();
+    input.setRepetition_level_histogram(List.of(2L, 1L));
+
+    SizeStatistics stats = ParquetMetadataConverter.fromParquetSizeStatistics(input, type);
+    assertThat(stats.getUnencodedByteArrayDataBytes()).isEmpty();
+    org.apache.parquet.format.SizeStatistics output = ParquetMetadataConverter.toParquetSizeStatistics(stats);
+    assertThat(output.isSetUnencoded_byte_array_data_bytes()).isFalse();
+    assertThat(output.getRepetition_level_histogram()).containsExactly(2L, 1L);
+  }
+
+  @Test
+  void sizeStatisticsKeepAnExplicitZeroByteCount() {
+    PrimitiveType type = Types.optional(PrimitiveTypeName.BINARY).named("tag");
+    org.apache.parquet.format.SizeStatistics input = new org.apache.parquet.format.SizeStatistics();
+    input.setUnencoded_byte_array_data_bytes(0L);
+
+    SizeStatistics stats = ParquetMetadataConverter.fromParquetSizeStatistics(input, type);
+    assertThat(stats.getUnencodedByteArrayDataBytes()).contains(0L);
+    assertThat(ParquetMetadataConverter.toParquetSizeStatistics(stats)).isEqualTo(input);
+  }
+
+  @Test
   public void testGeometryLogicalType() {
     ParquetMetadataConverter parquetMetadataConverter = new ParquetMetadataConverter();
 

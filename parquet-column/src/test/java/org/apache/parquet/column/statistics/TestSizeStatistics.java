@@ -21,6 +21,7 @@ package org.apache.parquet.column.statistics;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
@@ -90,6 +91,24 @@ public class TestSizeStatistics {
     assertThat(statistics1.getUnencodedByteArrayDataBytes()).contains(5L);
     assertThat(statistics1.getRepetitionLevelHistogram()).containsExactly(3L, 1L, 1L);
     assertThat(statistics1.getDefinitionLevelHistogram()).containsExactly(1L, 3L, 1L);
+  }
+
+  @Test
+  void mergingAnUnknownByteCountKeepsTheTotalUnknown() {
+    PrimitiveType type =
+        Types.repeated(PrimitiveType.PrimitiveTypeName.BINARY).named("tag");
+    SizeStatistics.Builder builder = SizeStatistics.newBuilder(type, 1, 1);
+    builder.add(0, 1, Binary.fromString("abc"));
+    SizeStatistics known = builder.build();
+    SizeStatistics unknown = new SizeStatistics(type, -1L, List.of(1L, 0L), null);
+
+    SizeStatistics merged = unknown.copy();
+    merged.mergeStatistics(known);
+    assertThat(merged.getUnencodedByteArrayDataBytes()).isEmpty();
+    assertThat(merged.getRepetitionLevelHistogram()).containsExactly(2L, 0L);
+
+    known.mergeStatistics(unknown);
+    assertThat(known.getUnencodedByteArrayDataBytes()).isEmpty();
   }
 
   @Test
