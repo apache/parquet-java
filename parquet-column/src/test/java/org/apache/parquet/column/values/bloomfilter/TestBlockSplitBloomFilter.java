@@ -32,8 +32,10 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.openhft.hashing.LongHashFunction;
 import org.apache.parquet.io.api.Binary;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestBlockSplitBloomFilter {
 
@@ -254,14 +256,70 @@ public class TestBlockSplitBloomFilter {
     assertWrittenBloomFilter(adaptiveBloomFilter, numDistinctValues, expectedBitsetBytes);
   }
 
-  @Test
-  public void testAdaptiveBloomFilterWithSmallMaximumBytes() throws IOException {
+  @ParameterizedTest
+  @CsvSource({
+    // distinct values, expected bitset bytes
+    // the 32-byte minimum holds 26 distinct values at fpp 0.01
+    "20, 32",
+    "40, 64"
+  })
+  public void testAdaptiveBloomFilterWithSmallMaximumBytes(int numDistinctValues, int expectedBitsetBytes)
+      throws IOException {
     // a 64-byte bloom filter holds fewer than 500 (NDV_STEP) distinct values at fpp 0.01
     AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(64, 5, 0.01, null);
-    for (int i = 0; i < 20; i++) {
+    // the candidates stop at the 32-byte minimum instead of repeating it
+    assertThat(adaptiveBloomFilter.getCandidates())
+        .extracting(candidate -> candidate.getBloomFilter().getBitsetSize())
+        .containsExactly(64, 32);
+
+    for (int i = 0; i < numDistinctValues; i++) {
       adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
     }
-    assertWrittenBloomFilter(adaptiveBloomFilter, 20, 64);
+    assertWrittenBloomFilter(adaptiveBloomFilter, numDistinctValues, expectedBitsetBytes);
+  }
+
+  @Test
+  public void testAdaptiveBloomFilterWhenOneValueExactlyFitsLargestCandidate() throws IOException {
+    // at this fpp the optimal size of one distinct value is exactly 64 bytes
+    double fpp = Math.pow(1 - Math.exp(-8.0 / 260), 8);
+    assertThat(BlockSplitBloomFilter.optimalNumOfBits(1, fpp) / 8).isEqualTo(64);
+
+    AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(64, 5, fpp, null);
+    adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(0));
+    assertWrittenBloomFilter(adaptiveBloomFilter, 1, 64);
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {0.001, 0.005, 0.01, 0.05, 0.1, 0.5})
+  public void testExpectedNDVIsLargestStepThatFits(double fpp) {
+    for (int numBytes = 64; numBytes <= 1024 * 1024; numBytes <<= 1) {
+      assertLargestStepThatFits(numBytes, fpp, AdaptiveBlockSplitBloomFilter.NDV_STEP);
+      if (numBytes <= 64 * 1024) {
+        assertLargestStepThatFits(numBytes, fpp, 1);
+      }
+    }
+  }
+
+  private static void assertLargestStepThatFits(int numBytes, double fpp, int ndvStep) {
+    int expectedNDV = AdaptiveBlockSplitBloomFilter.expectedNDV(numBytes, fpp, ndvStep);
+    assertThat(expectedNDV % ndvStep).isZero();
+    if (expectedNDV > 0) {
+      assertThat(BlockSplitBloomFilter.optimalNumOfBits(expectedNDV, fpp) / 8)
+          .as("numBytes=%d, fpp=%s, step=%d, ndv=%d", numBytes, fpp, ndvStep, expectedNDV)
+          .isLessThanOrEqualTo(numBytes);
+    }
+    assertThat(BlockSplitBloomFilter.optimalNumOfBits(expectedNDV + ndvStep, fpp) / 8)
+        .as("numBytes=%d, fpp=%s, step=%d, ndv=%d", numBytes, fpp, ndvStep, expectedNDV + ndvStep)
+        .isGreaterThan(numBytes);
+  }
+
+  @Test
+  @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  public void testExpectedNDVTerminatesAtUpperBound() {
+    // optimalNumOfBits saturates at UPPER_BOUND_BYTES, so the search must stop there
+    assertThat(AdaptiveBlockSplitBloomFilter.expectedNDV(
+            BlockSplitBloomFilter.UPPER_BOUND_BYTES, 0.01, AdaptiveBlockSplitBloomFilter.NDV_STEP))
+        .isEqualTo(110_906_000);
   }
 
   /**
