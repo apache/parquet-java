@@ -19,6 +19,7 @@
 package org.apache.parquet.filter2.bloomfilterlevel;
 
 import static org.apache.parquet.filter2.predicate.FilterApi.binaryColumn;
+import static org.apache.parquet.filter2.predicate.FilterApi.booleanColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.doubleColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.eq;
 import static org.apache.parquet.filter2.predicate.FilterApi.floatColumn;
@@ -33,6 +34,7 @@ import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.column.values.bloomfilter.BlockSplitBloomFilter;
 import org.apache.parquet.column.values.bloomfilter.BloomFilter;
 import org.apache.parquet.filter2.predicate.Operators.BinaryColumn;
+import org.apache.parquet.filter2.predicate.Operators.BooleanColumn;
 import org.apache.parquet.filter2.predicate.Operators.DoubleColumn;
 import org.apache.parquet.filter2.predicate.Operators.FloatColumn;
 import org.apache.parquet.hadoop.BloomFilterReader;
@@ -101,6 +103,21 @@ public class TestBloomFilterImpl {
 
     Set<Binary> values = new HashSet<>();
     values.add(FLOAT16_NAN);
+    assertThat(BloomFilterImpl.canDrop(in(column, values), List.of(meta), reader))
+        .isFalse();
+  }
+
+  @Test
+  public void testBooleanDoesNotDrop() {
+    BooleanColumn column = booleanColumn("boolean_column");
+    ColumnChunkMetaData meta = columnMeta("boolean_column", PrimitiveTypeName.BOOLEAN);
+    BloomFilterReader reader = bloomFilterReader(meta, new BlockSplitBloomFilter(0));
+
+    assertThat(BloomFilterImpl.canDrop(eq(column, true), List.of(meta), reader))
+        .isFalse();
+
+    Set<Boolean> values = new HashSet<>();
+    values.add(true);
     assertThat(BloomFilterImpl.canDrop(in(column, values), List.of(meta), reader))
         .isFalse();
   }
