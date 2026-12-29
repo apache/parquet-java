@@ -104,6 +104,7 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
@@ -889,6 +890,43 @@ public class ParquetRewriterTest {
             () -> testMergeTwoFilesWithDifferentSchemaSetup(null, ImmutableMap.of("Name", "DocId"), null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Renamed column target name 'DocId' is already present in a schema");
+  }
+
+  @Test
+  void testNullifyChildOfRenamedGroup(@TempDir java.nio.file.Path tempDir) throws IOException {
+    MessageType schema = MessageTypeParser.parseMessageType(
+        "message m { optional group loc { optional double lat; optional double lon; } }");
+    Path input = new Path(tempDir.resolve("coordinates.parquet").toUri());
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(input)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      writer.write(factory.newGroup());
+      Group row = factory.newGroup();
+      row.addGroup("loc").append("lat", 1.0).append("lon", 2.0);
+      writer.write(row);
+    }
+
+    RewriteOptions options = createBuilder(ImmutableList.of(input))
+        .renameColumns(ImmutableMap.of("loc", "location"))
+        .mask(ImmutableMap.of("loc.lat", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    try (ParquetRewriter rewrite = new ParquetRewriter(options)) {
+      rewrite.processBlocks();
+    }
+
+    try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
+        .withConf(conf)
+        .build()) {
+      assertThat(reader.read().getFieldRepetitionCount("location")).isZero();
+      Group location = reader.read().getGroup("location", 0);
+      assertThat(location.getFieldRepetitionCount("lat")).isZero();
+      assertThat(location.getDouble("lon", 0)).isEqualTo(2.0);
+      assertThat(reader.read()).isNull();
+    }
   }
 
   @Test
