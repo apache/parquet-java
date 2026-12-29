@@ -598,32 +598,34 @@ public class ParquetFileReader implements Closeable {
       throw new RuntimeException(filePath + " is not a Parquet file (length is too low: " + fileLen + ")");
     }
 
-    // Read footer length and magic string - with a single seek
-    byte[] magic = new byte[MAGIC.length];
-    long fileMetadataLengthIndex = fileLen - magic.length - FOOTER_LENGTH_SIZE;
+    // Read footer length and magic string - with a single seek and read
+    byte[] footerLengthAndMagic = new byte[FOOTER_LENGTH_SIZE + MAGIC.length];
+    long fileMetadataLengthIndex = fileLen - footerLengthAndMagic.length;
     LOG.debug("reading footer index at {}", fileMetadataLengthIndex);
     f.seek(fileMetadataLengthIndex);
-    long readFileMetadataLength = readIntLittleEndian(f) & 0xFFFFFFFFL;
+    f.readFully(footerLengthAndMagic);
+    long readFileMetadataLength = readIntLittleEndian(footerLengthAndMagic, 0) & 0xFFFFFFFFL;
     if (readFileMetadataLength > Integer.MAX_VALUE) {
       throw new RuntimeException("footer is too large: " + readFileMetadataLength + "to be read");
     }
     int fileMetadataLength = (int) readFileMetadataLength;
 
-    f.readFully(magic);
-
     boolean encryptedFooterMode;
-    if (Arrays.equals(MAGIC, magic)) {
+    if (Arrays.equals(
+        MAGIC, 0, MAGIC.length, footerLengthAndMagic, FOOTER_LENGTH_SIZE, footerLengthAndMagic.length)) {
       encryptedFooterMode = false;
-    } else if (Arrays.equals(EFMAGIC, magic)) {
+    } else if (Arrays.equals(
+        EFMAGIC, 0, EFMAGIC.length, footerLengthAndMagic, FOOTER_LENGTH_SIZE, footerLengthAndMagic.length)) {
       encryptedFooterMode = true;
     } else {
+      byte[] magic = Arrays.copyOfRange(footerLengthAndMagic, FOOTER_LENGTH_SIZE, footerLengthAndMagic.length);
       throw new RuntimeException(filePath + " is not a Parquet file. Expected magic number at tail, but found "
           + Arrays.toString(magic));
     }
 
     long fileMetadataIndex = fileMetadataLengthIndex - fileMetadataLength;
     LOG.debug("read footer length: {}, footer index: {}", fileMetadataLength, fileMetadataIndex);
-    if (fileMetadataIndex < magic.length || fileMetadataIndex >= fileMetadataLengthIndex) {
+    if (fileMetadataIndex < MAGIC.length || fileMetadataIndex >= fileMetadataLengthIndex) {
       throw new RuntimeException("corrupted file: the footer index is not within the file: " + fileMetadataIndex);
     }
     f.seek(fileMetadataIndex);
