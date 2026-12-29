@@ -151,20 +151,19 @@ public class BloomFilterImpl implements FilterPredicate.Visitor<Boolean> {
     if (containsNaNLiteral(meta, values)) {
       return BLOCK_MIGHT_MATCH;
     }
-
-    try {
-      BloomFilter bloomFilter = bloomFilterReader.readBloomFilter(meta);
-      if (bloomFilter != null) {
-        for (T value : values) {
-          if (bloomFilter.findHash(bloomFilter.hash(value))) {
-            return BLOCK_MIGHT_MATCH;
-          }
-        }
-        return BLOCK_CANNOT_MATCH;
-      }
-    } catch (RuntimeException e) {
-      LOG.warn(e.getMessage());
+    if (meta.getPrimitiveType().getPrimitiveTypeName() == PrimitiveTypeName.BOOLEAN) {
+      // BOOLEAN values can't be hashed, so the bloom filter isn't helpful
       return BLOCK_MIGHT_MATCH;
+    }
+
+    BloomFilter bloomFilter = bloomFilterReader.readBloomFilter(meta);
+    if (bloomFilter != null) {
+      for (T value : values) {
+        if (bloomFilter.findHash(bloomFilter.hash(value))) {
+          return BLOCK_MIGHT_MATCH;
+        }
+      }
+      return BLOCK_CANNOT_MATCH;
     }
     return BLOCK_MIGHT_MATCH;
   }

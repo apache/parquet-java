@@ -26,28 +26,43 @@ import static org.apache.parquet.filter2.predicate.FilterApi.floatColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.in;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.Path;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.column.values.bloomfilter.BlockSplitBloomFilter;
 import org.apache.parquet.column.values.bloomfilter.BloomFilter;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.filter2.compat.FilterCompat;
 import org.apache.parquet.filter2.predicate.Operators.BinaryColumn;
 import org.apache.parquet.filter2.predicate.Operators.BooleanColumn;
 import org.apache.parquet.filter2.predicate.Operators.DoubleColumn;
 import org.apache.parquet.filter2.predicate.Operators.FloatColumn;
 import org.apache.parquet.hadoop.BloomFilterReader;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.hadoop.example.GroupReadSupport;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
+import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestBloomFilterImpl {
   private static final double DOUBLE_NAN = Double.longBitsToDouble(0x7ff8000000000001L);
@@ -120,6 +135,47 @@ public class TestBloomFilterImpl {
     values.add(true);
     assertThat(BloomFilterImpl.canDrop(in(column, values), List.of(meta), reader))
         .isFalse();
+  }
+
+  @Test
+  public void testInOnBooleanColumnWithBloomFilter(@TempDir java.nio.file.Path tempDir) throws IOException {
+    Configuration conf = new Configuration();
+    Path path = new Path(tempDir.resolve("boolean.parquet").toUri());
+    MessageType schema = Types.buildMessage()
+        .required(PrimitiveTypeName.INT32)
+        .named("id")
+        .required(PrimitiveTypeName.BOOLEAN)
+        .named("flag")
+        .named("msg");
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(path)
+        .withConf(conf)
+        .withType(schema)
+        .withBloomFilterEnabled(true)
+        .build()) {
+      for (int i = 0; i < 10; i++) {
+        writer.write(factory.newGroup().append("id", i).append("flag", i % 5 == 0));
+      }
+    }
+
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(path, conf))) {
+      ColumnChunkMetaData flag =
+          reader.getFooter().getBlocks().get(0).getColumns().get(1);
+      assertThat(reader.readBloomFilter(flag)).isNotNull();
+    }
+
+    Set<Boolean> values = new HashSet<>();
+    values.add(true);
+    List<Integer> ids = new ArrayList<>();
+    try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), path)
+        .withConf(conf)
+        .withFilter(FilterCompat.get(in(booleanColumn("flag"), values)))
+        .build()) {
+      for (Group group = reader.read(); group != null; group = reader.read()) {
+        ids.add(group.getInteger("id", 0));
+      }
+    }
+    assertThat(ids).containsExactly(0, 5);
   }
 
   private static ColumnChunkMetaData columnMeta(String name, PrimitiveTypeName type) {
