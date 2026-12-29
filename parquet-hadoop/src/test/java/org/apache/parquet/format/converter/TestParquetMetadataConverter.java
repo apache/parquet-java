@@ -96,6 +96,8 @@ import org.apache.parquet.example.Paper;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.NanoTime;
 import org.apache.parquet.example.data.simple.SimpleGroup;
+import org.apache.parquet.filter2.predicate.FilterApi;
+import org.apache.parquet.filter2.statisticslevel.StatisticsFilter;
 import org.apache.parquet.format.BoundingBox;
 import org.apache.parquet.format.ColumnChunk;
 import org.apache.parquet.format.ColumnMetaData;
@@ -487,6 +489,56 @@ public class TestParquetMetadataConverter {
         .isNull();
     assertThat(ParquetMetadataConverter.fromParquetColumnIndex(plain, index))
         .isNotNull();
+
+    // Legacy min/max use signed order independently of the column order.
+    bounds.unsetMin_value();
+    bounds.unsetMax_value();
+    Statistics<?> legacy = converter.fromParquetStatistics(Version.FULL_VERSION, bounds, future);
+    assertThat(legacy.genericGetMin()).isEqualTo(1000);
+    assertThat(legacy.genericGetMax()).isEqualTo(2000);
+  }
+
+  @Test
+  public void testUnknownLogicalTypeWithUtf8FallbackIgnoresBounds() {
+    // Under a case-insensitive order, ["b", "Z"] has bounds "b" and "Z".
+    // In physical byte order "Z" matches the predicate even though "b" does not.
+    ColumnChunkMetaData column = unknownLogicalTypeColumn(ConvertedType.UTF8, "b", "Z");
+    assertThat(column.getPrimitiveType().getLogicalTypeAnnotation()).isEqualTo(stringType());
+    assertThat(StatisticsFilter.canDrop(
+            FilterApi.lt(FilterApi.binaryColumn("c"), Binary.fromString("a")), List.of(column)))
+        .isFalse();
+    assertThat(column.getPrimitiveType().columnOrder()).isEqualTo(ColumnOrder.undefined());
+  }
+
+  @Test
+  public void testUnknownLogicalTypeIgnoresEqualBounds() {
+    // With case-insensitive ordering, "A" can be both bounds for ["A", "a"].
+    ColumnChunkMetaData column = unknownLogicalTypeColumn(null, "A", "A");
+    assertThat(StatisticsFilter.canDrop(
+            FilterApi.eq(FilterApi.binaryColumn("c"), Binary.fromString("a")), List.of(column)))
+        .isFalse();
+    assertThat(column.getStatistics().hasNonNullValue()).isFalse();
+  }
+
+  private ColumnChunkMetaData unknownLogicalTypeColumn(ConvertedType fallback, String min, String max) {
+    ParquetMetadataConverter converter = new ParquetMetadataConverter();
+    SchemaElement field = new SchemaElement("c")
+        .setRepetition_type(FieldRepetitionType.OPTIONAL)
+        .setType(Type.BYTE_ARRAY)
+        .setLogicalType(new LogicalType())
+        .setConverted_type(fallback);
+    MessageType schema = converter.fromParquetSchema(
+        List.of(new SchemaElement("Message").setNum_children(1), field),
+        List.of(org.apache.parquet.format.ColumnOrder.TYPE_ORDER(new TypeDefinedOrder())));
+    PrimitiveType type = schema.getType("c").asPrimitiveType();
+    org.apache.parquet.format.Statistics bounds = new org.apache.parquet.format.Statistics()
+        .setMin_value(Binary.fromString(min).getBytes())
+        .setMax_value(Binary.fromString(max).getBytes())
+        .setNull_count(1);
+    Statistics<?> stats = converter.fromParquetStatistics(Version.FULL_VERSION, bounds, type);
+    assertThat(stats.getNumNulls()).isEqualTo(1);
+    return ColumnChunkMetaData.get(
+        ColumnPath.get("c"), type, CompressionCodecName.UNCOMPRESSED, null, Set.of(), stats, 0, 0, 3, 0, 0);
   }
 
   @Test
