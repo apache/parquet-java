@@ -20,7 +20,76 @@
 Apache Avro integration
 ======
 
-**TODO**: Add description and examples how to use parquet-avro
+Use `AvroParquetWriter` and `AvroParquetReader` to write and read Avro records
+in Parquet files.
+
+## Write and read a local file
+
+This example uses an Avro `GenericRecord`, so it needs no generated classes.
+Include `org.apache.parquet:parquet-avro`, `org.apache.hadoop:hadoop-client-api`
+and `org.apache.hadoop:hadoop-client-runtime` on the classpath. Even for a local
+file, the compiler needs Hadoop types to resolve overloaded builder methods.
+
+Close the writer before opening the reader so the file footer is complete.
+The reader returns `null` at the end of the file. The example leaves
+`person.parquet` in a new temporary directory for inspection.
+
+```java
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.apache.avro.Schema;
+import org.apache.avro.SchemaBuilder;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.conf.PlainParquetConfiguration;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
+
+public class ParquetAvroRoundTrip {
+  public static void main(String[] args) throws IOException {
+    Schema schema = SchemaBuilder.record("Person")
+        .fields()
+        .requiredString("name")
+        .endRecord();
+
+    Path dir = Files.createTempDirectory("parquet-avro-example-");
+    Path path = dir.resolve("person.parquet");
+    PlainParquetConfiguration conf = new PlainParquetConfiguration();
+
+    try (ParquetWriter<GenericRecord> writer =
+        AvroParquetWriter.<GenericRecord>builder(new LocalOutputFile(path))
+            .withSchema(schema)
+            .withConf(conf)
+            .build()) {
+      GenericRecord record = new GenericData.Record(schema);
+      record.put("name", "Alice");
+      writer.write(record);
+    }
+
+    try (ParquetReader<GenericRecord> reader =
+        AvroParquetReader.<GenericRecord>builder(new LocalInputFile(path))
+            .withDataModel(GenericData.get())
+            .withConf(conf)
+            .build()) {
+      GenericRecord record;
+      while ((record = reader.read()) != null) {
+        System.out.println(record);
+      }
+    }
+  }
+}
+```
+
+Expected output:
+
+```text
+{"name": "Alice"}
+```
 
 ## Available options via Hadoop Configuration
 
