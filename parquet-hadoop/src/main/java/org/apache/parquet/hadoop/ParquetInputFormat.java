@@ -658,7 +658,12 @@ class ClientSideMetadataSplitStrategy {
      */
     private boolean checkBelongingToANewHDFSBlock(BlockMetaData rowGroupMetadata) {
       boolean isNewHdfsBlock = false;
-      long rowGroupMidPoint = rowGroupMetadata.getStartingPos() + (rowGroupMetadata.getCompressedSize() / 2);
+      // Column chunks can be stored in a different order than the schema.
+      long rowGroupStart = rowGroupMetadata.getColumns().stream()
+          .mapToLong(ColumnChunkMetaData::getStartingPos)
+          .min()
+          .orElseThrow();
+      long rowGroupMidPoint = rowGroupStart + (rowGroupMetadata.getCompressedSize() / 2);
 
       // if mid point is not in the current HDFS block any more, return true
       while (rowGroupMidPoint > getHDFSBlockEndingPosition(currentMidPointHDFSBlockIndex)) {
@@ -672,11 +677,11 @@ class ClientSideMetadataSplitStrategy {
                   + getHDFSBlockEndingPosition(currentMidPointHDFSBlockIndex - 1));
       }
 
-      while (rowGroupMetadata.getStartingPos() > getHDFSBlockEndingPosition(currentStartHdfsBlockIndex)) {
+      while (rowGroupStart > getHDFSBlockEndingPosition(currentStartHdfsBlockIndex)) {
         currentStartHdfsBlockIndex++;
         if (currentStartHdfsBlockIndex >= hdfsBlocks.length)
           throw new ParquetDecodingException("The row group does not start in this file: row group offset is "
-              + rowGroupMetadata.getStartingPos()
+              + rowGroupStart
               + " but the end of hdfs blocks of file is "
               + getHDFSBlockEndingPosition(currentStartHdfsBlockIndex));
       }
