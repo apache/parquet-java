@@ -677,7 +677,6 @@ public class ParquetRewriter implements Closeable {
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
           } else {
             Preconditions.checkState(
@@ -746,7 +745,6 @@ public class ParquetRewriter implements Closeable {
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
           } else {
             Preconditions.checkState(
@@ -786,7 +784,7 @@ public class ParquetRewriter implements Closeable {
         blockRowCount);
 
     if (isColumnStatisticsMalformed) {
-      // All the column statistics are invalid, so we need to overwrite the column statistics
+      // Keep the original chunk statistics when the page statistics cannot be reconstructed.
       writer.invalidateStatistics(chunk.getStatistics());
     }
   }
@@ -810,9 +808,15 @@ public class ParquetRewriter implements Closeable {
             "There are more pages " + pageIndex + " found in the column than in the columnIndex "
                 + columnIndex.getNullPages().size());
       }
+      // null_counts is optional. Fall back to chunk statistics for all pages in this
+      // column so an unknown count is never written as zero.
+      List<Long> nullCounts = columnIndex.getNullCounts();
+      if (nullCounts == null) {
+        return null;
+      }
       org.apache.parquet.column.statistics.Statistics.Builder statsBuilder =
           org.apache.parquet.column.statistics.Statistics.getBuilderForReading(type);
-      statsBuilder.withNumNulls(columnIndex.getNullCounts().get(pageIndex));
+      statsBuilder.withNumNulls(nullCounts.get(pageIndex));
       List<Long> nanCounts = columnIndex.getNanCounts();
       if (nanCounts != null && pageIndex < nanCounts.size()) {
         statsBuilder.withNanCount(nanCounts.get(pageIndex));
