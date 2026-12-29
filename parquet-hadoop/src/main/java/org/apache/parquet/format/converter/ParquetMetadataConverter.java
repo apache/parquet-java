@@ -2718,7 +2718,9 @@ public class ParquetMetadataConverter {
     }
     return new org.apache.parquet.column.statistics.SizeStatistics(
         type,
-        statistics.getUnencoded_byte_array_data_bytes(),
+        statistics.isSetUnencoded_byte_array_data_bytes()
+            ? statistics.getUnencoded_byte_array_data_bytes()
+            : -1L,
         statistics.getRepetition_level_histogram(),
         statistics.getDefinition_level_histogram());
   }

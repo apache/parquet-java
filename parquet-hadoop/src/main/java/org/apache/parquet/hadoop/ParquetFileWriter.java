@@ -1961,7 +1961,8 @@ public class ParquetFileWriter implements AutoCloseable {
             offsets.dictionaryPageOffset,
             chunk.getValueCount(),
             chunk.getTotalSize(),
-            chunk.getTotalUncompressedSize()));
+            chunk.getTotalUncompressedSize(),
+            chunk.getSizeStatistics()));
 
         blockUncompressedSize += chunk.getTotalUncompressedSize();
       }
@@ -2020,7 +2021,8 @@ public class ParquetFileWriter implements AutoCloseable {
           offsets.dictionaryPageOffset,
           chunk.getValueCount(),
           chunk.getTotalSize(),
-          chunk.getTotalUncompressedSize()));
+          chunk.getTotalUncompressedSize(),
+          chunk.getSizeStatistics()));
 
       currentBlock.setTotalByteSize(currentBlock.getTotalByteSize() + chunk.getTotalUncompressedSize());
     });

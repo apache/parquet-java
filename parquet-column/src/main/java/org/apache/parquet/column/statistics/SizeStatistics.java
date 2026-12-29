@@ -44,7 +44,7 @@ public class SizeStatistics {
   /**
    * Whether the statistics has valid value.
    *
-   * It is true by default. Only set to false while it fails to merge statistics.
+   * False when collection is disabled or a merge encountered missing or invalid statistics.
    */
   private boolean valid = true;
 
@@ -137,7 +137,8 @@ public class SizeStatistics {
    * Create a SizeStatistics.
    *
    * @param type physical type of the column associated with this statistics
-   * @param unencodedByteArrayDataBytes number of physical bytes stored for BYTE_ARRAY data values assuming no encoding
+   * @param unencodedByteArrayDataBytes number of physical bytes stored for BYTE_ARRAY data values assuming no encoding,
+   *                                     or -1 if the count is unknown
    * @param repetitionLevelHistogram histogram for all repetition levels if non-empty
    * @param definitionLevelHistogram histogram for all definition levels if non-empty
    */
@@ -173,7 +174,11 @@ public class SizeStatistics {
     }
 
     Preconditions.checkArgument(type.equals(other.type), "Cannot merge SizeStatistics of different types");
-    unencodedByteArrayDataBytes = Math.addExact(unencodedByteArrayDataBytes, other.unencodedByteArrayDataBytes);
+    if (unencodedByteArrayDataBytes < 0 || other.unencodedByteArrayDataBytes < 0) {
+      unencodedByteArrayDataBytes = -1L;
+    } else {
+      unencodedByteArrayDataBytes = Math.addExact(unencodedByteArrayDataBytes, other.unencodedByteArrayDataBytes);
+    }
 
     if (other.repetitionLevelHistogram.isEmpty()) {
       repetitionLevelHistogram.clear();
@@ -225,10 +230,12 @@ public class SizeStatistics {
    * {@link org.apache.parquet.format.SizeStatistics}
    *
    * @return unencoded and uncompressed byte size of the BYTE_ARRAY column,
-   * or empty for other types.
+   * or empty if the count is unknown or the column has a different type.
    */
   public Optional<Long> getUnencodedByteArrayDataBytes() {
-    if (type.getPrimitiveTypeName() != PrimitiveType.PrimitiveTypeName.BINARY) {
+    if (!valid
+        || type.getPrimitiveTypeName() != PrimitiveType.PrimitiveTypeName.BINARY
+        || unencodedByteArrayDataBytes < 0) {
       return Optional.empty();
     }
     return Optional.of(unencodedByteArrayDataBytes);
@@ -271,11 +278,13 @@ public class SizeStatistics {
    * @return a new independent statistics instance of this class.
    */
   public SizeStatistics copy() {
-    return new SizeStatistics(
+    SizeStatistics copy = new SizeStatistics(
         type,
         unencodedByteArrayDataBytes,
         new LongArrayList(repetitionLevelHistogram),
         new LongArrayList(definitionLevelHistogram));
+    copy.valid = valid;
+    return copy;
   }
 
   /**
