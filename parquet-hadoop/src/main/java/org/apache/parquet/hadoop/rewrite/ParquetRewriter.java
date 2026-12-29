@@ -535,6 +535,7 @@ public class ParquetRewriter implements Closeable {
             reader,
             blockIdx,
             descriptorOriginal,
+            descriptorRenamed,
             chunk,
             writer,
             newCodecName,
@@ -961,6 +962,7 @@ public class ParquetRewriter implements Closeable {
       TransParquetFileReader reader,
       int blockIndex,
       ColumnDescriptor descriptor,
+      ColumnDescriptor outputDescriptor,
       ColumnChunkMetaData chunk,
       ParquetFileWriter writer,
       CompressionCodecName newCodecName,
@@ -997,7 +999,7 @@ public class ParquetRewriter implements Closeable {
         nullColumnEncryptor,
         numBlocksRewritten);
     ColumnWriteStore cStore = props.newColumnWriteStore(newSchema, cPageStore);
-    ColumnWriter cWriter = cStore.getColumnWriter(descriptor);
+    ColumnWriter cWriter = cStore.getColumnWriter(outputDescriptor);
 
     for (long i = 0; i < totalChunkValues; i++) {
       int rlvl = cReader.getCurrentRepetitionLevel();
