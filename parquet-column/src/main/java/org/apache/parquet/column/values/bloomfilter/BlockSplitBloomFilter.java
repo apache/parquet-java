@@ -139,7 +139,7 @@ public class BlockSplitBloomFilter implements BloomFilter {
       this.minimumBytes = minimumBytes;
     }
 
-    if (maximumBytes > LOWER_BOUND_BYTES && maximumBytes < UPPER_BOUND_BYTES) {
+    if (maximumBytes >= LOWER_BOUND_BYTES && maximumBytes < UPPER_BOUND_BYTES) {
       this.maximumBytes = maximumBytes;
     }
 
@@ -211,7 +211,8 @@ public class BlockSplitBloomFilter implements BloomFilter {
       numBytes = Integer.highestOneBit(numBytes) << 1;
     }
     if (numBytes > maximumBytes || numBytes < 0) {
-      numBytes = maximumBytes;
+      // keep the bitset size a power of 2 when capping it at maximumBytes
+      numBytes = Integer.highestOneBit(maximumBytes);
     }
     this.bitset = new byte[numBytes];
     this.intBuffer = ByteBuffer.wrap(bitset).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
@@ -284,7 +285,7 @@ public class BlockSplitBloomFilter implements BloomFilter {
   public static int optimalNumOfBits(long n, double p) {
     Preconditions.checkArgument((p > 0.0 && p < 1.0), "FPP should be less than 1.0 and great than 0.0");
     final double m = -8 * n / Math.log(1 - Math.pow(p, 1.0 / 8));
-    int numBits = (int) m;
+    int numBits = (int) Math.ceil(m);
 
     // Handle overflow.
     if (numBits > UPPER_BOUND_BYTES << 3 || m < 0) {
@@ -292,7 +293,7 @@ public class BlockSplitBloomFilter implements BloomFilter {
     }
 
     // Round numBits up to (k * BITS_PER_BLOCK)
-    numBits = (numBits + BITS_PER_BLOCK - 1) & ~BITS_PER_BLOCK;
+    numBits = (numBits + BITS_PER_BLOCK - 1) & ~(BITS_PER_BLOCK - 1);
 
     if (numBits < (LOWER_BOUND_BYTES << 3)) {
       numBits = LOWER_BOUND_BYTES << 3;

@@ -640,7 +640,8 @@ public class TestParquetWriter {
       BlockMetaData blockMetaData = reader.getFooter().getBlocks().get(0);
       BloomFilter bloomFilter = reader.getBloomFilterDataReader(blockMetaData)
           .readBloomFilter(blockMetaData.getColumns().get(0));
-      assertThat(bloomFilter.getBitsetSize()).isEqualTo(maxBloomFilterBytes);
+      // the bitset size is kept a power of 2, so it is the largest power of 2 within maxBloomFilterBytes
+      assertThat(bloomFilter.getBitsetSize()).isEqualTo(1024 * 1024);
     }
   }
 
