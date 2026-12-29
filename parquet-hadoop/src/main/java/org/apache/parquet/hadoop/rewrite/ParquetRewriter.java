@@ -24,6 +24,11 @@ import static org.apache.parquet.crypto.ModuleCipherFactory.ModuleType;
 import static org.apache.parquet.hadoop.ParquetWriter.DEFAULT_BLOCK_SIZE;
 import static org.apache.parquet.hadoop.ParquetWriter.MAX_PADDING_SIZE_DEFAULT;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -302,7 +307,47 @@ public class ParquetRewriter implements Closeable {
             .reduce((a, b) -> a + "\n" + b)
             .orElse(""));
     allFiles.forEach(x -> result.putAll(x.getFileMetaData().getKeyValueMetaData()));
+    if (!renamedColumns.isEmpty()
+        && inputFiles.size() == 1
+        && inputFilesToJoin.isEmpty()
+        && (options.getPruneColumns() == null
+            || options.getPruneColumns().isEmpty())) {
+      result.computeIfPresent(
+          "org.apache.spark.sql.parquet.row.metadata", (key, schema) -> renameSparkFields(schema));
+    }
     return result;
+  }
+
+  // Spark prefers its serialized schema when inferring names. A stale name makes a populated
+  // column look missing. Only rename top-level fields that match the input schema.
+  private String renameSparkFields(String schema) {
+    ObjectMapper mapper = new ObjectMapper()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+    try {
+      JsonNode root = mapper.readTree(schema);
+      JsonNode fields = root.path("fields");
+      if (!"struct".equals(root.path("type").textValue())
+          || !fields.isArray()
+          || fields.size() != outSchema.getFieldCount()) {
+        return schema;
+      }
+      for (int i = 0; i < fields.size(); i++) {
+        JsonNode field = fields.get(i);
+        String name = outSchema.getFieldName(i);
+        if (!name.equals(field.path("name").textValue())) {
+          return schema;
+        }
+        if (renamedColumns.containsKey(name)) {
+          ((ObjectNode) field).put("name", renamedColumns.get(name));
+        }
+      }
+      return mapper.writeValueAsString(root);
+    } catch (JsonProcessingException e) {
+      // Spark can also store a legacy, non-JSON schema.
+      LOG.warn("Cannot update field names in the Spark schema. Keeping the original metadata.");
+      return schema;
+    }
   }
 
   private void ensureRowCount() {
