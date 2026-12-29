@@ -128,8 +128,8 @@ public class TestEncryptionOptions {
 
   private ErrorCollector errorCollector = new ErrorCollector();
   private InterOpTester interop = new InterOpTester();
-  private static final String CHANGESET = "40379b3";
-  private static final String PLAINTEXT_FOOTER_CTR_CHANGESET = "eedfad3f086678d282a00d8ff3cf8932d5d29af5";
+  // The C++ files written before apache/parquet-testing#65 start records with repetition level 1.
+  private static final String CHANGESET = "eedfad3f086678d282a00d8ff3cf8932d5d29af5";
 
   private static final byte[] FOOTER_ENCRYPTION_KEY = "0123456789012345".getBytes();
   private static final byte[][] COLUMN_ENCRYPTION_KEYS = {
@@ -532,10 +532,7 @@ public class TestEncryptionOptions {
         if (EncryptionConfiguration.ENCRYPT_COLUMNS_PLAIN_FOOTER_COMPLETE == encryptionConfiguration) {
           continue;
         }
-        boolean plaintextFooterCtr =
-            encryptionConfiguration == EncryptionConfiguration.ENCRYPT_COLUMNS_PLAINTEXT_FOOTER_CTR;
-        String changeset = plaintextFooterCtr ? PLAINTEXT_FOOTER_CTR_CHANGESET : CHANGESET;
-        Path file = interop.GetInterOpFile(getFileName(encryptionConfiguration), changeset);
+        Path file = interop.GetInterOpFile(getFileName(encryptionConfiguration), CHANGESET);
         LOG.info("==> Decryption configuration {}", decryptionConfiguration);
         FileDecryptionProperties fileDecryptionProperties = decryptionConfiguration.getDecryptionProperties();
 
