@@ -339,7 +339,7 @@ public class ParquetRewriter implements Closeable {
           return schema;
         }
         if (renamedColumns.containsKey(name)) {
-          ((ObjectNode) field).put("name", renamedColumns.get(name));
+          renameSparkField((ObjectNode) field, name, renamedColumns.get(name));
         }
       }
       return mapper.writeValueAsString(root);
@@ -347,6 +347,24 @@ public class ParquetRewriter implements Closeable {
       // Spark can also store a legacy, non-JSON schema.
       LOG.warn("Cannot update field names in the Spark schema. Keeping the original metadata.");
       return schema;
+    }
+  }
+
+  private static void renameSparkField(ObjectNode field, String name, String newName) {
+    field.put("name", newName);
+    // Spark 4 stores collations by field path, e.g. "tags.element" for an array of strings.
+    // Without the new prefix Spark falls back to binary comparison.
+    if (!(field.path("metadata").path("__COLLATIONS") instanceof ObjectNode collations)) {
+      return;
+    }
+    for (String path :
+        collations.properties().stream().map(Map.Entry::getKey).toList()) {
+      if (path.equals(name) || path.startsWith(name + ".")) {
+        String renamed = newName + path.substring(name.length());
+        if (!collations.has(renamed)) {
+          collations.set(renamed, collations.remove(path));
+        }
+      }
     }
   }
 
