@@ -445,6 +445,7 @@ public class RewriteOptions {
 
     /**
      * Set the columns to be renamed.
+     * Target names must be unique after trimming whitespace.
      * Renaming preserves all other schema properties.
      * <p>
      * Note that nested columns can't be renamed, in case of GroupType column only top level column can be renamed.
@@ -624,6 +625,7 @@ public class RewriteOptions {
                 .filter(x -> x.getValue() == MaskMode.NULLIFY)
                 .map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
+        Set<String> targetNames = new HashSet<>();
         renameColumns.forEach((colSrc, colDst) -> {
           Preconditions.checkArgument(
               colSrc != null && !colSrc.trim().isEmpty(), "Renamed column source name can't be empty");
@@ -634,6 +636,8 @@ public class RewriteOptions {
           Preconditions.checkArgument(
               !colSrc.contains(".") && !colDst.contains("."),
               "Renamed column can't be nested, in case of GroupType column only a top level column can be renamed");
+          String target = colDst.trim();
+          Preconditions.checkArgument(targetNames.add(target), "Duplicate rename target '%s'", target);
         });
       }
 
