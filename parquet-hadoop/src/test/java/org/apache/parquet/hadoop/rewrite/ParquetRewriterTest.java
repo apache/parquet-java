@@ -104,6 +104,7 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
@@ -534,6 +535,7 @@ public class ParquetRewriterTest {
   public void testNullifyNestedColumnsKeepsParentLevels() throws Exception {
     MessageType schema = MessageTypeParser.parseMessageType("message m {"
         + " required int64 id;"
+        + " optional group origin { optional double lat; }"
         + " optional group loc { optional double lat; optional double lon; }"
         + " optional group links { repeated binary fwd; } }");
     // The first row has null parents, so its levels differ from most other rows
@@ -547,6 +549,7 @@ public class ParquetRewriterTest {
       for (int i = 0; i < numRecord; i++) {
         Group group = factory.newGroup().append("id", (long) i);
         if (i % 3 != 0) {
+          group.addGroup("origin").append("lat", i + 0.5);
           group.addGroup("loc").append("lat", (double) i).append("lon", (double) -i);
         }
         if (i % 4 != 0) {
@@ -581,6 +584,12 @@ public class ParquetRewriterTest {
         assertThat(in).isNotNull();
         assertThat(out).isNotNull();
         assertThat(out.getLong("id", 0)).isEqualTo(in.getLong("id", 0));
+        // The first lat has the same name and type as loc.lat, but only loc.lat is masked.
+        assertThat(out.getFieldRepetitionCount("origin")).isEqualTo(in.getFieldRepetitionCount("origin"));
+        if (in.getFieldRepetitionCount("origin") > 0) {
+          assertThat(out.getGroup("origin", 0).getDouble("lat", 0))
+              .isEqualTo(in.getGroup("origin", 0).getDouble("lat", 0));
+        }
         assertThat(out.getFieldRepetitionCount("loc")).isEqualTo(in.getFieldRepetitionCount("loc"));
         if (in.getFieldRepetitionCount("loc") > 0) {
           Group outLoc = out.getGroup("loc", 0);
@@ -674,6 +683,51 @@ public class ParquetRewriterTest {
       assertThat(rows).isEqualTo(numRecord);
     }
     validateRowGroupRowCount();
+  }
+
+  @Test
+  void testNullifyOneOfTwoListsInTheSameGroup(@TempDir java.nio.file.Path tempDir) throws IOException {
+    MessageType schema = MessageTypeParser.parseMessageType("message m { optional group event {"
+        + " optional group scores (LIST) { repeated group list { optional int64 element; } }"
+        + " optional group ids (LIST) { repeated group list { optional int64 element; } } } }");
+    Path input = new Path(tempDir.resolve("lists.parquet").toUri());
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(input)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      Group row = new SimpleGroupFactory(schema).newGroup();
+      Group event = row.addGroup("event");
+      event.addGroup("scores").addGroup("list").append("element", 7L);
+      Group ids = event.addGroup("ids");
+      ids.addGroup("list").append("element", 8L);
+      ids.addGroup("list").append("element", 9L);
+      writer.write(row);
+    }
+
+    RewriteOptions options = createBuilder(ImmutableList.of(input))
+        .mask(ImmutableMap.of("event.ids.list.element", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    try (ParquetRewriter rewrite = new ParquetRewriter(options)) {
+      rewrite.processBlocks();
+    }
+
+    try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
+        .withConf(conf)
+        .build()) {
+      Group event = reader.read().getGroup("event", 0);
+      Group scores = event.getGroup("scores", 0);
+      assertThat(scores.getFieldRepetitionCount("list")).isOne();
+      assertThat(scores.getGroup("list", 0).getLong("element", 0)).isEqualTo(7L);
+      Group ids = event.getGroup("ids", 0);
+      assertThat(ids.getFieldRepetitionCount("list")).isEqualTo(2);
+      for (int i = 0; i < 2; i++) {
+        assertThat(ids.getGroup("list", i).getFieldRepetitionCount("element"))
+            .isZero();
+      }
+      assertThat(reader.read()).isNull();
+    }
   }
 
   private void testNullifyAndEncryptColumn(List<Path> inputPaths) throws Exception {

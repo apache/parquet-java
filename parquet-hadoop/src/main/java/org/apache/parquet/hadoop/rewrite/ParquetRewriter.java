@@ -1034,45 +1034,17 @@ public class ParquetRewriter implements Closeable {
   }
 
   private MessageType newSchema(MessageType schema, ColumnDescriptor descriptor) {
-    String[] path = descriptor.getPath();
-    Type type = schema.getType(path);
-    if (path.length == 1) {
-      return new MessageType(schema.getName(), type);
-    }
-
-    for (Type field : schema.getFields()) {
-      if (!field.isPrimitive()) {
-        Type newType = extractField(field.asGroupType(), type);
-        if (newType != null) {
-          return new MessageType(schema.getName(), newType);
-        }
-      }
-    }
-
-    // We should never hit this because 'type' is returned by schema.getType().
-    throw new RuntimeException("No field is found");
+    return new MessageType(schema.getName(), extractField(schema, descriptor.getPath(), 0));
   }
 
-  private Type extractField(GroupType candidate, Type targetField) {
-    if (targetField.equals(candidate)) {
-      return targetField;
+  private Type extractField(GroupType parent, String[] path, int depth) {
+    // Different groups can have identical leaves, such as the element of two lists.
+    Type field = parent.getType(path[depth]);
+    if (depth == path.length - 1) {
+      return field;
     }
-
-    // In case 'type' is a descendants of candidate
-    for (Type field : candidate.asGroupType().getFields()) {
-      if (field.isPrimitive()) {
-        if (field.equals(targetField)) {
-          return new GroupType(candidate.getRepetition(), candidate.getName(), targetField);
-        }
-      } else {
-        Type tempField = extractField(field.asGroupType(), targetField);
-        if (tempField != null) {
-          return new GroupType(candidate.getRepetition(), candidate.getName(), tempField);
-        }
-      }
-    }
-
-    return null;
+    Type child = extractField(field.asGroupType(), path, depth + 1);
+    return field.asGroupType().withNewFields(child);
   }
 
   private static final class DummyGroupConverter extends GroupConverter {
