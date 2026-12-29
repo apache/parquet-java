@@ -60,13 +60,13 @@ public class RewriteCommand extends BaseCommand {
 
   @Parameter(
       names = {"--mask-mode"},
-      description = "<mask mode: nullify>",
+      description = "Mask mode: nullify (requires --mask-columns)",
       required = false)
   String maskMode;
 
   @Parameter(
       names = {"--mask-columns"},
-      description = "<columns to be replaced with masked value>",
+      description = "Columns to mask (requires --mask-mode nullify)",
       required = false)
   List<String> maskColumns;
 
@@ -97,13 +97,18 @@ public class RewriteCommand extends BaseCommand {
     }
     Path outputPath = new Path(output);
 
-    // The builder below takes the job to validate all input parameters.
     RewriteOptions.Builder builder = new RewriteOptions.Builder(getConf(), inputPaths, outputPath);
 
-    // Mask columns if specified.
-    if (maskMode != null && maskMode.equals("nullify") && maskColumns != null && !maskColumns.isEmpty()) {
+    if (maskMode != null || maskColumns != null) {
+      Preconditions.checkArgument(maskMode != null, "--mask-mode is required with --mask-columns");
+      Preconditions.checkArgument(
+          maskColumns != null && !maskColumns.isEmpty(), "--mask-columns is required with --mask-mode");
+      Preconditions.checkArgument(
+          MaskMode.NULLIFY.getMode().equals(maskMode), "Only nullify is supported for --mask-mode");
+
       Map<String, MaskMode> maskModeMap = new HashMap<>();
       for (String maskColumn : maskColumns) {
+        Preconditions.checkArgument(!maskColumn.isBlank(), "--mask-columns requires non-blank column names");
         maskModeMap.put(maskColumn, MaskMode.NULLIFY);
       }
       builder.mask(maskModeMap);
