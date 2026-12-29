@@ -19,46 +19,39 @@
 
 ## Building
 
-You can build this project using maven:
+From the repository root, build the CLI and the modules it depends on:
 
+```sh
+./mvnw -pl parquet-cli -am -DskipTests clean package
 ```
-./mvnw clean install -DskipTests
-```
-
 
 ## Running
 
-The build produces a shaded Jar that can be run using the `hadoop` command:
+The shaded runtime jar declares its main class in the manifest. From the
+repository root, pass the command directly after the jar name:
 
-```
-hadoop jar parquet-cli-1.16.0-runtime.jar org.apache.parquet.cli.Main
-```
-
-For a shorter command-line invocation, add an alias to your shell like this:
-
-```
-alias parquet="hadoop jar /path/to/parquet-cli-1.16.0-runtime.jar org.apache.parquet.cli.Main --dollar-zero parquet"
+```sh
+hadoop jar parquet-cli/target/parquet-cli-*-runtime.jar version
 ```
 
-### Running without Hadoop
+### Running without the Hadoop command
 
-To run from the target directory instead of using the `hadoop` command, first copy the dependencies to a folder:
+To run the CLI with Java, add `dependency:copy-dependencies` to the build above.
+This copies the CLI dependencies to `parquet-cli/target/dependency`:
 
-```
-./mvnw dependency:copy-dependencies
-```
-
-Then, run the command-line and add `target/dependencies/*` to the classpath:
-
-```
-java -cp 'target/parquet-cli-1.16.0.jar:target/dependency/*' org.apache.parquet.cli.Main
+```sh
+./mvnw -pl parquet-cli -am -DskipTests clean package dependency:copy-dependencies
+java -cp 'parquet-cli/target/classes:parquet-cli/target/dependency/*' org.apache.parquet.cli.Main version
 ```
 
-Note that you shouldn't include the runtime jar used above into the classpath in this case.
-In that jar, the `org.apache.avro package` is relocated for avoiding conflict with Hadoop's one.
-That relocation changes method signatures, so it can cause `NoSuchMethodError` depending on the class loading order.
-See PARQUET-2142 for details.
+Keep the shaded runtime jar off this classpath. It relocates Avro classes, which
+changes method signatures and can cause a `NoSuchMethodError` (PARQUET-2142).
 
+Define this alias and run the examples below from the repository root:
+
+```sh
+alias parquet='java -cp "parquet-cli/target/classes:parquet-cli/target/dependency/*" org.apache.parquet.cli.Main --dollar-zero parquet'
+```
 
 ### Help
 
