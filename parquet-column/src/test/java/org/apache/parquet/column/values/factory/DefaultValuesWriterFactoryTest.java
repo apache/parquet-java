@@ -848,6 +848,23 @@ public class DefaultValuesWriterFactoryTest {
     return factory;
   }
 
+  @Test
+  public void testColumnWiseDictionaryPageSize() throws Exception {
+    ValuesWriterFactory factory = getDefaultFactory(ParquetProperties.builder()
+        .withDictionaryPageSize(1024)
+        .withDictionaryPageSize("int32_large_dict", 4096)
+        .build());
+
+    assertThat(getDictionaryWriterField(
+            factory.newValuesWriter(createColumnDescriptor(INT32, "int32_large_dict")),
+            "maxDictionaryByteSize"))
+        .isEqualTo(4096);
+    assertThat(getDictionaryWriterField(
+            factory.newValuesWriter(createColumnDescriptor(INT32, "int32_default_dict")),
+            "maxDictionaryByteSize"))
+        .isEqualTo(1024);
+  }
+
   private void validateWriterType(ValuesWriter writer, Class<? extends ValuesWriter> valuesWriterClass) {
     assertThat(writer).isInstanceOf(valuesWriterClass);
   }
@@ -906,10 +923,14 @@ public class DefaultValuesWriterFactoryTest {
   }
 
   private static ByteBufferAllocator getDictionaryWriterAllocator(ValuesWriter writer) throws Exception {
+    return (ByteBufferAllocator) getDictionaryWriterField(writer, "allocator");
+  }
+
+  private static Object getDictionaryWriterField(ValuesWriter writer, String fieldName) throws Exception {
     FallbackValuesWriter fallback = (FallbackValuesWriter) writer;
     DictionaryValuesWriter dictWriter = (DictionaryValuesWriter) fallback.initialWriter;
-    Field allocatorField = DictionaryValuesWriter.class.getDeclaredField("allocator");
-    allocatorField.setAccessible(true);
-    return (ByteBufferAllocator) allocatorField.get(dictWriter);
+    Field field = DictionaryValuesWriter.class.getDeclaredField(fieldName);
+    field.setAccessible(true);
+    return field.get(dictWriter);
   }
 }

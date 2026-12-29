@@ -1385,6 +1385,42 @@ public class TestParquetWriter {
   }
 
   @SuppressWarnings("unchecked")
+  @Test
+  public void outputFormatColumnDictionaryPageSizeOverridesDefaultForOneColumn() throws Exception {
+    MessageType schema = Types.buildMessage()
+        .required(BINARY)
+        .as(stringType())
+        .named("col_a")
+        .required(BINARY)
+        .as(stringType())
+        .named("col_b")
+        .named("test");
+    Path path = newTempPath();
+    Configuration conf = new Configuration();
+    conf.setInt(ParquetOutputFormat.DICTIONARY_PAGE_SIZE, 1024);
+    conf.setInt(ParquetOutputFormat.DICTIONARY_PAGE_SIZE + "#col_a", 1024 * 1024);
+    GroupWriteSupport.setSchema(schema, conf);
+
+    SimpleGroupFactory f = new SimpleGroupFactory(schema);
+    RecordWriter<Void, Group> writer =
+        new ParquetOutputFormat<>(new GroupWriteSupport()).getRecordWriter(conf, path, UNCOMPRESSED);
+    try {
+      for (int i = 0; i < 10_000; i++) {
+        String value = String.format("value-%04d", i % 1_000);
+        writer.write(null, f.newGroup().append("col_a", value).append("col_b", value));
+      }
+    } finally {
+      writer.close(null);
+    }
+
+    Map<String, Boolean> hasDictionaryPage = new HashMap<>();
+    for (ColumnChunkMetaData col :
+        readFooter(conf, path, NO_FILTER).getBlocks().get(0).getColumns()) {
+      hasDictionaryPage.put(col.getPath().toDotString(), col.hasDictionaryPage());
+    }
+    assertThat(hasDictionaryPage).containsEntry("col_a", true).containsEntry("col_b", false);
+  }
+
   private Map<String, CompressionCodecName> writeAndReadCodecsViaOutputFormat(
       MessageType schema, CompressionCodecName defaultCodec, Job job, Path file) throws Exception {
     Configuration conf = job.getConfiguration();

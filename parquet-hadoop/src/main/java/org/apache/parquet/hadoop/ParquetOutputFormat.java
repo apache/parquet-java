@@ -551,6 +551,10 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
         .withColumnConfig(
             ENABLE_DICTIONARY, key -> conf.getBoolean(key, false), propsBuilder::withDictionaryEncoding)
         .withColumnConfig(
+            DICTIONARY_PAGE_SIZE,
+            key -> conf.getInt(key, ParquetProperties.DEFAULT_DICTIONARY_PAGE_SIZE),
+            propsBuilder::withDictionaryPageSize)
+        .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(
             BLOOM_FILTER_EXPECTED_NDV, key -> conf.getLong(key, -1L), propsBuilder::withBloomFilterNDV)

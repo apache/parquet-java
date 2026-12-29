@@ -117,7 +117,15 @@ conf.set("parquet.enable.dictionary#column.path", false);
 **Property:** `parquet.dictionary.page.size`  
 **Description:** The dictionary page size works like the page size but for dictionary.  
 There is one dictionary page per column per row group when dictionary encoding is used.  
-**Default value:** `1048576` (1 MB)
+It is possible to set the dictionary page size for some columns by specifying the column name in the property.  
+**Default value:** `1048576` (1 MB)  
+**Example:**
+```java
+// Set the dictionary page size to 1 MB for all columns
+conf.setInt("parquet.dictionary.page.size", 1048576);
+// Set the dictionary page size to 8 MB for 'column.path'
+conf.setInt("parquet.dictionary.page.size#column.path", 8388608);
+```
 
 ---
 

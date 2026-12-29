@@ -116,7 +116,7 @@ public class ParquetProperties {
   private final int initialSlabSize;
   private final int pageSizeThreshold;
   private final int pageValueCountThreshold;
-  private final int dictionaryPageSizeThreshold;
+  private final ColumnProperty<Integer> dictionaryPageSizeThreshold;
   private final WriterVersion writerVersion;
   private final ColumnProperty<Boolean> dictionaryEnabled;
   private final int minRowCountForPageSizeCheck;
@@ -153,7 +153,7 @@ public class ParquetProperties {
     this.pageValueCountThreshold = builder.pageValueCountThreshold;
     this.initialSlabSize =
         CapacityByteArrayOutputStream.initialSlabSizeHeuristic(MIN_SLAB_SIZE, pageSizeThreshold, 10);
-    this.dictionaryPageSizeThreshold = builder.dictPageSize;
+    this.dictionaryPageSizeThreshold = builder.dictPageSize.build();
     this.writerVersion = builder.writerVersion;
     this.dictionaryEnabled = builder.enableDict.build();
     this.minRowCountForPageSizeCheck = builder.minRowCountForPageSizeCheck;
@@ -239,8 +239,17 @@ public class ParquetProperties {
     return initialSlabSize;
   }
 
+  /**
+   * @return the default dictionary page size threshold
+   * @deprecated use {@link #getDictionaryPageSizeThreshold(ColumnDescriptor)} to honor per-column settings
+   */
+  @Deprecated
   public int getDictionaryPageSizeThreshold() {
-    return dictionaryPageSizeThreshold;
+    return dictionaryPageSizeThreshold.getDefaultValue();
+  }
+
+  public int getDictionaryPageSizeThreshold(ColumnDescriptor column) {
+    return dictionaryPageSizeThreshold.getValue(column);
   }
 
   public WriterVersion getWriterVersion() {
@@ -511,7 +520,7 @@ public class ParquetProperties {
   @Override
   public String toString() {
     String result = "Parquet page size to " + getPageSizeThreshold() + '\n'
-        + "Parquet dictionary page size to " + getDictionaryPageSizeThreshold() + '\n'
+        + "Parquet dictionary page size to " + dictionaryPageSizeThreshold + '\n'
         + "Dictionary is " + dictionaryEnabled + '\n'
         + "Writer version is: " + getWriterVersion() + '\n'
         + "Page size checking is: " + (estimateNextSizeCheck() ? "estimated" : "constant") + '\n'
@@ -550,7 +559,7 @@ public class ParquetProperties {
 
   public static class Builder {
     private int pageSize = DEFAULT_PAGE_SIZE;
-    private int dictPageSize = DEFAULT_DICTIONARY_PAGE_SIZE;
+    private final ColumnProperty.Builder<Integer> dictPageSize;
     private final ColumnProperty.Builder<Boolean> enableDict;
     private WriterVersion writerVersion = DEFAULT_WRITER_VERSION;
     private int minRowCountForPageSizeCheck = DEFAULT_MINIMUM_RECORD_COUNT_FOR_CHECK;
@@ -583,6 +592,7 @@ public class ParquetProperties {
 
     private Builder() {
       enableDict = ColumnProperty.<Boolean>builder().withDefaultValue(DEFAULT_IS_DICTIONARY_ENABLED);
+      dictPageSize = ColumnProperty.<Integer>builder().withDefaultValue(DEFAULT_DICTIONARY_PAGE_SIZE);
       byteStreamSplitEnabled = ColumnProperty.<ByteStreamSplitMode>builder()
           .withDefaultValue(
               DEFAULT_IS_BYTE_STREAM_SPLIT_ENABLED
@@ -605,7 +615,7 @@ public class ParquetProperties {
     private Builder(ParquetProperties toCopy) {
       this.pageSize = toCopy.pageSizeThreshold;
       this.enableDict = ColumnProperty.builder(toCopy.dictionaryEnabled);
-      this.dictPageSize = toCopy.dictionaryPageSizeThreshold;
+      this.dictPageSize = ColumnProperty.builder(toCopy.dictionaryPageSizeThreshold);
       this.writerVersion = toCopy.writerVersion;
       this.minRowCountForPageSizeCheck = toCopy.minRowCountForPageSizeCheck;
       this.maxRowCountForPageSizeCheck = toCopy.maxRowCountForPageSizeCheck;
@@ -782,7 +792,21 @@ public class ParquetProperties {
     public Builder withDictionaryPageSize(int dictionaryPageSize) {
       Preconditions.checkArgument(
           dictionaryPageSize > 0, "Invalid dictionary page size (negative): %s", dictionaryPageSize);
-      this.dictPageSize = dictionaryPageSize;
+      this.dictPageSize.withDefaultValue(dictionaryPageSize);
+      return this;
+    }
+
+    /**
+     * Set the Parquet format dictionary page size for the specified column.
+     *
+     * @param columnPath         the path of the column (dot-string)
+     * @param dictionaryPageSize an integer size in bytes
+     * @return this builder for method chaining.
+     */
+    public Builder withDictionaryPageSize(String columnPath, int dictionaryPageSize) {
+      Preconditions.checkArgument(
+          dictionaryPageSize > 0, "Invalid dictionary page size (negative): %s", dictionaryPageSize);
+      this.dictPageSize.withValue(columnPath, dictionaryPageSize);
       return this;
     }
 
