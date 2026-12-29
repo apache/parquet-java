@@ -2101,6 +2101,13 @@ public class ParquetMetadataConverter {
           // written under the legacy order and must be ignored.
           primitiveBuilder.columnOrder(org.apache.parquet.schema.ColumnOrder.undefined());
         }
+        // An unrecognized logical type can order values differently from the physical type.
+        // Consume the footer order above to keep subsequent columns aligned.
+        if (schemaElement.isSetLogicalType()
+            && schemaElement.logicalType.getSetField() == null
+            && !schemaElement.isSetConverted_type()) {
+          primitiveBuilder.columnOrder(org.apache.parquet.schema.ColumnOrder.undefined());
+        }
         // Gracefully handle unsupported logical type combinations on the read path.
         primitiveBuilder.ignoreUnsupportedLogicalAnnotations();
         childBuilder = primitiveBuilder;

@@ -445,6 +445,48 @@ public class TestParquetMetadataConverter {
     PrimitiveType unknown = schema.getType("unknown").asPrimitiveType();
     assertThat(unknown.getPrimitiveTypeName()).isEqualTo(PrimitiveTypeName.BINARY);
     assertThat(unknown.getLogicalTypeAnnotation()).isNull();
+    assertThat(unknown.columnOrder()).isEqualTo(ColumnOrder.undefined());
+  }
+
+  @Test
+  public void testUnknownLogicalTypeIgnoresBounds() {
+    ParquetMetadataConverter converter = new ParquetMetadataConverter();
+    List<SchemaElement> schema = Lists.newArrayList(
+        new SchemaElement("Message").setNum_children(2),
+        new SchemaElement("future")
+            .setRepetition_type(FieldRepetitionType.OPTIONAL)
+            .setType(Type.INT32)
+            .setLogicalType(new LogicalType()),
+        new SchemaElement("plain")
+            .setRepetition_type(FieldRepetitionType.OPTIONAL)
+            .setType(Type.INT32));
+    org.apache.parquet.format.ColumnOrder order = new org.apache.parquet.format.ColumnOrder();
+    order.setTYPE_ORDER(new org.apache.parquet.format.TypeDefinedOrder());
+    MessageType message = converter.fromParquetSchema(schema, Arrays.asList(order, order));
+    PrimitiveType future = message.getType("future").asPrimitiveType();
+    PrimitiveType plain = message.getType("plain").asPrimitiveType();
+
+    Statistics<?> stats = Statistics.createStats(plain);
+    stats.incrementNumNulls(1);
+    stats.updateStats(1000);
+    stats.updateStats(2000);
+    org.apache.parquet.format.Statistics bounds = ParquetMetadataConverter.toParquetStatistics(stats);
+    Statistics<?> decoded = converter.fromParquetStatistics(Version.FULL_VERSION, bounds, future);
+    assertThat(decoded.hasNonNullValue()).isFalse();
+    assertThat(decoded.getNumNulls()).isEqualTo(1);
+    assertThat(converter
+            .fromParquetStatistics(Version.FULL_VERSION, bounds, plain)
+            .hasNonNullValue())
+        .isTrue();
+
+    ColumnIndexBuilder builder = ColumnIndexBuilder.getBuilder(plain, Integer.MAX_VALUE);
+    builder.add(stats, null);
+    org.apache.parquet.format.ColumnIndex index =
+        ParquetMetadataConverter.toParquetColumnIndex(plain, builder.build());
+    assertThat(ParquetMetadataConverter.fromParquetColumnIndex(future, index))
+        .isNull();
+    assertThat(ParquetMetadataConverter.fromParquetColumnIndex(plain, index))
+        .isNotNull();
   }
 
   @Test
