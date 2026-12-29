@@ -60,7 +60,7 @@ public class AdaptiveBlockSplitBloomFilter implements BloomFilter {
   private boolean finalized = false;
 
   // indicates the step size to find the NDV value corresponding to numBytes
-  private static final int NDV_STEP = 500;
+  static final int NDV_STEP = 500;
   private int maximumBytes = UPPER_BOUND_BYTES;
   private int minimumBytes = LOWER_BOUND_BYTES;
   private int minimumCandidateNdv = 16;
@@ -111,6 +111,10 @@ public class AdaptiveBlockSplitBloomFilter implements BloomFilter {
       BloomFilterCandidate candidate = new BloomFilterCandidate(
           candidateExpectedNDV, candidateByteSize, minimumBytes, maximumBytes, hashStrategy);
       candidates.add(candidate);
+      // halving cannot go below `minimumBytes`, so stop instead of adding duplicate candidates
+      if (candidateByteSize <= minimumBytes) {
+        break;
+      }
       candidateByteSize = calculateBoundedPowerOfTwo(candidateByteSize / 2);
     }
     if (candidates.isEmpty()) {
@@ -132,19 +136,34 @@ public class AdaptiveBlockSplitBloomFilter implements BloomFilter {
    * @return the expected number of distinct values
    */
   private int expectedNDV(int numBytes, double fpp) {
-    int expectedNDV = 0;
-    int optimalBytes = 0;
-    while (optimalBytes < numBytes) {
-      expectedNDV += NDV_STEP;
-      optimalBytes = BlockSplitBloomFilter.optimalNumOfBits(expectedNDV, fpp) / 8;
-    }
-    // make sure it is slightly smaller than what `numBytes` can support
-    expectedNDV -= NDV_STEP;
-    // numBytes is too small
+    int expectedNDV = expectedNDV(numBytes, fpp, NDV_STEP);
     if (expectedNDV <= 0) {
-      expectedNDV = 0;
+      // `numBytes` cannot hold NDV_STEP distinct values, search again with the finest step
+      expectedNDV = expectedNDV(numBytes, fpp, 1);
     }
     return expectedNDV;
+  }
+
+  /**
+   * Find the largest multiple of `ndvStep` distinct values whose optimal size fits in `numBytes`.
+   *
+   * @param numBytes the bytes size
+   * @param fpp      the false positive probability
+   * @param ndvStep  the step size of the search
+   * @return the expected number of distinct values, or 0 if `numBytes` cannot hold `ndvStep` distinct values
+   */
+  static int expectedNDV(int numBytes, double fpp, int ndvStep) {
+    long expectedNDV = 0;
+    while (expectedNDV + ndvStep <= Integer.MAX_VALUE && fitsIn(expectedNDV + ndvStep, numBytes, fpp)) {
+      expectedNDV += ndvStep;
+    }
+    return (int) expectedNDV;
+  }
+
+  private static boolean fitsIn(long ndv, int numBytes, double fpp) {
+    int optimalBytes = BlockSplitBloomFilter.optimalNumOfBits(ndv, fpp) / 8;
+    // optimalNumOfBits saturates at UPPER_BOUND_BYTES, so a result at the cap does not mean `ndv` fits
+    return optimalBytes <= numBytes && optimalBytes < UPPER_BOUND_BYTES;
   }
 
   /**
