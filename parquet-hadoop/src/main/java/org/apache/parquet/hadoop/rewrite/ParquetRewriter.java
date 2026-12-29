@@ -978,7 +978,9 @@ public class ParquetRewriter implements Closeable {
         new ColumnReadStoreImpl(pageReadStore, new DummyGroupConverter(), outSchema, originalCreatedBy);
     ColumnReader cReader = crStore.getColumnReader(descriptor);
 
-    ParquetProperties.WriterVersion writerVersion = chunk.getEncodingStats().usesV2Pages()
+    // encoding_stats is optional. Use V1 for the replacement pages if the version is unknown.
+    var encodingStats = chunk.getEncodingStats();
+    ParquetProperties.WriterVersion writerVersion = encodingStats != null && encodingStats.usesV2Pages()
         ? ParquetProperties.WriterVersion.PARQUET_2_0
         : ParquetProperties.WriterVersion.PARQUET_1_0;
     ParquetProperties props =
