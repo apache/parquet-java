@@ -1044,7 +1044,7 @@ public class ParquetRewriter implements Closeable {
       return field;
     }
     Type child = extractField(field.asGroupType(), path, depth + 1);
-    return new GroupType(field.getRepetition(), field.getName(), child);
+    return field.asGroupType().withNewFields(child);
   }
 
   private static final class DummyGroupConverter extends GroupConverter {
