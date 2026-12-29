@@ -24,7 +24,29 @@
 ## Available options via Hadoop Configuration
 
 ### Configuration for reading
-**Todo:** Add read configs
+
+| Name | Type | Description |
+|------|------|-------------|
+| `parquet.thrift.read.class` | `String` | Fully qualified Thrift class name. Set this if you did not pass a class to `ThriftReadSupport` and the file metadata cannot identify one. |
+| `parquet.thrift.converter.class` | `String` | Fully qualified record converter class name. Defaults to `TBaseRecordConverter`. |
+| `parquet.thrift.column.projection.globs` | `String` | Semicolon-separated field patterns. Use dots for nested fields. Each expanded pattern must match at least one column. |
+| `parquet.thrift.column.filter` | `String` | Deprecated projection filter. Use `parquet.thrift.column.projection.globs` for new code. |
+
+`setStrictFieldProjectionFilter` sets `parquet.thrift.column.projection.globs`.
+For example, this projection selects the nested field `name.first_name` and the
+top-level field `email`:
+
+```java
+import org.apache.hadoop.conf.Configuration;
+import org.apache.parquet.hadoop.thrift.ThriftReadSupport;
+
+Configuration conf = new Configuration();
+ThriftReadSupport.setStrictFieldProjectionFilter(conf, "name.first_name;email");
+```
+
+Selecting `name` includes all its nested fields. Choose only one projection
+mechanism per read. `ThriftReadSupport` rejects configurations that combine the
+two filters or use either filter with `parquet.read.schema`.
 
 ### Configuration for writing
 **Todo:** Add all write configs
