@@ -114,6 +114,41 @@ conf.set("parquet.enable.dictionary#column.path", false);
 
 ---
 
+**Property:** `parquet.enable.pfor`  
+**Description:** Whether to write INT32 and INT64 columns with the PFOR (patched frame of reference) encoding.
+It applies to columns that are not dictionary encoded, and to dictionary-encoded columns once they fall back to their
+non-dictionary encoding. It applies at both writer versions. A column cannot use both PFOR and byte stream split, and
+the writer rejects that configuration. It is possible to enable or disable the encoding for some columns by specifying the column name in the property.  
+**Default value:** `false`  
+**Example:**
+```java
+// Enable PFOR for all INT32 and INT64 columns
+conf.setBoolean("parquet.enable.pfor", true);
+// Disable PFOR for 'column.path'
+conf.setBoolean("parquet.enable.pfor#column.path", false);
+```
+
+---
+
+**Property:** `parquet.pfor.delta.mode`  
+**Description:** Delta mode for PFOR-encoded columns: `disabled` (raw values only), `sequential` (choose per vector
+between raw values and sequential differences, packing mode 0), or `fastlanes` (choose per vector between raw values
+and FastLanes `FL_ORDER` differences for 1024-value INT32 vectors, packing mode 1; adds 31 32-bit lane bases per
+FL_ORDER vector and declares packing mode 1 on INT32 pages, while partial vectors and INT64 columns stay sequential).
+It has an effect only on columns that PFOR encodes, and it can be set per column like `parquet.enable.pfor`.  
+**Default value:** `sequential`  
+**Example:**
+```java
+// Enable PFOR for all INT32 and INT64 columns
+conf.setBoolean("parquet.enable.pfor", true);
+// Keep 'column.path' to packed values, without the delta mode
+conf.set("parquet.pfor.delta.mode#column.path", "disabled");
+// Store the delta vectors of 'fast.col' in FL_ORDER
+conf.set("parquet.pfor.delta.mode#fast.col", "fastlanes");
+```
+
+---
+
 **Property:** `parquet.dictionary.page.size`  
 **Description:** The dictionary page size works like the page size but for dictionary.  
 There is one dictionary page per column per row group when dictionary encoding is used.  

@@ -30,6 +30,7 @@ import org.apache.parquet.column.ContentDefinedChunkingOptions;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.column.values.alp.AlpConfig;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.compression.CompressionCodecFactory;
 import org.apache.parquet.conf.HadoopParquetConfiguration;
 import org.apache.parquet.conf.ParquetConfiguration;
@@ -790,6 +791,71 @@ public class ParquetWriter<T> implements Closeable {
 
     public SELF withoutAlp(String columnPath) {
       encodingPropsBuilder.withoutAlp(columnPath);
+      return self();
+    }
+
+    /**
+     * Enable PFOR encoding for INT32 and INT64 columns using the default configuration.
+     *
+     * @return this builder for method chaining.
+     */
+    public SELF withPfor() {
+      encodingPropsBuilder.withPfor();
+      return self();
+    }
+
+    /**
+     * Enable PFOR encoding for INT32 and INT64 columns with the given configuration.
+     *
+     * @param config the PFOR configuration
+     * @return this builder for method chaining.
+     */
+    public SELF withPfor(PforConfig config) {
+      encodingPropsBuilder.withPfor(config);
+      return self();
+    }
+
+    /**
+     * Enable PFOR encoding for the specified column using the default configuration.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @return this builder for method chaining.
+     */
+    public SELF withPfor(String columnPath) {
+      encodingPropsBuilder.withPfor(columnPath);
+      return self();
+    }
+
+    /**
+     * Enable PFOR encoding for the specified column with the given configuration.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @param config the PFOR configuration
+     * @return this builder for method chaining.
+     */
+    public SELF withPfor(String columnPath, PforConfig config) {
+      encodingPropsBuilder.withPfor(columnPath, config);
+      return self();
+    }
+
+    /**
+     * Disable PFOR encoding by default.
+     *
+     * @return this builder for method chaining.
+     */
+    public SELF withoutPfor() {
+      encodingPropsBuilder.withoutPfor();
+      return self();
+    }
+
+    /**
+     * Disable PFOR encoding for the specified column.
+     *
+     * @param columnPath the path of the column (dot-string)
+     * @return this builder for method chaining.
+     */
+    public SELF withoutPfor(String columnPath) {
+      encodingPropsBuilder.withoutPfor(columnPath);
       return self();
     }
 

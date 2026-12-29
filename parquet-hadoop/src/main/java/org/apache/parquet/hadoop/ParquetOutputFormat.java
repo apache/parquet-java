@@ -23,7 +23,11 @@ import static org.apache.parquet.column.ParquetProperties.DEFAULT_BLOOM_FILTER_E
 import static org.apache.parquet.hadoop.ParquetWriter.DEFAULT_BLOCK_SIZE;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.mapred.JobConf;
@@ -36,6 +40,7 @@ import org.apache.hadoop.mapreduce.lib.output.FileOutputFormat;
 import org.apache.parquet.column.ContentDefinedChunkingOptions;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.column.values.pfor.PforConfig;
 import org.apache.parquet.crypto.FileEncryptionProperties;
 import org.apache.parquet.hadoop.ParquetFileWriter.Mode;
 import org.apache.parquet.hadoop.api.WriteSupport;
@@ -82,6 +87,15 @@ import org.slf4j.LoggerFactory;
  *
  * # To enable/disable BYTE_STREAM_SPLIT encoding
  * parquet.enable.bytestreamsplit=false # true to enable BYTE_STREAM_SPLIT encoding
+ *
+ * # To enable/disable PFOR encoding for INT32 and INT64 columns
+ * parquet.enable.pfor=false # true to enable PFOR encoding
+ * parquet.enable.pfor#column.path=true # enable PFOR for one column
+ *
+ * # To allow a PFOR vector to hold the differences between its successive values
+ * # Only consulted where PFOR itself is enabled
+ * parquet.enable.pfor.delta=true # false to keep every PFOR vector on absolute values
+ * parquet.enable.pfor.delta#column.path=false # disable PFOR delta for one column
  *
  * # To enable/disable summary metadata aggregation at the end of a MR job
  * # The default is true (enabled)
@@ -141,6 +155,8 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
   public static final String DICTIONARY_PAGE_SIZE = "parquet.dictionary.page.size";
   public static final String ENABLE_DICTIONARY = "parquet.enable.dictionary";
   public static final String ENABLE_BYTE_STREAM_SPLIT = "parquet.enable.bytestreamsplit";
+  public static final String ENABLE_PFOR = "parquet.enable.pfor";
+  public static final String PFOR_DELTA_MODE = "parquet.pfor.delta.mode";
   public static final String VALIDATION = "parquet.validation";
   public static final String WRITER_VERSION = "parquet.writer.version";
   public static final String MEMORY_POOL_RATIO = "parquet.memory.pool.ratio";
@@ -290,6 +306,15 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
   public static boolean getByteStreamSplitEnabled(Configuration configuration) {
     return configuration.getBoolean(
         ENABLE_BYTE_STREAM_SPLIT, ParquetProperties.DEFAULT_IS_BYTE_STREAM_SPLIT_ENABLED);
+  }
+
+  public static boolean getPforEnabled(Configuration configuration) {
+    return configuration.getBoolean(ENABLE_PFOR, false);
+  }
+
+  public static PforConfig.DeltaMode getPforDeltaMode(Configuration configuration) {
+    String mode = configuration.get(PFOR_DELTA_MODE);
+    return mode == null ? PforConfig.DEFAULT_DELTA_MODE : PforConfig.DeltaMode.fromString(mode);
   }
 
   public static int getMinRowCountForPageSizeCheck(Configuration configuration) {
@@ -547,9 +572,19 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
           conf.getLong(CONTENT_DEFINED_CHUNKING_MAX_SIZE, defaults.getMaxChunkSize()),
           conf.getInt(CONTENT_DEFINED_CHUNKING_NORM_LEVEL, defaults.getNormLevel())));
     }
+    boolean defaultPforEnabled = getPforEnabled(conf);
+    PforConfig.DeltaMode defaultPforDeltaMode = getPforDeltaMode(conf);
+    if (defaultPforEnabled) {
+      propsBuilder.withPfor(new PforConfig(defaultPforDeltaMode));
+    }
+    Map<String, Boolean> pforEnabledCols = new HashMap<>();
+    Map<String, PforConfig.DeltaMode> pforDeltaModeCols = new HashMap<>();
     new ColumnConfigParser()
         .withColumnConfig(
             ENABLE_DICTIONARY, key -> conf.getBoolean(key, false), propsBuilder::withDictionaryEncoding)
+        .withColumnConfig(ENABLE_PFOR, key -> conf.getBoolean(key, false), pforEnabledCols::put)
+        .withColumnConfig(
+            PFOR_DELTA_MODE, key -> PforConfig.DeltaMode.fromString(conf.get(key)), pforDeltaModeCols::put)
         .withColumnConfig(
             BLOOM_FILTER_ENABLED, key -> conf.getBoolean(key, false), propsBuilder::withBloomFilterEnabled)
         .withColumnConfig(
@@ -575,6 +610,18 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
             key -> conf.getInt(key, -1),
             propsBuilder::withCompressionLevel)
         .parseConfig(conf);
+
+    Set<String> pforOverrideCols = new LinkedHashSet<>(pforEnabledCols.keySet());
+    pforOverrideCols.addAll(pforDeltaModeCols.keySet());
+    for (String col : pforOverrideCols) {
+      boolean colEnabled = pforEnabledCols.getOrDefault(col, defaultPforEnabled);
+      if (colEnabled) {
+        PforConfig.DeltaMode colMode = pforDeltaModeCols.getOrDefault(col, defaultPforDeltaMode);
+        propsBuilder.withPfor(col, new PforConfig(colMode));
+      } else if (pforEnabledCols.containsKey(col)) {
+        propsBuilder.withoutPfor(col);
+      }
+    }
 
     ParquetProperties props = propsBuilder.build();
 

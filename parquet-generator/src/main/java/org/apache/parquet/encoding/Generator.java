@@ -20,6 +20,7 @@ package org.apache.parquet.encoding;
 
 import org.apache.parquet.encoding.bitpacking.ByteBasedBitPackingGenerator;
 import org.apache.parquet.encoding.bitpacking.IntBasedBitPackingGenerator;
+import org.apache.parquet.encoding.fastlanes.FastLanesKernelsGenerator;
 
 /**
  * main class for code generation hook in build for encodings generation
@@ -29,5 +30,6 @@ public class Generator {
   public static void main(String[] args) throws Exception {
     IntBasedBitPackingGenerator.main(args);
     ByteBasedBitPackingGenerator.main(args);
+    FastLanesKernelsGenerator.main(args);
   }
 }
