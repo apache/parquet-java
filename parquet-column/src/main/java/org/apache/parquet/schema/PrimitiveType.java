@@ -790,7 +790,7 @@ public final class PrimitiveType extends Type {
     sb.append(indent)
         .append(getRepetition().name().toLowerCase(Locale.ENGLISH))
         .append(" ")
-        .append(primitive.name().toLowerCase());
+        .append(primitive.name().toLowerCase(Locale.ENGLISH));
     if (primitive == PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY) {
       sb.append("(" + length + ")");
     }
