@@ -20,8 +20,6 @@ package org.apache.parquet.thrift;
 
 import static org.apache.parquet.schema.Type.Repetition.REPEATED;
 
-import com.twitter.elephantbird.thrift.TStructDescriptor;
-import com.twitter.elephantbird.thrift.TStructDescriptor.Field;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -32,6 +30,7 @@ import org.apache.parquet.conf.HadoopParquetConfiguration;
 import org.apache.parquet.conf.ParquetConfiguration;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Type;
+import org.apache.parquet.thrift.ThriftStructDescriptor.Field;
 import org.apache.parquet.thrift.projection.FieldProjectionFilter;
 import org.apache.parquet.thrift.struct.ThriftField;
 import org.apache.parquet.thrift.struct.ThriftField.Requirement;
@@ -124,11 +123,11 @@ public class ThriftSchemaConverter {
   }
 
   public static ThriftType.StructType toStructType(Class<? extends TBase<?, ?>> thriftClass) {
-    final TStructDescriptor struct = TStructDescriptor.getInstance(thriftClass);
+    final ThriftStructDescriptor struct = ThriftStructDescriptor.getInstance(thriftClass);
     return toStructType(struct);
   }
 
-  private static StructType toStructType(TStructDescriptor struct) {
+  private static StructType toStructType(ThriftStructDescriptor struct) {
     List<Field> fields = struct.getFields();
     List<ThriftField> children = new ArrayList<ThriftField>(fields.size());
     for (Field field : fields) {

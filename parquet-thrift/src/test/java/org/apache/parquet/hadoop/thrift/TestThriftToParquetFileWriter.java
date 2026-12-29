@@ -20,12 +20,6 @@ package org.apache.parquet.hadoop.thrift;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.twitter.data.proto.tutorial.thrift.AddressBook;
-import com.twitter.data.proto.tutorial.thrift.Name;
-import com.twitter.data.proto.tutorial.thrift.Person;
-import com.twitter.data.proto.tutorial.thrift.PhoneNumber;
-import com.twitter.elephantbird.thrift.test.TestListInMap;
-import com.twitter.elephantbird.thrift.test.TestMapInList;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
@@ -57,6 +51,12 @@ import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.thrift.ParquetWriteProtocol;
 import org.apache.parquet.thrift.test.RequiredPrimitiveFixture;
 import org.apache.parquet.thrift.test.TestListsInMap;
+import org.apache.parquet.thrift.test.addressbook.AddressBook;
+import org.apache.parquet.thrift.test.addressbook.Name;
+import org.apache.parquet.thrift.test.addressbook.Person;
+import org.apache.parquet.thrift.test.addressbook.PhoneNumber;
+import org.apache.parquet.thrift.test.containers.TestListInMap;
+import org.apache.parquet.thrift.test.containers.TestMapInList;
 import org.apache.thrift.TBase;
 import org.apache.thrift.TException;
 import org.apache.thrift.protocol.TCompactProtocol;

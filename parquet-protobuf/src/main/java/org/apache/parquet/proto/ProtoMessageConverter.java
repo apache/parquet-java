@@ -42,7 +42,6 @@ import com.google.protobuf.StringValue;
 import com.google.protobuf.UInt32Value;
 import com.google.protobuf.UInt64Value;
 import com.google.protobuf.util.Timestamps;
-import com.twitter.elephantbird.util.Protobufs;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.HashMap;
@@ -104,7 +103,7 @@ class ProtoMessageConverter extends GroupConverter {
       Class<? extends Message> protoClass,
       GroupType parquetSchema,
       Map<String, String> extraMetadata) {
-    this(conf, pvc, Protobufs.getMessageBuilder(protoClass), parquetSchema, extraMetadata);
+    this(conf, pvc, ProtoUtils.getMessageBuilder(protoClass), parquetSchema, extraMetadata);
   }
 
   ProtoMessageConverter(
@@ -113,7 +112,7 @@ class ProtoMessageConverter extends GroupConverter {
       Class<? extends Message> protoClass,
       GroupType parquetSchema,
       Map<String, String> extraMetadata) {
-    this(conf, pvc, Protobufs.getMessageBuilder(protoClass), parquetSchema, extraMetadata);
+    this(conf, pvc, ProtoUtils.getMessageBuilder(protoClass), parquetSchema, extraMetadata);
   }
 
   // For usage in message arrays

@@ -93,7 +93,7 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-javadoc-plugin</artifactId>
         <configuration>
-          <additionalJOption>--add-modules=jdk.incubator.vector</additionalJOption>>
+          <additionalJOption>--add-modules=jdk.incubator.vector</additionalJOption>
         </configuration>
       </plugin>
 

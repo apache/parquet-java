@@ -23,9 +23,6 @@ import static org.apache.parquet.thrift.struct.ThriftField.Requirement.REQUIRED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.twitter.data.proto.tutorial.thrift.AddressBook;
-import com.twitter.data.proto.tutorial.thrift.Person;
-import com.twitter.elephantbird.thrift.test.TestStructInMap;
 import java.util.Arrays;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
@@ -36,8 +33,11 @@ import org.apache.parquet.thrift.struct.ThriftField;
 import org.apache.parquet.thrift.struct.ThriftType;
 import org.apache.parquet.thrift.struct.ThriftType.StructType;
 import org.apache.parquet.thrift.test.TestLogicalType;
+import org.apache.parquet.thrift.test.addressbook.AddressBook;
+import org.apache.parquet.thrift.test.addressbook.Person;
 import org.apache.parquet.thrift.test.compat.MapStructV2;
 import org.apache.parquet.thrift.test.compat.SetStructV2;
+import org.apache.parquet.thrift.test.containers.TestStructInMap;
 import org.apache.thrift.TBase;
 import org.junit.jupiter.api.Test;
 

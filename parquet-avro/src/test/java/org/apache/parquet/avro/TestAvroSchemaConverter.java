@@ -1096,6 +1096,22 @@ public class TestAvroSchemaConverter {
     assertThat(result.getName()).as("Root schema name should be preserved").isEqualTo("Root");
   }
 
+  @Test
+  public void testFileGroupConvertsToRecord() {
+    MessageType parquet = MessageTypeParser.parseMessageType("message test {\n"
+        + "  optional group file (FILE) {\n"
+        + "    optional binary uri (STRING);\n"
+        + "    optional int64 size;\n"
+        + "  }\n"
+        + "}\n");
+    Schema file =
+        new AvroSchemaConverter().convert(parquet).getField("file").schema();
+    Schema record = file.getTypes().get(1);
+    assertThat(record.getType()).isEqualTo(Schema.Type.RECORD);
+    assertThat(record.getField("uri")).isNotNull();
+    assertThat(record.getField("size")).isNotNull();
+  }
+
   public static Schema optional(Schema original) {
     return Schema.createUnion(Lists.newArrayList(Schema.create(Schema.Type.NULL), original));
   }

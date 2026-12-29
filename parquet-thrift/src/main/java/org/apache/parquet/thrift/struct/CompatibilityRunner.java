@@ -41,7 +41,7 @@ public class CompatibilityRunner {
     LinkedList<String> arguments = new LinkedList<String>(Arrays.asList(args));
     String operator = arguments.pollFirst();
     if (operator.equals("generate-json")) {
-      // java CompatibilityRunner generate-json tfe_request com.twitter.logs.TfeRequestLog old_json/
+      // java CompatibilityRunner generate-json example org.example.ExampleRecord old_json/
       generateJson(arguments);
     }
 

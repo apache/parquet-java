@@ -136,19 +136,21 @@ Usage: parquet [options] [command] [command options]
 
 ### Configuration Options
 
-- `--conf` or `--property`: Set any configuration property in format `key=value`. Can be specified multiple times.
-- `--config-file`: Path to a configuration file (`.properties` or `.xml` format).
+Place global options before the subcommand. Use `--property` for inline settings because Hadoop can consume the `--conf` alias as a file option.
 
-Examples:
+- Use `--property key=value` to set a property. Repeat the option to set multiple properties.
+- Use `--config-file path` to load a `.properties` or Hadoop `.xml` configuration file. An explicit `--property` value overrides the same property in the file.
+
 ```bash
-parquet convert input.avro -o output.parquet --conf parquet.avro.write-parquet-uuid=true
+parquet --property parquet.avro.write-parquet-uuid=true convert uuid.avro -o uuid.parquet
 
-parquet convert input.avro -o output.parquet --conf parquet.avro.write-old-list-structure=false
+parquet --property parquet.avro.write-old-list-structure=false convert nullable-list.avro -o list.parquet
 
-# Multiple options
-parquet convert-csv input.csv -o output.parquet --schema schema.avsc --conf parquet.avro.write-parquet-uuid=true --conf parquet.avro.write-old-list-structure=false
+# Multiple properties
+parquet --property parquet.avro.write-parquet-uuid=true \
+  --property parquet.avro.write-old-list-structure=false \
+  convert-csv input.csv -o csv.parquet --schema schema.avsc
 
-# Using config file
-parquet convert input.avro -o output.parquet --config-file config.properties
-
+# Configuration file
+parquet --config-file config.properties convert nullable-list.avro -o list-from-config.parquet
 ```

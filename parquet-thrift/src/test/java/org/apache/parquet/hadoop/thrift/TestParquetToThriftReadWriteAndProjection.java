@@ -20,10 +20,6 @@ package org.apache.parquet.hadoop.thrift;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.twitter.data.proto.tutorial.thrift.AddressBook;
-import com.twitter.data.proto.tutorial.thrift.Name;
-import com.twitter.data.proto.tutorial.thrift.Person;
-import com.twitter.data.proto.tutorial.thrift.PhoneNumber;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -50,6 +46,10 @@ import org.apache.parquet.thrift.test.RequiredMapFixture;
 import org.apache.parquet.thrift.test.RequiredPrimitiveFixture;
 import org.apache.parquet.thrift.test.RequiredSetFixture;
 import org.apache.parquet.thrift.test.StructWithReorderedOptionalFields;
+import org.apache.parquet.thrift.test.addressbook.AddressBook;
+import org.apache.parquet.thrift.test.addressbook.Name;
+import org.apache.parquet.thrift.test.addressbook.Person;
+import org.apache.parquet.thrift.test.addressbook.PhoneNumber;
 import org.apache.parquet.thrift.test.compat.MapWithPrimMapValue;
 import org.apache.parquet.thrift.test.compat.MapWithStructMapValue;
 import org.apache.parquet.thrift.test.compat.MapWithStructValue;

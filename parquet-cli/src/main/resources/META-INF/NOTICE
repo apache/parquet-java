@@ -49,7 +49,7 @@ This product bundles Apache Avro, which includes the following in its NOTICE
 file:
 
   Apache Avro
-  Copyright 2009-2025 The Apache Software Foundation
+  Copyright 2009-2026 The Apache Software Foundation
 
   This product includes software developed at
   The Apache Software Foundation (http://www.apache.org/).
@@ -89,7 +89,7 @@ This product bundles several Apache Commons libraries, which include the
 following in their NOTICE files:
 
   Apache Commons Codec
-  Copyright 2002-2017 The Apache Software Foundation
+  Copyright 2002-2020 The Apache Software Foundation
 
   This product includes software developed at
   The Apache Software Foundation (http://www.apache.org/).
@@ -105,7 +105,7 @@ following in their NOTICE files:
   Stephen P. Morse.
 
   Apache Commons Compress
-  Copyright 2002-2024 The Apache Software Foundation
+  Copyright 2002-2025 The Apache Software Foundation
 
   This product includes software developed at
   The Apache Software Foundation (https://www.apache.org/).
@@ -113,8 +113,14 @@ following in their NOTICE files:
   Apache Commons Lang
   Copyright 2001-2025 The Apache Software Foundation
 
+  This product includes software developed at
+  The Apache Software Foundation (https://www.apache.org/).
+
   Apache Commons Text
   Copyright 2014-2025 The Apache Software Foundation
+
+  This product includes software developed at
+  The Apache Software Foundation (https://www.apache.org/).
 
   Apache Commons Pool
   Copyright 2001-2012 The Apache Software Foundation

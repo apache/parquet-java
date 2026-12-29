@@ -21,12 +21,6 @@ package org.apache.parquet.thrift;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.twitter.data.proto.tutorial.thrift.AddressBook;
-import com.twitter.data.proto.tutorial.thrift.Name;
-import com.twitter.data.proto.tutorial.thrift.Person;
-import com.twitter.data.proto.tutorial.thrift.PhoneNumber;
-import com.twitter.data.proto.tutorial.thrift.PhoneType;
-import com.twitter.elephantbird.thrift.test.TestMapInSet;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -41,6 +35,11 @@ import java.util.Set;
 import org.apache.parquet.thrift.test.Phone;
 import org.apache.parquet.thrift.test.StructWithExtraField;
 import org.apache.parquet.thrift.test.StructWithIndexStartsFrom4;
+import org.apache.parquet.thrift.test.addressbook.AddressBook;
+import org.apache.parquet.thrift.test.addressbook.Name;
+import org.apache.parquet.thrift.test.addressbook.Person;
+import org.apache.parquet.thrift.test.addressbook.PhoneNumber;
+import org.apache.parquet.thrift.test.addressbook.PhoneType;
 import org.apache.parquet.thrift.test.compat.ABool;
 import org.apache.parquet.thrift.test.compat.ALong;
 import org.apache.parquet.thrift.test.compat.AStructThatLooksLikeUnionV2;
@@ -58,6 +57,8 @@ import org.apache.parquet.thrift.test.compat.UnionThatLooksLikeUnionV3;
 import org.apache.parquet.thrift.test.compat.UnionV1;
 import org.apache.parquet.thrift.test.compat.UnionV2;
 import org.apache.parquet.thrift.test.compat.UnionV3;
+import org.apache.parquet.thrift.test.containers.TestMapInSet;
+import org.apache.parquet.thrift.test.oneofeach.OneOfEach;
 import org.apache.thrift.TBase;
 import org.apache.thrift.TException;
 import org.apache.thrift.protocol.TCompactProtocol;
@@ -65,7 +66,6 @@ import org.apache.thrift.protocol.TField;
 import org.apache.thrift.transport.TIOStreamTransport;
 import org.apache.thrift.transport.TTransportException;
 import org.junit.jupiter.api.Test;
-import thrift.test.OneOfEach;
 
 public class TestProtocolReadToWrite {
 

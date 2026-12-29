@@ -53,6 +53,13 @@
       <artifactId>api</artifactId>
       <version>${semver.api.version}</version>
       <scope>test</scope>
+      <exclusions>
+        <!-- Avoid auto-selecting the JUnit Vintage engine. -->
+        <exclusion>
+          <groupId>junit</groupId>
+          <artifactId>junit</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
 
     <dependency>
