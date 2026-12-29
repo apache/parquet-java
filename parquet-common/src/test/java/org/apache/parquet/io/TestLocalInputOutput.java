@@ -27,11 +27,34 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ReadOnlyBufferException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestLocalInputOutput {
+
+  @Test
+  public void rejectedWriteDoesNotAdvancePosition(@TempDir Path dir) throws IOException {
+    Path path = dir.resolve("output.bin");
+    byte[] data = {2, 3};
+    try (PositionOutputStream stream = new LocalOutputFile(path).create(512)) {
+      stream.write(1);
+      assertThat(stream.getPos()).isEqualTo(1);
+
+      assertThatThrownBy(() -> stream.write(data, 1, 2))
+          .isInstanceOf(IndexOutOfBoundsException.class)
+          .hasMessageContaining("out of bounds");
+      assertThat(stream.getPos()).isEqualTo(1);
+
+      stream.write(data);
+      stream.write(data, 1, 1);
+      assertThat(stream.getPos()).isEqualTo(4);
+    }
+
+    assertThat(Files.readAllBytes(path)).containsExactly(1, 2, 3, 3);
+  }
 
   @Test
   public void outputFileOverwritesFile() throws IOException {
