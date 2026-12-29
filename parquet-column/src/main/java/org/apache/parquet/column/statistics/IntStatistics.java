@@ -48,7 +48,7 @@ public class IntStatistics extends Statistics<Integer> {
     if (other.hasNonNullValue()) {
       initializeStats(other.min, other.max);
     }
-    setNumNulls(other.getNumNulls());
+    copyNumNullsFrom(other);
   }
 
   @Override

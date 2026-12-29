@@ -49,7 +49,7 @@ public class DoubleStatistics extends Statistics<Double> {
     if (other.hasNonNullValue()) {
       initializeStats(other.min, other.max);
     }
-    setNumNulls(other.getNumNulls());
+    copyNumNullsFrom(other);
     incrementNanCount(other.getNanCount());
   }
 

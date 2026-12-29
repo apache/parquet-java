@@ -48,7 +48,7 @@ public class BooleanStatistics extends Statistics<Boolean> {
     if (other.hasNonNullValue()) {
       initializeStats(other.min, other.max);
     }
-    setNumNulls(other.getNumNulls());
+    copyNumNullsFrom(other);
   }
 
   @Override

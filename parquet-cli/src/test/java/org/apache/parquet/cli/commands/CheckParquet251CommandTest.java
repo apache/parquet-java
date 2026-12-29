@@ -20,16 +20,20 @@ package org.apache.parquet.cli.commands;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.parquet.Version;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.format.Statistics;
+import org.apache.parquet.format.converter.ParquetMetadataConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
@@ -77,5 +81,25 @@ public class CheckParquet251CommandTest extends ParquetFileTest {
       assertThatCode(() -> command.new PageStatsValidator().validate(schema.getColumns(), pages))
           .doesNotThrowAnyException();
     }
+  }
+
+  @Test
+  void distinguishesMissingAndNegativeNullCounts() {
+    var type = Types.optional(PrimitiveTypeName.BINARY).named("value");
+    var converter = new ParquetMetadataConverter();
+    var header = new Statistics();
+
+    CheckParquet251Command.validateNullCount(
+        converter.fromParquetStatistics(Version.FULL_VERSION, header, type), 1);
+
+    header.setNull_count(1);
+    CheckParquet251Command.validateNullCount(
+        converter.fromParquetStatistics(Version.FULL_VERSION, header, type), 1);
+
+    header.setNull_count(-1);
+    assertThatThrownBy(() -> CheckParquet251Command.validateNullCount(
+            converter.fromParquetStatistics(Version.FULL_VERSION, header, type), 1))
+        .isInstanceOf(CheckParquet251Command.BadStatsException.class)
+        .hasMessage("Number of nulls doesn't match.");
   }
 }
