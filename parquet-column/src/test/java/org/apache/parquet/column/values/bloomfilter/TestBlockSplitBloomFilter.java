@@ -21,6 +21,7 @@ package org.apache.parquet.column.values.bloomfilter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -240,7 +241,7 @@ public class TestBlockSplitBloomFilter {
     "7937.5, 100, 256"
   })
   public void testAdaptiveBloomFilterAroundNdvStepBoundary(
-      double optimumBitsForNdvStep, int numDistinctValues, int expectedBitsetBytes) {
+      double optimumBitsForNdvStep, int numDistinctValues, int expectedBitsetBytes) throws IOException {
     double fpp = Math.pow(1 - Math.exp(-8.0 * 500 / optimumBitsForNdvStep), 8);
     AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(1024, 5, fpp, null);
     assertThat(adaptiveBloomFilter.getCandidates())
@@ -250,17 +251,36 @@ public class TestBlockSplitBloomFilter {
     for (int i = 0; i < numDistinctValues; i++) {
       adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
     }
-    assertThat(adaptiveBloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+    assertWrittenBloomFilter(adaptiveBloomFilter, numDistinctValues, expectedBitsetBytes);
   }
 
   @Test
-  public void testAdaptiveBloomFilterWithSmallMaximumBytes() {
+  public void testAdaptiveBloomFilterWithSmallMaximumBytes() throws IOException {
     // a 64-byte bloom filter holds fewer than 500 (NDV_STEP) distinct values at fpp 0.01
     AdaptiveBlockSplitBloomFilter adaptiveBloomFilter = new AdaptiveBlockSplitBloomFilter(64, 5, 0.01, null);
     for (int i = 0; i < 20; i++) {
       adaptiveBloomFilter.insertHash(adaptiveBloomFilter.hash(i));
     }
-    assertThat(adaptiveBloomFilter.getBitsetSize()).isEqualTo(64);
+    assertWrittenBloomFilter(adaptiveBloomFilter, 20, 64);
+  }
+
+  /**
+   * Serializes the chosen candidate and reloads it, then checks its size and that it contains the integers
+   * 0 to numDistinctValues - 1. The adaptive filter's own findHash checks the largest candidate, not the one
+   * that is written.
+   */
+  private static void assertWrittenBloomFilter(
+      AdaptiveBlockSplitBloomFilter adaptiveBloomFilter, int numDistinctValues, int expectedBitsetBytes)
+      throws IOException {
+    assertThat(adaptiveBloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    adaptiveBloomFilter.writeTo(out);
+    BlockSplitBloomFilter written = new BlockSplitBloomFilter(out.toByteArray());
+    assertThat(written.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+    for (int i = 0; i < numDistinctValues; i++) {
+      assertThat(written.findHash(written.hash(i))).as("value %d", i).isTrue();
+    }
   }
 
   @Test
