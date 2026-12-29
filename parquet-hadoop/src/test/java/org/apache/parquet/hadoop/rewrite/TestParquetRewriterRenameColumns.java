@@ -19,11 +19,13 @@
 package org.apache.parquet.hadoop.rewrite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
+import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -33,9 +35,12 @@ import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -122,5 +127,33 @@ public class TestParquetRewriterRenameColumns {
       assertThat(actual.getFloat("renamed_score", 0)).isEqualTo(2.5f);
       assertThat(reader.read()).isNull();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"value", " value "})
+  void rejectsDuplicateRenameTargets(String secondTarget) {
+    RewriteOptions.Builder builder =
+        rewriteOptions().renameColumns(Map.of("count", "value", "variance", secondTarget));
+
+    assertThatThrownBy(builder::build)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Duplicate rename target 'value'");
+  }
+
+  @Test
+  void rejectsNullifyingAndRenamingTheSameColumnAfterTrimming() {
+    RewriteOptions.Builder builder =
+        rewriteOptions().mask(Map.of("count", MaskMode.NULLIFY)).renameColumns(Map.of(" count ", "total"));
+
+    assertThatThrownBy(builder::build)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot nullify and rename the same column");
+  }
+
+  private RewriteOptions.Builder rewriteOptions() {
+    return new RewriteOptions.Builder(
+        new PlainParquetConfiguration(),
+        new LocalInputFile(tempDir.resolve("input.parquet")),
+        new LocalOutputFile(tempDir.resolve("output.parquet")));
   }
 }
