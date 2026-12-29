@@ -40,6 +40,7 @@ import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -131,14 +132,28 @@ public class TestParquetRewriterRenameColumns {
   @ParameterizedTest
   @ValueSource(strings = {"value", " value "})
   void rejectsDuplicateRenameTargets(String secondTarget) {
-    RewriteOptions.Builder builder = new RewriteOptions.Builder(
-            new PlainParquetConfiguration(),
-            new LocalInputFile(tempDir.resolve("input.parquet")),
-            new LocalOutputFile(tempDir.resolve("output.parquet")))
-        .renameColumns(Map.of("count", "value", "variance", secondTarget));
+    RewriteOptions.Builder builder =
+        rewriteOptions().renameColumns(Map.of("count", "value", "variance", secondTarget));
 
     assertThatThrownBy(builder::build)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Duplicate rename target 'value'");
+  }
+
+  @Test
+  void rejectsNullifyingAndRenamingTheSameColumnAfterTrimming() {
+    RewriteOptions.Builder builder =
+        rewriteOptions().mask(Map.of("count", MaskMode.NULLIFY)).renameColumns(Map.of(" count ", "total"));
+
+    assertThatThrownBy(builder::build)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot nullify and rename the same column");
+  }
+
+  private RewriteOptions.Builder rewriteOptions() {
+    return new RewriteOptions.Builder(
+        new PlainParquetConfiguration(),
+        new LocalInputFile(tempDir.resolve("input.parquet")),
+        new LocalOutputFile(tempDir.resolve("output.parquet")));
   }
 }

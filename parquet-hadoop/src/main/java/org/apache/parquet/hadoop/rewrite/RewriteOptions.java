@@ -445,7 +445,7 @@ public class RewriteOptions {
 
     /**
      * Set the columns to be renamed.
-     * Target names must be unique after trimming whitespace.
+     * Source and target names are trimmed. Target names must be unique.
      * Renaming preserves all other schema properties.
      * <p>
      * Note that nested columns can't be renamed, in case of GroupType column only top level column can be renamed.
@@ -632,7 +632,7 @@ public class RewriteOptions {
           Preconditions.checkArgument(
               colDst != null && !colDst.trim().isEmpty(), "Renamed column target name can't be empty");
           Preconditions.checkArgument(
-              !nullifiedColumns.contains(colSrc), "Cannot nullify and rename the same column");
+              !nullifiedColumns.contains(colSrc.trim()), "Cannot nullify and rename the same column");
           Preconditions.checkArgument(
               !colSrc.contains(".") && !colDst.contains("."),
               "Renamed column can't be nested, in case of GroupType column only a top level column can be renamed");
