@@ -217,9 +217,6 @@ public class TestBlockSplitBloomFilter {
       long expectedBits = (long) Math.ceil(optimum / bitsPerBlock) * bitsPerBlock;
       expectedBits = Math.min(Math.max(expectedBits, lowerBoundBits), upperBoundBits);
 
-      assertThat((double) numBits)
-          .as("n=%d, fpp=%s", n, fpp)
-          .isGreaterThanOrEqualTo(Math.min(optimum, upperBoundBits));
       assertThat((long) numBits).as("n=%d, fpp=%s", n, fpp).isEqualTo(expectedBits);
     }
   }
@@ -241,6 +238,21 @@ public class TestBlockSplitBloomFilter {
     assertThat(numBits).isEqualTo(expectedBits);
 
     BlockSplitBloomFilter bloomFilter = new BlockSplitBloomFilter(numBits / 8);
+    assertThat(bloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // n, fpp, maximum bytes, expected bitset bytes
+    // a maximum that is not a power of 2 must not produce a bitset that is not a power of 2
+    "53, 0.01, 65, 64",
+    "60, 0.01, 65, 64",
+    // a maximum equal to the lower bound must be honored
+    "26, 0.009, 32, 32"
+  })
+  public void testBitsetSizeWithMaximumBytes(long ndv, double fpp, int maximumBytes, int expectedBitsetBytes) {
+    int numBits = BlockSplitBloomFilter.optimalNumOfBits(ndv, fpp);
+    BlockSplitBloomFilter bloomFilter = new BlockSplitBloomFilter(numBits / 8, maximumBytes);
     assertThat(bloomFilter.getBitsetSize()).isEqualTo(expectedBitsetBytes);
   }
 

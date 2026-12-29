@@ -139,7 +139,7 @@ public class BlockSplitBloomFilter implements BloomFilter {
       this.minimumBytes = minimumBytes;
     }
 
-    if (maximumBytes > LOWER_BOUND_BYTES && maximumBytes < UPPER_BOUND_BYTES) {
+    if (maximumBytes >= LOWER_BOUND_BYTES && maximumBytes < UPPER_BOUND_BYTES) {
       this.maximumBytes = maximumBytes;
     }
 
@@ -211,7 +211,8 @@ public class BlockSplitBloomFilter implements BloomFilter {
       numBytes = Integer.highestOneBit(numBytes) << 1;
     }
     if (numBytes > maximumBytes || numBytes < 0) {
-      numBytes = maximumBytes;
+      // keep the bitset size a power of 2 when capping it at maximumBytes
+      numBytes = Integer.highestOneBit(maximumBytes);
     }
     this.bitset = new byte[numBytes];
     this.intBuffer = ByteBuffer.wrap(bitset).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
