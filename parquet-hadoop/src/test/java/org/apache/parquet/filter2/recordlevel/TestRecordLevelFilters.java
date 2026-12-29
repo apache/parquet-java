@@ -293,6 +293,34 @@ public class TestRecordLevelFilters {
   }
 
   @Test
+  public void testArrayContainsOrWithElementMatchingBoth() throws Exception {
+    assertPredicate(
+        or(
+            contains(eq(longColumn("phoneNumbers.phone.number"), 2222222222L)),
+            contains(gt(longColumn("phoneNumbers.phone.number"), 1111111111L))),
+        20L,
+        27L,
+        28L,
+        31L);
+  }
+
+  @Test
+  public void testArrayContainsNegatedTwice() throws Exception {
+    assertPredicate(
+        not(not(contains(eq(binaryColumn("phoneNumbers.phone.kind"), Binary.fromString("home"))))),
+        27L,
+        28L,
+        30L);
+
+    assertPredicate(
+        not(or(
+            not(contains(eq(binaryColumn("phoneNumbers.phone.kind"), Binary.fromString("home")))),
+            contains(eq(binaryColumn("phoneNumbers.phone.kind"), Binary.fromString("cell"))))),
+        28L,
+        30L);
+  }
+
+  @Test
   public void testArrayDoesNotContains() throws Exception {
     assertPredicate(
         not(contains(eq(binaryColumn("phoneNumbers.phone.kind"), Binary.fromString("cell")))),
