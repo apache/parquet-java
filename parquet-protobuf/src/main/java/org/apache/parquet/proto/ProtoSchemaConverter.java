@@ -90,9 +90,11 @@ public class ProtoSchemaConverter {
 
   private static final Logger LOG = LoggerFactory.getLogger(ProtoSchemaConverter.class);
   public static final String PB_MAX_RECURSION = "parquet.proto.maxRecursion";
+  static final int DEFAULT_MAX_RECURSION = 5;
 
   private final boolean parquetSpecsCompliant;
   private final boolean unwrapProtoWrappers;
+  private final TimeUnit timestampUnit;
   // TODO: use proto custom options to override per field.
   private final int maxRecursion;
 
@@ -114,7 +116,7 @@ public class ProtoSchemaConverter {
    *                              by the parquet specifications. If set to true, specs compliant schemas are used.
    */
   public ProtoSchemaConverter(boolean parquetSpecsCompliant) {
-    this(parquetSpecsCompliant, 5, false);
+    this(parquetSpecsCompliant, DEFAULT_MAX_RECURSION, false);
   }
 
   /**
@@ -134,10 +136,13 @@ public class ProtoSchemaConverter {
    * @param config Parquet configuration object to parse parquetSpecsCompliant and maxRecursion settings.
    */
   public ProtoSchemaConverter(ParquetConfiguration config) {
-    this(
-        config.getBoolean(ProtoWriteSupport.PB_SPECS_COMPLIANT_WRITE, false),
-        config.getInt(PB_MAX_RECURSION, 5),
-        config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false));
+    this.parquetSpecsCompliant = config.getBoolean(ProtoWriteSupport.PB_SPECS_COMPLIANT_WRITE, false);
+    this.maxRecursion = config.getInt(PB_MAX_RECURSION, DEFAULT_MAX_RECURSION);
+    boolean unwrap = config.getBoolean(ProtoWriteSupport.PB_UNWRAP_PROTO_WRAPPERS, false);
+    this.unwrapProtoWrappers = unwrap;
+    this.timestampUnit = unwrap
+        ? ProtoWriteSupport.parseTimestampUnit(config.get(ProtoWriteSupport.PB_TIMESTAMP_UNIT))
+        : TimeUnit.NANOS;
   }
 
   /**
@@ -168,9 +173,29 @@ public class ProtoSchemaConverter {
    *                              except oneof members, which remain optional because only one can be set.
    */
   public ProtoSchemaConverter(boolean parquetSpecsCompliant, int maxRecursion, boolean unwrapProtoWrappers) {
+    this(parquetSpecsCompliant, maxRecursion, unwrapProtoWrappers, TimeUnit.NANOS);
+  }
+
+  /**
+   * Instantiate a schema converter with an explicit precision for unwrapped {@link Timestamp} fields.
+   *
+   * @param parquetSpecsCompliant If set to false, the parquet schema generated will be using the old
+   *                              schema style (prior to PARQUET-968) to provide backward-compatibility
+   *                              but which does not use LIST and MAP wrappers around collections as required
+   *                              by the parquet specifications. If set to true, specs compliant schemas are used.
+   * @param maxRecursion          The maximum recursion depth messages are allowed to go before terminating as
+   *                              bytes instead of their actual schema.
+   * @param unwrapProtoWrappers   If set to true, unwrap common Proto wrappers like Timestamp and DoubleValue
+   *                              with corresponding OPTIONAL logical annotations. Primitive types become REQUIRED,
+   *                              except oneof members, which remain optional because only one can be set.
+   * @param timestampUnit         Logical type unit of unwrapped Timestamp columns.
+   */
+  public ProtoSchemaConverter(
+      boolean parquetSpecsCompliant, int maxRecursion, boolean unwrapProtoWrappers, TimeUnit timestampUnit) {
     this.parquetSpecsCompliant = parquetSpecsCompliant;
     this.maxRecursion = maxRecursion;
     this.unwrapProtoWrappers = unwrapProtoWrappers;
+    this.timestampUnit = timestampUnit;
   }
 
   /**
@@ -246,7 +271,7 @@ public class ProtoSchemaConverter {
       if (unwrapProtoWrappers) {
         Descriptor messageType = descriptor.getMessageType();
         if (messageType.equals(Timestamp.getDescriptor())) {
-          return builder.primitive(INT64, getRepetition(descriptor)).as(timestampType(true, TimeUnit.NANOS));
+          return builder.primitive(INT64, getRepetition(descriptor)).as(timestampType(true, timestampUnit));
         }
         if (messageType.equals(Date.getDescriptor())) {
           return builder.primitive(INT32, getRepetition(descriptor)).as(dateType());
