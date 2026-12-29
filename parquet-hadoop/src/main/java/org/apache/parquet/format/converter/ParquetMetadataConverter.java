@@ -1506,10 +1506,14 @@ public class ParquetMetadataConverter {
     List<RowGroup> newRowGroups = new ArrayList<RowGroup>();
     long preStartIndex = 0;
     long preCompressedSize = 0;
-    // The start of a row group is the smallest offset of its column chunks. If some column chunks have no plain
-    // text
-    // metadata (columns encrypted with a column specific key), their offsets are unknown, so the row group offsets
-    // are used instead. Column encryption is the same in all row groups, so checking the first one is enough.
+    // The start of a row group is the smallest offset of its column chunks. If some column chunks have no
+    // plain text metadata (columns encrypted with a column specific key), their offsets are unknown, so the
+    // row group offsets are used instead. Column encryption is the same in all row groups, so checking the
+    // first one is enough.
+    //
+    // Using the row group offsets relies on file_offset being set (the asserts below only fire with -ea). If
+    // it is not set, it is handled like a wrong offset (see PARQUET-2078): the start is estimated from the
+    // previous row groups. This may move a row group to an earlier split, but does not lose it.
     boolean allColumnsHaveMetadata = true;
     if (rowGroups != null && !rowGroups.isEmpty()) {
       allColumnsHaveMetadata = allColumnsHaveMetadata(rowGroups.get(0));

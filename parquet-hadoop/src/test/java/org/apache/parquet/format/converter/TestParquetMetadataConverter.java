@@ -68,6 +68,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
@@ -779,8 +780,16 @@ public class TestParquetMetadataConverter {
 
   @Test
   public void randomTestFilterMetaData() {
-    // randomized property based testing
-    // if it fails add the case above
+    verifyAllFiltersWithRandomRowGroups(this::metadata);
+  }
+
+  /**
+   * Randomized property based testing of {@link #verifyAllFilters(FileMetaData, long)}. If it fails, add the case to
+   * the non-random tests.
+   *
+   * @param toMetadata creates the file metadata from the row group sizes
+   */
+  private void verifyAllFiltersWithRandomRowGroups(Function<long[], FileMetaData> toMetadata) {
     Random random = new Random(42);
     for (int j = 0; j < 100; j++) {
       long[] rgs = new long[random.nextInt(50)];
@@ -789,10 +798,10 @@ public class TestParquetMetadataConverter {
       }
       int splitSize = random.nextInt(10000) + 1; // 0 would lead to an infinite loop
       try {
-        verifyAllFilters(metadata(rgs), splitSize);
+        verifyAllFilters(toMetadata.apply(rgs), splitSize);
       } catch (AssertionError e) {
-        throw (AssertionError) new AssertionError(
-                "fail verifyAllFilters(metadata(" + Arrays.toString(rgs) + "), " + splitSize + ")")
+        throw (AssertionError) new AssertionError("fail verifyAllFilters with row group sizes "
+                + Arrays.toString(rgs) + " and split size " + splitSize)
             .initCause(e);
       }
     }
@@ -819,22 +828,7 @@ public class TestParquetMetadataConverter {
 
   @Test
   public void randomTestFilterMetaDataWithColumnChunksOutOfSchemaOrder() {
-    Random random = new Random(42);
-    for (int j = 0; j < 100; j++) {
-      long[] rgs = new long[random.nextInt(50)];
-      for (int i = 0; i < rgs.length; i++) {
-        rgs[i] = random.nextInt(10000) + 4; // both column chunks are non-empty
-      }
-      int splitSize = random.nextInt(10000) + 1; // 0 would lead to an infinite loop
-      try {
-        verifyAllFilters(metadataWithColumnChunksInReverseOrder(rgs), splitSize);
-      } catch (AssertionError e) {
-        throw (AssertionError)
-            new AssertionError("fail verifyAllFilters(metadataWithColumnChunksInReverseOrder("
-                    + Arrays.toString(rgs) + "), " + splitSize + ")")
-                .initCause(e);
-      }
-    }
+    verifyAllFiltersWithRandomRowGroups(this::metadataWithColumnChunksInReverseOrder);
   }
 
   @Test
@@ -868,9 +862,9 @@ public class TestParquetMetadataConverter {
   @Test
   public void testFilterMetaDataWithColumnWithoutMetadataUsesRowGroupOffset() {
     // The second column chunk has no plain text metadata (encrypted with a column specific key) and is the first
-    // one in the file. Its offset is unknown, so the row group offsets must be used: the smallest known column
-    // chunk
-    // offset (754 and 1754) would put the first row group in the second split and the second one in none.
+    // one in the file. Its offset is unknown, so the row group offsets must be used: the smallest known
+    // column chunk offset (754 and 1754) would put the first row group in the second split and the second
+    // one in none.
     List<RowGroup> rowGroups = new ArrayList<>();
     for (long start : new long[] {4, 1004}) {
       RowGroup rowGroup = new RowGroup(List.of(columnChunk(start + 750, 250), new ColumnChunk(start)), 2000, 1);
