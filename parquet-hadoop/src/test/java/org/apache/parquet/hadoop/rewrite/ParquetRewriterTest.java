@@ -104,6 +104,7 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.Arguments;
@@ -682,6 +683,51 @@ public class ParquetRewriterTest {
       assertThat(rows).isEqualTo(numRecord);
     }
     validateRowGroupRowCount();
+  }
+
+  @Test
+  void testNullifyOneOfTwoListsInTheSameGroup(@TempDir java.nio.file.Path tempDir) throws IOException {
+    MessageType schema = MessageTypeParser.parseMessageType("message m { optional group event {"
+        + " optional group scores (LIST) { repeated group list { optional int64 element; } }"
+        + " optional group ids (LIST) { repeated group list { optional int64 element; } } } }");
+    Path input = new Path(tempDir.resolve("lists.parquet").toUri());
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(input)
+        .withConf(conf)
+        .withType(schema)
+        .withWriterVersion(writerVersion)
+        .build()) {
+      Group row = new SimpleGroupFactory(schema).newGroup();
+      Group event = row.addGroup("event");
+      event.addGroup("scores").addGroup("list").append("element", 7L);
+      Group ids = event.addGroup("ids");
+      ids.addGroup("list").append("element", 8L);
+      ids.addGroup("list").append("element", 9L);
+      writer.write(row);
+    }
+
+    RewriteOptions options = createBuilder(ImmutableList.of(input))
+        .mask(ImmutableMap.of("event.ids.list.element", MaskMode.NULLIFY))
+        .indexCacheStrategy(indexCacheStrategy)
+        .build();
+    try (ParquetRewriter rewrite = new ParquetRewriter(options)) {
+      rewrite.processBlocks();
+    }
+
+    try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), new Path(outputFile))
+        .withConf(conf)
+        .build()) {
+      Group event = reader.read().getGroup("event", 0);
+      Group scores = event.getGroup("scores", 0);
+      assertThat(scores.getFieldRepetitionCount("list")).isOne();
+      assertThat(scores.getGroup("list", 0).getLong("element", 0)).isEqualTo(7L);
+      Group ids = event.getGroup("ids", 0);
+      assertThat(ids.getFieldRepetitionCount("list")).isEqualTo(2);
+      for (int i = 0; i < 2; i++) {
+        assertThat(ids.getGroup("list", i).getFieldRepetitionCount("element"))
+            .isZero();
+      }
+      assertThat(reader.read()).isNull();
+    }
   }
 
   private void testNullifyAndEncryptColumn(List<Path> inputPaths) throws Exception {
