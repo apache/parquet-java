@@ -74,6 +74,10 @@ Usage: parquet [options] [command] [command options]
 
     -v, --verbose, --debug
         Print extra debugging information
+    --conf, --property
+        Set a configuration property (format: key=value). Can be specified multiple times.
+    --config-file
+        Path to a configuration file (properties or Hadoop XML format).
 
   Commands:
 
