@@ -20,7 +20,11 @@ package org.apache.parquet.thrift.struct;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import org.apache.parquet.thrift.ThriftSchemaConverter;
+import org.apache.parquet.thrift.struct.ThriftType.EnumType;
+import org.apache.parquet.thrift.struct.ThriftType.EnumValue;
+import org.apache.parquet.thrift.struct.ThriftType.StructType;
 import org.apache.parquet.thrift.test.compat.AddRequiredStructV1;
 import org.apache.parquet.thrift.test.compat.DefaultStructV1;
 import org.apache.parquet.thrift.test.compat.ListStructV1;
@@ -132,6 +136,24 @@ public class CompatibilityCheckerTest {
   }
 
   @Test
+  public void testEnumAliasesAreCompatibleWithThemselves() {
+    StructType aliases = structWithEnum(new EnumValue(1, "ONE"), new EnumValue(1, "FIRST"));
+    CompatibilityReport report = new CompatibilityChecker().checkCompatibility(aliases, aliases);
+    assertThat(report.isCompatible()).isTrue();
+  }
+
+  @Test
+  public void testAddAndRemoveEnumAlias() {
+    StructType original = structWithEnum(new EnumValue(1, "ONE"));
+    StructType withAlias = structWithEnum(new EnumValue(1, "ONE"), new EnumValue(1, "FIRST"));
+    CompatibilityChecker checker = new CompatibilityChecker();
+    assertThat(checker.checkCompatibility(original, withAlias).isCompatible())
+        .isTrue();
+    assertThat(checker.checkCompatibility(withAlias, original).isCompatible())
+        .isFalse();
+  }
+
+  @Test
   public void testRemoveEnumValue() {
     CompatibilityReport report = getCompatibilityReport(StructWithMoreEnum.class, StructWithEnum.class);
     assertThat(report.isCompatible()).isFalse();
@@ -158,7 +180,13 @@ public class CompatibilityCheckerTest {
     assertThat(report.hasEmptyStruct()).isTrue();
   }
 
-  private ThriftType.StructType struct(Class thriftClass) {
+  private static StructType structWithEnum(EnumValue... values) {
+    ThriftField num =
+        new ThriftField("num", (short) 1, ThriftField.Requirement.REQUIRED, new EnumType(List.of(values)));
+    return new StructType(List.of(num), StructType.StructOrUnionType.STRUCT);
+  }
+
+  private StructType struct(Class thriftClass) {
     return ThriftSchemaConverter.toStructType(thriftClass);
   }
 

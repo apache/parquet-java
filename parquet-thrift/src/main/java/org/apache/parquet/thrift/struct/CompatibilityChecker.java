@@ -20,8 +20,10 @@ package org.apache.parquet.thrift.struct;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.parquet.thrift.projection.FieldsPath;
 import org.apache.parquet.thrift.struct.ThriftType.BoolType;
 import org.apache.parquet.thrift.struct.ThriftType.ByteType;
@@ -39,7 +41,7 @@ import org.apache.parquet.thrift.struct.ThriftType.StringType;
  * 2. Should not change field type for an existing field
  * 3. Should not delete existing field
  * 4. Should not make requirement type more restrictive for a field in new thrift struct
- * 5. Should preserve the name and ID of each existing enum value
+ * 5. Should preserve every enum name and its ID, including aliases that share an ID
  */
 public class CompatibilityChecker {
 
@@ -220,16 +222,20 @@ class CompatibleCheckerVisitor implements ThriftType.StateVisitor<Void, State> {
   @Override
   public Void visit(EnumType enumType, State state) {
     EnumType oldEnum = (EnumType) state.oldType;
-    Map<Integer, EnumValue> valuesById = new HashMap<>();
-    enumType.getValues().forEach(value -> valuesById.put(value.getId(), value));
+    Map<Integer, Set<String>> namesById = new HashMap<>();
+    for (EnumValue value : enumType.getValues()) {
+      namesById
+          .computeIfAbsent(value.getId(), id -> new LinkedHashSet<>())
+          .add(value.getName());
+    }
     for (EnumValue oldValue : oldEnum.getValues()) {
-      EnumValue newValue = valuesById.get(oldValue.getId());
-      if (newValue == null) {
+      Set<String> names = namesById.get(oldValue.getId());
+      if (names == null) {
         incompatible("missing enum value " + oldValue.getName() + " with id " + oldValue.getId(), state.path);
-      } else if (!oldValue.equals(newValue)) {
+      } else if (!names.contains(oldValue.getName())) {
         incompatible(
             "enum value with id " + oldValue.getId() + " changed from " + oldValue.getName() + " to "
-                + newValue.getName(),
+                + String.join(", ", names),
             state.path);
       }
     }
