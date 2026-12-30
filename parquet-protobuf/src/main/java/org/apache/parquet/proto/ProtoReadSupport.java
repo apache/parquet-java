@@ -19,6 +19,7 @@
 package org.apache.parquet.proto;
 
 import com.google.protobuf.Message;
+import com.google.protobuf.MessageOrBuilder;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.parquet.conf.HadoopParquetConfiguration;
@@ -30,9 +31,13 @@ import org.apache.parquet.schema.MessageType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
-
-  private static final Logger LOG = LoggerFactory.getLogger(ProtoReadSupport.class);
+/**
+ * Reads immutable protobuf messages. A projection that omits required fields
+ * returns a partial message. Use {@link BuilderReadSupport} for reusable builders.
+ *
+ * @param <T> the message type configured for the file
+ */
+public class ProtoReadSupport<T extends Message> extends ProtoReadSupportBase<T> {
 
   public static final String PB_REQUESTED_PROJECTION = "parquet.proto.projection";
 
@@ -56,9 +61,31 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
     configuration.set(PB_CLASS, protobufClass);
   }
 
+  public ProtoReadSupport() {
+    super(true);
+  }
+
+  /** Reads into a builder that is reused on the next read. */
+  public static class BuilderReadSupport<B extends Message.Builder> extends ProtoReadSupportBase<B> {
+    public BuilderReadSupport() {
+      super(false);
+    }
+  }
+}
+
+abstract class ProtoReadSupportBase<T extends MessageOrBuilder> extends ReadSupport<T> {
+  private static final Logger LOG = LoggerFactory.getLogger(ProtoReadSupport.class);
+
+  private final boolean returnMessage;
+
+  ProtoReadSupportBase(boolean returnMessage) {
+    this.returnMessage = returnMessage;
+  }
+
   @Override
   public ReadContext init(InitContext context) {
-    String requestedProjectionString = context.getParquetConfiguration().get(PB_REQUESTED_PROJECTION);
+    String requestedProjectionString =
+        context.getParquetConfiguration().get(ProtoReadSupport.PB_REQUESTED_PROJECTION);
 
     if (requestedProjectionString != null
         && !requestedProjectionString.trim().isEmpty()) {
@@ -87,8 +114,8 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
       Map<String, String> keyValueMetaData,
       MessageType fileSchema,
       ReadContext readContext) {
-    String headerProtoClass = keyValueMetaData.get(PB_CLASS);
-    String configuredProtoClass = configuration.get(PB_CLASS);
+    String headerProtoClass = keyValueMetaData.get(ProtoReadSupport.PB_CLASS);
+    String configuredProtoClass = configuration.get(ProtoReadSupport.PB_CLASS);
 
     if (configuredProtoClass != null) {
       LOG.debug("Replacing class " + headerProtoClass + " by " + configuredProtoClass);
@@ -96,13 +123,14 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
     }
 
     if (headerProtoClass == null) {
-      throw new RuntimeException("I Need parameter " + PB_CLASS + " with Protocol Buffer class");
+      throw new RuntimeException("I Need parameter " + ProtoReadSupport.PB_CLASS + " with Protocol Buffer class");
     }
 
     LOG.debug("Reading data with Protocol Buffer class {}", headerProtoClass);
 
     MessageType requestedSchema = readContext.getRequestedSchema();
     Class<? extends Message> protobufClass = ProtoUtils.getProtobufClass(headerProtoClass);
-    return new ProtoRecordMaterializer(configuration, requestedSchema, protobufClass, keyValueMetaData);
+    return new ProtoRecordMaterializer<>(
+        configuration, requestedSchema, protobufClass, keyValueMetaData, returnMessage);
   }
 }

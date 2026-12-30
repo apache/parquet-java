@@ -26,11 +26,15 @@ import static org.assertj.core.data.Offset.offset;
 import com.google.protobuf.ByteString;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.api.ReadSupport;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.proto.test.TestProto3;
@@ -41,6 +45,83 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 public class ProtoRecordConverterTest {
+  @Test
+  public void testTypedReadSupport(@TempDir java.nio.file.Path dir) throws IOException {
+    Path path = new Path(dir.resolve("messages.parquet").toUri());
+    TestProto3.RepeatedIntMessage first =
+        TestProto3.RepeatedIntMessage.newBuilder().addRepeatedInt(1).build();
+    TestProto3.RepeatedIntMessage second =
+        TestProto3.RepeatedIntMessage.newBuilder().addRepeatedInt(2).build();
+    try (ParquetWriter<TestProto3.RepeatedIntMessage> writer =
+        ProtoParquetWriter.<TestProto3.RepeatedIntMessage>builder(path)
+            .withMessage(TestProto3.RepeatedIntMessage.class)
+            .build()) {
+      writer.write(first);
+      writer.write(second);
+    }
+
+    try (ParquetReader<TestProto3.RepeatedIntMessage> reader = ParquetReader.builder(
+            new ProtoReadSupport<TestProto3.RepeatedIntMessage>(), path)
+        .build()) {
+      TestProto3.RepeatedIntMessage record = reader.read();
+      assertThat(reader.read()).isEqualTo(second);
+      assertThat(record).isEqualTo(first);
+      assertThat(reader.read()).isNull();
+    }
+
+    try (ParquetReader<TestProto3.RepeatedIntMessage.Builder> reader =
+        ProtoParquetReader.<TestProto3.RepeatedIntMessage.Builder>builder(path)
+            .build()) {
+      TestProto3.RepeatedIntMessage.Builder record = reader.read();
+      assertThat(record.build()).isEqualTo(first);
+      assertThat(reader.read()).isSameAs(record);
+      assertThat(record.build()).isEqualTo(second);
+    }
+  }
+
+  @Test
+  public void testReadSupportWithBuildBefore() {
+    MessageType schema = new ProtoSchemaConverter().convert(TestProto3.RepeatedIntMessage.class);
+    var materializer = new ProtoReadSupport<TestProto3.RepeatedIntMessage>()
+        .prepareForRead(
+            new Configuration(false),
+            Map.of(ProtoReadSupport.PB_CLASS, TestProto3.RepeatedIntMessage.class.getName()),
+            schema,
+            new ReadSupport.ReadContext(schema));
+    ProtoRecordConverter<?> root = (ProtoRecordConverter<?>) materializer.getRootConverter();
+    root.setBuildBefore(true);
+    root.start();
+    root.getConverter(0).asPrimitiveConverter().addInt(7);
+    root.end();
+
+    assertThat(materializer.getCurrentRecord().getRepeatedIntList()).containsExactly(7);
+  }
+
+  @Test
+  public void testProjectedTypedReadSupport(@TempDir java.nio.file.Path dir) throws IOException {
+    Path path = new Path(dir.resolve("projected.parquet").toUri());
+    try (ParquetWriter<TestProtobuf.SchemaConverterRepetition> writer =
+        ProtoParquetWriter.<TestProtobuf.SchemaConverterRepetition>builder(path)
+            .withMessage(TestProtobuf.SchemaConverterRepetition.class)
+            .build()) {
+      writer.write(TestProtobuf.SchemaConverterRepetition.newBuilder()
+          .setOptionalPrimitive(7)
+          .setRequiredPrimitive(42)
+          .setRequiredMessage(TestProtobuf.SchemaConverterSimpleMessage.getDefaultInstance())
+          .build());
+    }
+
+    try (ParquetReader<TestProtobuf.SchemaConverterRepetition> reader = ParquetReader.builder(
+            new ProtoReadSupport<TestProtobuf.SchemaConverterRepetition>(), path)
+        .set(ProtoReadSupport.PB_REQUESTED_PROJECTION, "message m { optional int32 optionalPrimitive; }")
+        .build()) {
+      TestProtobuf.SchemaConverterRepetition record = reader.read();
+      assertThat(record.getOptionalPrimitive()).isEqualTo(7);
+      assertThat(record.hasRequiredPrimitive()).isFalse();
+      assertThat(record.hasRequiredMessage()).isFalse();
+    }
+  }
+
   @Test
   public void testVectorRepeatedPrimitive(@TempDir java.nio.file.Path dir) throws IOException {
     MessageType schema = MessageTypeParser.parseMessageType("message m { required group repeatedInt"
