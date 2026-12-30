@@ -511,6 +511,20 @@ public class TestParquetMetadataConverter {
   }
 
   @Test
+  public void testUnknownLogicalTypeWithUtf8FallbackIgnoresColumnIndex() {
+    ColumnChunkMetaData column = unknownLogicalTypeColumn(ConvertedType.UTF8, "b", "Z");
+    // A bytewise comparison against the page minimum would incorrectly skip "Z" for c < "a".
+    org.apache.parquet.format.ColumnIndex index = new org.apache.parquet.format.ColumnIndex(
+        List.of(false),
+        List.of(Binary.fromString("b").toByteBuffer()),
+        List.of(Binary.fromString("Z").toByteBuffer()),
+        org.apache.parquet.format.BoundaryOrder.UNORDERED);
+
+    assertThat(ParquetMetadataConverter.fromParquetColumnIndex(column.getPrimitiveType(), index))
+        .isNull();
+  }
+
+  @Test
   public void testUnknownLogicalTypeIgnoresEqualBounds() {
     // With case-insensitive ordering, "A" can be both bounds for ["A", "a"].
     ColumnChunkMetaData column = unknownLogicalTypeColumn(null, "A", "A");
