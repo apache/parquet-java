@@ -261,6 +261,10 @@ public final class Operators {
    */
   public abstract static class SetColumnFilterPredicate<T extends Comparable<T>>
       extends SingleColumnFilterPredicate<T> {
+    // Value computed for releases up to 1.18.x; pinned so that adding methods (e.g.
+    // valuesContainNull) does not break predicates serialized by earlier versions
+    private static final long serialVersionUID = -6539551196501383485L;
+
     private final Column<T> column;
     private final Set<T> values;
 
@@ -277,6 +281,22 @@ public final class Operators {
 
     public Set<T> getValues() {
       return values;
+    }
+
+    /**
+     * Returns whether {@link #getValues()} contains {@code null}.
+     *
+     * <p>{@link Set} implementations that do not permit null elements (e.g. {@code Set.of(...)} or a
+     * {@code TreeSet} in natural order) throw {@link NullPointerException} from {@code contains(null)}.
+     * Such a set can never hold null, so this method returns {@code false} for them instead of
+     * propagating the exception.
+     */
+    public boolean valuesContainNull() {
+      try {
+        return values.contains(null);
+      } catch (NullPointerException e) {
+        return false;
+      }
     }
 
     @Override
@@ -468,9 +488,7 @@ public final class Operators {
       super(underlying.getColumn());
       if ((underlying instanceof ColumnFilterPredicate && ((ColumnFilterPredicate) underlying).getValue() == null)
           || (underlying instanceof SetColumnFilterPredicate
-              && ((SetColumnFilterPredicate) underlying)
-                  .getValues()
-                  .contains(null))) {
+              && ((SetColumnFilterPredicate) underlying).valuesContainNull())) {
         throw new IllegalArgumentException("Contains predicate does not support null element value(s)");
       }
       this.underlying = underlying;

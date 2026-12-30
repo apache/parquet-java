@@ -24,6 +24,7 @@ import static org.apache.parquet.filter2.predicate.FilterApi.contains;
 import static org.apache.parquet.filter2.predicate.FilterApi.doubleColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.eq;
 import static org.apache.parquet.filter2.predicate.FilterApi.gt;
+import static org.apache.parquet.filter2.predicate.FilterApi.in;
 import static org.apache.parquet.filter2.predicate.FilterApi.intColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.longColumn;
 import static org.apache.parquet.filter2.predicate.FilterApi.not;
@@ -32,13 +33,18 @@ import static org.apache.parquet.filter2.predicate.FilterApi.or;
 import static org.apache.parquet.filter2.predicate.FilterApi.userDefined;
 import static org.apache.parquet.filter2.predicate.Operators.NotEq;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
 import java.io.Serializable;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeSet;
 import org.apache.parquet.filter2.predicate.Operators.And;
 import org.apache.parquet.filter2.predicate.Operators.BinaryColumn;
 import org.apache.parquet.filter2.predicate.Operators.DoubleColumn;
@@ -48,6 +54,7 @@ import org.apache.parquet.filter2.predicate.Operators.IntColumn;
 import org.apache.parquet.filter2.predicate.Operators.LongColumn;
 import org.apache.parquet.filter2.predicate.Operators.Not;
 import org.apache.parquet.filter2.predicate.Operators.Or;
+import org.apache.parquet.filter2.predicate.Operators.SetColumnFilterPredicate;
 import org.apache.parquet.filter2.predicate.Operators.UserDefined;
 import org.apache.parquet.filter2.predicate.Operators.UserDefinedByClass;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
@@ -117,6 +124,31 @@ public class TestFilterApiMethods {
     final Or or = (Or) rewritten;
     assertThat(((Operators.Contains) or.getLeft()).getColumn()).isEqualTo(binaryColumn("a.b.c"));
     assertThat(((Operators.Contains) or.getRight()).getColumn()).isEqualTo(binaryColumn("b.c.d"));
+  }
+
+  @Test
+  public void testContainsInAcceptsNullRejectingSets() {
+    assertThatCode(() -> contains(in(intColumn, Set.of(1, 3)))).doesNotThrowAnyException();
+    assertThatCode(() -> contains(in(intColumn, new TreeSet<>(Set.of(1, 3)))))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  public void testContainsInStillRejectsNullElements() {
+    Set<Integer> values = new HashSet<>();
+    values.add(1);
+    values.add(null);
+    assertThatThrownBy(() -> contains(in(intColumn, values)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Contains predicate does not support null element value(s)");
+  }
+
+  @Test
+  public void testSetColumnFilterPredicateSerialVersionUIDIsPinned() {
+    // Must stay equal to the value computed by releases up to 1.18.x so that predicates serialized
+    // by older versions (e.g. via ParquetInputFormat.setFilterPredicate) remain readable
+    assertThat(ObjectStreamClass.lookup(SetColumnFilterPredicate.class).getSerialVersionUID())
+        .isEqualTo(-6539551196501383485L);
   }
 
   @Test

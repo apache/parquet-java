@@ -454,7 +454,7 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
   public <T extends Comparable<T>> Boolean visit(In<T> in) {
     Set<T> values = in.getValues();
 
-    if (values.contains(null)) {
+    if (in.valuesContainNull()) {
       // the dictionary contains only non-null values so isn't helpful. this
       // could check the column stats, but the StatisticsFilter is responsible
       return BLOCK_MIGHT_MATCH;
@@ -514,17 +514,18 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
   @Override
   public <T extends Comparable<T>> Boolean visit(NotIn<T> notIn) {
     Set<T> values = notIn.getValues();
+    boolean containsNull = notIn.valuesContainNull();
 
     Column<T> filterColumn = notIn.getColumn();
     ColumnChunkMetaData meta = getColumnChunk(filterColumn.getColumnPath());
 
-    if (values.size() == 1 && values.contains(null) && meta == null) {
+    if (values.size() == 1 && containsNull && meta == null) {
       // the predicate value is null and all rows have a null value, so the
       // predicate is always false (null != null)
       return BLOCK_CANNOT_MATCH;
     }
 
-    if (values.contains(null)) {
+    if (containsNull) {
       // the dictionary contains only non-null values so isn't helpful. this
       // could check the column stats, but the StatisticsFilter is responsible
       return BLOCK_MIGHT_MATCH;

@@ -409,6 +409,22 @@ public class DictionaryFilterTest {
   }
 
   @Test
+  public void testInAndNotInWithNullRejectingSets() throws Exception {
+    IntColumn i = intColumn("int32_field");
+    Set<Integer> nullRejecting = Set.of(75, 999999);
+
+    assertThat(canDrop(in(i, nullRejecting), ccmd, dictionaries))
+        .as("Should not drop block when the dictionary intersects the IN set")
+        .isFalse();
+    assertThat(canDrop(in(i, Set.of(999998, 999999)), ccmd, dictionaries))
+        .as("Should drop block when the dictionary is disjoint from the IN set")
+        .isTrue();
+    assertThat(canDrop(notIn(i, nullRejecting), ccmd, dictionaries))
+        .as("Should not drop block for NOT IN while other dictionary values remain")
+        .isFalse();
+  }
+
+  @Test
   public void testEqFixed() throws Exception {
     BinaryColumn b = binaryColumn("fixed_field");
 

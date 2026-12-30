@@ -284,7 +284,7 @@ public class IncrementallyUpdatedFilterPredicateGenerator {
     String nullResult = isEq ? "containsNull" : "!containsNull";
     add("    if (clazz.equals(" + info.className + ".class)) {\n" + "      final Set<"
         + info.className + "> target = (Set<" + info.className + ">) pred.getValues();\n"
-        + "      final boolean containsNull = target.contains(null);\n"
+        + "      final boolean containsNull = pred.valuesContainNull();\n"
         + "      final PrimitiveComparator<"
         + info.className + "> comparator = getComparator(columnPath);\n" + "\n"
         + "      valueInspector = new ValueInspector() {\n"

@@ -20,6 +20,7 @@ package org.apache.parquet.hadoop;
 
 import static org.apache.parquet.filter2.predicate.FilterApi.in;
 import static org.apache.parquet.filter2.predicate.FilterApi.longColumn;
+import static org.apache.parquet.filter2.predicate.FilterApi.notIn;
 import static org.apache.parquet.hadoop.ParquetFileWriter.Mode.OVERWRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -359,6 +360,26 @@ public class TestParquetReader {
     List<PhoneBookWriter.User> filteredUsers3 =
         readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), false, false);
     assertThat(filteredUsers3).hasSize(1000);
+  }
+
+  @Test
+  public void testInFilterWithNullRejectingSet() throws Exception {
+    Set<Long> idSet = Set.of(123L, 567L);
+    // The readUsers also validates the rowIndex for each returned row.
+    assertThat(readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), true, true))
+        .hasSize(2);
+    assertThat(readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), true, false))
+        .hasSize(2);
+    assertThat(readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), false, false))
+        .hasSize(1000);
+  }
+
+  @Test
+  public void testNotInFilterWithNullRejectingSet() throws Exception {
+    Set<Long> idSet = Set.of(123L, 567L);
+    // The readUsers also validates the rowIndex for each returned row.
+    assertThat(readUsers(file, FilterCompat.get(notIn(longColumn("id"), idSet)), true, true))
+        .hasSize(DATA.size() - 2);
   }
 
   @Test

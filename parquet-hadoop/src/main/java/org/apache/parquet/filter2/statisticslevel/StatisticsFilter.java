@@ -272,10 +272,11 @@ public class StatisticsFilter implements FilterPredicate.Visitor<Boolean> {
     ColumnChunkMetaData meta = getColumnChunk(filterColumn.getColumnPath());
 
     Set<T> values = in.getValues();
+    boolean containsNull = in.valuesContainNull();
 
     if (meta == null) {
       // the column isn't in this file so all values are null.
-      if (!values.contains(null)) {
+      if (!containsNull) {
         // non-null is never null
         return BLOCK_CANNOT_MATCH;
       }
@@ -292,7 +293,7 @@ public class StatisticsFilter implements FilterPredicate.Visitor<Boolean> {
     if (isAllNulls(meta)) {
       // we are looking for records where v in(someNonNull)
       // and this is a column of all nulls, so drop it unless in set contains null.
-      if (values.contains(null)) {
+      if (containsNull) {
         return BLOCK_MIGHT_MATCH;
       } else {
         return BLOCK_CANNOT_MATCH;
@@ -301,11 +302,11 @@ public class StatisticsFilter implements FilterPredicate.Visitor<Boolean> {
 
     if (stats.isNumNullsSet()) {
       if (stats.getNumNulls() == 0) {
-        if (values.contains(null) && values.size() == 1) return BLOCK_CANNOT_MATCH;
+        if (containsNull && values.size() == 1) return BLOCK_CANNOT_MATCH;
       } else {
-        if (values.contains(null)) return BLOCK_MIGHT_MATCH;
+        if (containsNull) return BLOCK_MIGHT_MATCH;
       }
-    } else if (values.contains(null)) {
+    } else if (containsNull) {
       // the number of nulls is unknown, so this chunk might contain nulls that match the null
       // literal in the IN set. we cannot fall through to the min/max check (which only considers
       // the non-null values) or we might incorrectly drop a chunk containing matching null rows.
@@ -318,7 +319,7 @@ public class StatisticsFilter implements FilterPredicate.Visitor<Boolean> {
     }
 
     if (isAllNaNs(meta)) {
-      return (values.contains(null) && hasNulls(meta)) ? BLOCK_MIGHT_MATCH : BLOCK_CANNOT_MATCH;
+      return (containsNull && hasNulls(meta)) ? BLOCK_MIGHT_MATCH : BLOCK_CANNOT_MATCH;
     }
 
     if (!stats.hasNonNullValue() || hasNaNMinMax(meta, stats)) {
