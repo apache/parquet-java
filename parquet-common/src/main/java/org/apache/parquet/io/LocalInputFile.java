@@ -21,6 +21,7 @@ package org.apache.parquet.io;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
+import java.nio.ReadOnlyBufferException;
 import java.nio.file.Path;
 
 /**
@@ -85,6 +86,10 @@ public class LocalInputFile implements InputFile {
 
       @Override
       public int read(ByteBuffer buf) throws IOException {
+        // Reject a read-only destination before consuming input; an empty buffer is a no-op read.
+        if (buf.isReadOnly() && buf.hasRemaining()) {
+          throw new ReadOnlyBufferException();
+        }
         byte[] buffer = new byte[buf.remaining()];
         int bytesRead = randomAccessFile.read(buffer);
         if (bytesRead > 0) {
@@ -95,6 +100,9 @@ public class LocalInputFile implements InputFile {
 
       @Override
       public void readFully(ByteBuffer buf) throws IOException {
+        if (buf.isReadOnly()) {
+          throw new ReadOnlyBufferException();
+        }
         byte[] buffer = new byte[buf.remaining()];
         readFully(buffer);
         buf.put(buffer);
