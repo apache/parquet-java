@@ -377,9 +377,8 @@ public class StatisticsFilter implements FilterPredicate.Visitor<Boolean> {
       return isAllNulls(meta);
     }
 
-    if (stats.isNumNullsSet() && hasNulls(meta)) {
-      // we are looking for records where v notEq(someNonNull)
-      // but this chunk contains nulls, we cannot drop it
+    if (!stats.isNumNullsSet() || hasNulls(meta)) {
+      // Nulls match notEq with a non-null literal, even when min and max both equal the literal.
       return BLOCK_MIGHT_MATCH;
     }
 

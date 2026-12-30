@@ -211,6 +211,19 @@ public class TestStatisticsFilter {
   }
 
   @Test
+  public void testNotEqWithUnsetNumNulls() {
+    var stats = org.apache.parquet.column.statistics.Statistics.getBuilderForReading(
+            Types.optional(PrimitiveTypeName.INT32).named("test_int32"))
+        .withMin(BytesUtils.intToBytes(7))
+        .withMax(BytesUtils.intToBytes(7))
+        .build();
+
+    assertThat(stats.isNumNullsSet()).isFalse();
+    assertThat(canDrop(notEq(intColumn, 7), List.of(getIntColumnMeta(stats, 3L))))
+        .isFalse();
+  }
+
+  @Test
   public void testNotEqNull() {
     IntStatistics statsNoNulls = new IntStatistics();
     statsNoNulls.setMinMax(10, 100);
