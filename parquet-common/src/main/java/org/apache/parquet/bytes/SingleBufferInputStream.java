@@ -73,12 +73,8 @@ class SingleBufferInputStream extends ByteBufferInputStream {
 
   @Override
   public long skip(long n) {
-    if (n == 0) {
+    if (n <= 0 || !buffer.hasRemaining()) {
       return 0;
-    }
-
-    if (buffer.remaining() <= 0) {
-      return -1;
     }
 
     // buffer.remaining is an int, so this will always fit in an int

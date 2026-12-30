@@ -65,12 +65,8 @@ class MultiBufferInputStream extends ByteBufferInputStream {
 
   @Override
   public long skip(long n) {
-    if (n <= 0) {
+    if (n <= 0 || current == null) {
       return 0;
-    }
-
-    if (current == null) {
-      return -1;
     }
 
     long bytesSkipped = 0;
@@ -82,7 +78,7 @@ class MultiBufferInputStream extends ByteBufferInputStream {
         this.position += bytesToSkip;
       } else if (!nextBuffer()) {
         // there are no more buffers
-        return bytesSkipped > 0 ? bytesSkipped : -1;
+        return bytesSkipped;
       }
     }
 

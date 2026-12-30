@@ -331,7 +331,7 @@ public abstract class TestByteBufferInputStreams {
     assertThat(stream.skip(length + 10))
         .as("Should stop at end when out of bytes")
         .isEqualTo(length);
-    assertThat(stream.skip(10)).as("Should return -1 when at end").isEqualTo(-1);
+    assertThat(stream.skip(10)).as("Should return zero when at end").isZero();
   }
 
   @Test
