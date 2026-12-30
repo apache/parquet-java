@@ -102,6 +102,54 @@ public class SemanticVersionTest {
         .isEqualTo(new SemanticVersion(1, 5, 0, null, "cdh5.5.0", null));
   }
 
+  @Test
+  public void testToStringAllComponents() {
+    assertThat(new SemanticVersion(1, 8, 0)).asString().isEqualTo("1.8.0");
+    assertThat(new SemanticVersion(1, 8, 0, null, "SNAPSHOT", null))
+        .asString()
+        .isEqualTo("1.8.0-SNAPSHOT");
+    assertThat(new SemanticVersion(1, 8, 0, null, null, "build123"))
+        .asString()
+        .isEqualTo("1.8.0+build123");
+    assertThat(new SemanticVersion(1, 8, 0, null, "SNAPSHOT", "build123"))
+        .asString()
+        .isEqualTo("1.8.0-SNAPSHOT+build123");
+    assertThat(new SemanticVersion(1, 8, 0, "rc3", null, null)).asString().isEqualTo("1.8.0rc3");
+    assertThat(new SemanticVersion(1, 8, 0, "rc3", "SNAPSHOT", "build123"))
+        .asString()
+        .isEqualTo("1.8.0rc3-SNAPSHOT+build123");
+  }
+
+  @Test
+  public void testToStringRoundTrip() throws Exception {
+    List<String> versions = List.of(
+        "1.8.0",
+        "1.8.0-SNAPSHOT",
+        "1.8.0+build123",
+        "1.8.0-SNAPSHOT+build123",
+        "1.8.0rc3",
+        "1.8.0rc3-SNAPSHOT",
+        "1.8.0rc3+build123",
+        "1.5.0-cdh5.5.0");
+    for (String version : versions) {
+      assertThat(SemanticVersion.parse(version))
+          .as("round-trip of %s", version)
+          .asString()
+          .isEqualTo(version);
+    }
+  }
+
+  @Test
+  public void testToStringUnknownBooleanConstructor() {
+    SemanticVersion version = new SemanticVersion(1, 8, 0, true);
+    assertThat(version.prerelease).isTrue();
+    assertThat(version.unknown).isNull();
+    assertThat(version).asString().isEqualTo("1.8.0");
+    // comparison semantics are unchanged: unknown prerelease still sorts before the release
+    assertThat(version).isLessThan(new SemanticVersion(1, 8, 0));
+    assertThat(version).isEqualByComparingTo(new SemanticVersion(1, 8, 0, "rc3", null, null));
+  }
+
   private static void assertLessThan(String a, String b) throws SemanticVersion.SemanticVersionParseException {
     assertThat(SemanticVersion.parse(a)).as(a + " should be < " + b).isLessThan(SemanticVersion.parse(b));
     assertThat(SemanticVersion.parse(b)).as(b + " should be > " + a).isGreaterThan(SemanticVersion.parse(a));

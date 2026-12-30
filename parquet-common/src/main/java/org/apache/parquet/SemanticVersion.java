@@ -188,14 +188,14 @@ public final class SemanticVersion implements Comparable<SemanticVersion> {
   public String toString() {
     StringBuilder sb = new StringBuilder();
     sb.append(major).append(".").append(minor).append(".").append(patch);
-    if (prerelease) {
+    if (prerelease && unknown != null) {
       sb.append(unknown);
     }
     if (pre != null) {
-      sb.append(pre.original);
+      sb.append('-').append(pre.original);
     }
     if (buildInfo != null) {
-      sb.append(buildInfo);
+      sb.append('+').append(buildInfo);
     }
     return sb.toString();
   }
