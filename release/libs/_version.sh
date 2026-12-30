@@ -93,8 +93,13 @@ function resolve_base_release {
   local version="$1"
   local override="${2:-}"
 
+  if [[ ! "${version}" =~ ^${VERSION_REGEX}$ ]]; then
+    print_error "Invalid version '${version}'. Expected: X.Y.Z"
+    return 1
+  fi
+
   if [[ -n "${override}" ]]; then
-    if ! [[ "${override}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if ! [[ "${override}" =~ ^${VERSION_REGEX}$ ]]; then
       print_error "Invalid base release '${override}'. Expected: X.Y.Z"
       return 1
     fi

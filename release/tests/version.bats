@@ -320,10 +320,9 @@ _repo_with_tags() {
   [[ "$output" == *"Invalid base release"* ]]
 }
 
-@test "resolve_base_release: does not accept revision expressions on an existing tag" {
-  _repo_with_tags apache-parquet-1.18.0
-  git commit -q --allow-empty -m second
-  git tag apache-parquet-1.18.0-extra
-  run resolve_base_release "1.19.0" "1.18.0^"
+@test "resolve_base_release: rejects a version with a leading zero" {
+  _repo_with_tags apache-parquet-1.17.0 apache-parquet-1.18.7
+  run resolve_base_release "1.18.08"
   [ "$status" -eq 1 ]
+  [[ "$output" == *"Invalid version"* ]]
 }
