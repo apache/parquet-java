@@ -21,6 +21,8 @@ package org.apache.parquet.proto;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
 import java.util.Map;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.parquet.conf.HadoopParquetConfiguration;
 import org.apache.parquet.conf.ParquetConfiguration;
 import org.apache.parquet.io.api.GroupConverter;
 import org.apache.parquet.io.api.RecordMaterializer;
@@ -28,29 +30,45 @@ import org.apache.parquet.schema.MessageType;
 
 class ProtoRecordMaterializer<T extends MessageOrBuilder> extends RecordMaterializer<T> {
 
-  private final ProtoRecordConverter<MessageOrBuilder> root;
+  private final ProtoRecordConverter<T> root;
   private final boolean returnMessage;
 
   public ProtoRecordMaterializer(
+      Configuration conf,
+      MessageType requestedSchema,
+      Class<? extends Message> protobufClass,
+      Map<String, String> metadata) {
+    this(new HadoopParquetConfiguration(conf), requestedSchema, protobufClass, metadata);
+  }
+
+  public ProtoRecordMaterializer(
+      ParquetConfiguration conf,
+      MessageType requestedSchema,
+      Class<? extends Message> protobufClass,
+      Map<String, String> metadata) {
+    this(conf, requestedSchema, protobufClass, metadata, false);
+  }
+
+  ProtoRecordMaterializer(
       ParquetConfiguration conf,
       MessageType requestedSchema,
       Class<? extends Message> protobufClass,
       Map<String, String> metadata,
       boolean returnMessage) {
     this.returnMessage = returnMessage;
-    this.root = new ProtoRecordConverter<>(conf, protobufClass, requestedSchema, metadata);
+    this.root = new ProtoRecordConverter<T>(conf, protobufClass, requestedSchema, metadata);
   }
 
   @Override
   @SuppressWarnings("unchecked")
   public T getCurrentRecord() {
-    MessageOrBuilder record = root.getCurrentRecord();
-    // A caller may already have enabled setBuildBefore on the root converter.
+    T record = root.getCurrentRecord();
+    // setBuildBefore may already have built the message.
     if (returnMessage && record instanceof Message.Builder) {
       // A projection can omit required proto2 fields.
       return (T) ((Message.Builder) record).buildPartial();
     }
-    return (T) record;
+    return record;
   }
 
   @Override

@@ -29,8 +29,7 @@ import org.apache.parquet.hadoop.api.ReadSupport;
 import org.apache.parquet.io.InputFile;
 
 /**
- * Reads into a reusable protobuf builder. For immutable messages, use
- * {@link ParquetReader#builder(ReadSupport, Path)} with {@link ProtoReadSupport}.
+ * Read Protobuf records from a Parquet file.
  */
 public class ProtoParquetReader<T extends MessageOrBuilder> extends ParquetReader<T> {
 
@@ -56,8 +55,9 @@ public class ProtoParquetReader<T extends MessageOrBuilder> extends ParquetReade
    * @deprecated use {@link #builder(Path)}
    */
   @Deprecated
+  @SuppressWarnings("unchecked")
   public ProtoParquetReader(Path file) throws IOException {
-    super(file, builderReadSupport());
+    super(file, new ProtoReadSupport());
   }
 
   /**
@@ -67,14 +67,9 @@ public class ProtoParquetReader<T extends MessageOrBuilder> extends ParquetReade
    * @deprecated use {@link #builder(Path)}
    */
   @Deprecated
-  public ProtoParquetReader(Path file, UnboundRecordFilter recordFilter) throws IOException {
-    super(file, builderReadSupport(), recordFilter);
-  }
-
-  // The existing reader API accepts a wider type than the builders it returns.
   @SuppressWarnings("unchecked")
-  private static <T> ReadSupport<T> builderReadSupport() {
-    return (ReadSupport<T>) new ProtoReadSupport.BuilderReadSupport<>();
+  public ProtoParquetReader(Path file, UnboundRecordFilter recordFilter) throws IOException {
+    super(file, new ProtoReadSupport(), recordFilter);
   }
 
   private static class Builder<T> extends ParquetReader.Builder<T> {
@@ -94,9 +89,10 @@ public class ProtoParquetReader<T extends MessageOrBuilder> extends ParquetReade
       super(path);
     }
 
+    @SuppressWarnings({"rawtypes", "unchecked"})
     @Override
     protected ReadSupport<T> getReadSupport() {
-      return builderReadSupport();
+      return new ProtoReadSupport();
     }
   }
 }

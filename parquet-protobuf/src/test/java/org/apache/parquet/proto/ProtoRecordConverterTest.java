@@ -60,8 +60,16 @@ public class ProtoRecordConverterTest {
       writer.write(second);
     }
 
+    // Jobs that configure the read support by class expect the legacy builder.
+    ReadSupport<?> legacy = new ProtoReadSupport<>();
+    try (ParquetReader<?> reader = ParquetReader.builder(legacy, path).build()) {
+      Object record = reader.read();
+      assertThat(record).isInstanceOf(TestProto3.RepeatedIntMessage.Builder.class);
+      assertThat(reader.read()).isSameAs(record);
+    }
+
     try (ParquetReader<TestProto3.RepeatedIntMessage> reader = ParquetReader.builder(
-            new ProtoReadSupport<TestProto3.RepeatedIntMessage>(), path)
+            new ProtoReadSupport.Messages<TestProto3.RepeatedIntMessage>(), path)
         .build()) {
       TestProto3.RepeatedIntMessage record = reader.read();
       assertThat(reader.read()).isEqualTo(second);
@@ -112,7 +120,7 @@ public class ProtoRecordConverterTest {
     }
 
     try (ParquetReader<TestProtobuf.SchemaConverterRepetition> reader = ParquetReader.builder(
-            new ProtoReadSupport<TestProtobuf.SchemaConverterRepetition>(), path)
+            new ProtoReadSupport.Messages<TestProtobuf.SchemaConverterRepetition>(), path)
         .set(ProtoReadSupport.PB_REQUESTED_PROJECTION, "message m { optional int32 optionalPrimitive; }")
         .build()) {
       TestProtobuf.SchemaConverterRepetition record = reader.read();

@@ -27,7 +27,7 @@ import org.apache.parquet.hadoop.ParquetInputFormat;
  */
 public class ProtoParquetInputFormat<T extends MessageOrBuilder> extends ParquetInputFormat<T> {
   public ProtoParquetInputFormat() {
-    super(ProtoReadSupport.BuilderReadSupport.class);
+    super(ProtoReadSupport.class);
   }
 
   public static void setRequestedProjection(Job job, String requestedProjection) {
