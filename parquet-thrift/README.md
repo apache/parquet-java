@@ -21,6 +21,17 @@
 
 **Todo:** Add a description and examples on how to use Parquet-Thrift integration.
 
+## Checking enum compatibility
+
+`CompatibilityRunner compare-json` requires every existing enum name to keep its
+numeric ID. Adding `FIRST = 1` alongside `ONE = 1` is compatible. Replacing
+`ONE = 1` with `FIRST = 1` fails the check even though the ID stays the same.
+
+Thrift's binary and compact protocols encode the numeric ID, so this rename is
+wire-compatible. Parquet stores the enum name. With the original Thrift descriptor
+in the file footer, the reader can map `ONE` back to `1`. Without that descriptor,
+the reader looks up `ONE` in the new Thrift class and fails if the name is missing.
+
 ## Available options via Hadoop Configuration
 
 ### Configuration for reading

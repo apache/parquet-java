@@ -56,12 +56,32 @@ enum NumberEnumWithMoreValue {
   FOUR = 4
 }
 
+enum RenamedNumberEnum {
+  ONE = 1,
+  SECOND = 2,
+  THREE = 3
+}
+
+enum RenumberedNumberEnum {
+  ONE = 1,
+  TWO = 22,
+  THREE = 3
+}
+
 struct StructWithEnum {
  1: required NumberEnum num
 }
 
 struct StructWithMoreEnum {
  1: required NumberEnumWithMoreValue num
+}
+
+struct StructWithRenamedEnum {
+ 1: required RenamedNumberEnum num
+}
+
+struct StructWithRenumberedEnum {
+ 1: required RenumberedNumberEnum num
 }
 
 struct TypeChangeStructV1{

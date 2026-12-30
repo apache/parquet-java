@@ -20,7 +20,11 @@ package org.apache.parquet.thrift.struct;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import org.apache.parquet.thrift.ThriftSchemaConverter;
+import org.apache.parquet.thrift.struct.ThriftType.EnumType;
+import org.apache.parquet.thrift.struct.ThriftType.EnumValue;
+import org.apache.parquet.thrift.struct.ThriftType.StructType;
 import org.apache.parquet.thrift.test.compat.AddRequiredStructV1;
 import org.apache.parquet.thrift.test.compat.DefaultStructV1;
 import org.apache.parquet.thrift.test.compat.ListStructV1;
@@ -37,6 +41,10 @@ import org.apache.parquet.thrift.test.compat.SetStructV1;
 import org.apache.parquet.thrift.test.compat.SetStructV2;
 import org.apache.parquet.thrift.test.compat.StructV1;
 import org.apache.parquet.thrift.test.compat.StructV2;
+import org.apache.parquet.thrift.test.compat.StructWithEnum;
+import org.apache.parquet.thrift.test.compat.StructWithMoreEnum;
+import org.apache.parquet.thrift.test.compat.StructWithRenamedEnum;
+import org.apache.parquet.thrift.test.compat.StructWithRenumberedEnum;
 import org.apache.parquet.thrift.test.compat.TypeChangeStructV1;
 import org.junit.jupiter.api.Test;
 
@@ -123,6 +131,48 @@ public class CompatibilityCheckerTest {
   }
 
   @Test
+  public void testAddEnumValue() {
+    verifyCompatible(StructWithEnum.class, StructWithMoreEnum.class, true);
+  }
+
+  @Test
+  public void testEnumAliasesAreCompatibleWithThemselves() {
+    StructType aliases = structWithEnum(new EnumValue(1, "ONE"), new EnumValue(1, "FIRST"));
+    CompatibilityReport report = new CompatibilityChecker().checkCompatibility(aliases, aliases);
+    assertThat(report.isCompatible()).isTrue();
+  }
+
+  @Test
+  public void testAddAndRemoveEnumAlias() {
+    StructType original = structWithEnum(new EnumValue(1, "ONE"));
+    StructType withAlias = structWithEnum(new EnumValue(1, "ONE"), new EnumValue(1, "FIRST"));
+    CompatibilityChecker checker = new CompatibilityChecker();
+    assertThat(checker.checkCompatibility(original, withAlias).isCompatible())
+        .isTrue();
+    assertThat(checker.checkCompatibility(withAlias, original).isCompatible())
+        .isFalse();
+  }
+
+  @Test
+  public void testRemoveEnumValue() {
+    CompatibilityReport report = getCompatibilityReport(StructWithMoreEnum.class, StructWithEnum.class);
+    assertThat(report.isCompatible()).isFalse();
+    assertThat(report.getMessages()).containsExactly("at num:missing enum value FOUR with id 4");
+  }
+
+  @Test
+  public void testRenameEnumValue() {
+    CompatibilityReport report = getCompatibilityReport(StructWithEnum.class, StructWithRenamedEnum.class);
+    assertThat(report.isCompatible()).isFalse();
+    assertThat(report.getMessages()).containsExactly("at num:enum value with id 2 changed from TWO to SECOND");
+  }
+
+  @Test
+  public void testRenumberEnumValue() {
+    verifyCompatible(StructWithEnum.class, StructWithRenumberedEnum.class, false);
+  }
+
+  @Test
   public void testEmptyStruct() {
     CompatibilityReport report = getCompatibilityReport(NestedEmptyStruct.class, NestedEmptyStruct.class);
     assertThat(report.prettyMessages())
@@ -130,7 +180,13 @@ public class CompatibilityCheckerTest {
     assertThat(report.hasEmptyStruct()).isTrue();
   }
 
-  private ThriftType.StructType struct(Class thriftClass) {
+  private static StructType structWithEnum(EnumValue... values) {
+    ThriftField num =
+        new ThriftField("num", (short) 1, ThriftField.Requirement.REQUIRED, new EnumType(List.of(values)));
+    return new StructType(List.of(num), StructType.StructOrUnionType.STRUCT);
+  }
+
+  private StructType struct(Class thriftClass) {
     return ThriftSchemaConverter.toStructType(thriftClass);
   }
 
