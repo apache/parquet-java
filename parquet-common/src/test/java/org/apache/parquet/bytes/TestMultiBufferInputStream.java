@@ -50,6 +50,22 @@ public class TestMultiBufferInputStream extends TestByteBufferInputStreams {
   }
 
   @Test
+  public void testRepeatedLookaheadBeforeBufferBoundary() throws Exception {
+    ByteBuffer first = ByteBuffer.allocate(32 * 1024);
+    ByteBufferInputStream stream = ByteBufferInputStream.wrap(first, ByteBuffer.wrap(new byte[] {42}));
+
+    for (int i = 0; i < first.remaining(); i++) {
+      stream.mark(1);
+      stream.read();
+      stream.reset();
+      stream.read();
+    }
+
+    assertThat(stream.read()).isEqualTo(42);
+    assertThat(stream.position()).isEqualTo(first.remaining() + 1L);
+  }
+
+  @Test
   public void testSliceData() throws Exception {
     ByteBufferInputStream stream = newStream();
     int length = stream.available();
