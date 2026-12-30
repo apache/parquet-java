@@ -31,6 +31,7 @@ import java.nio.charset.Charset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaNormalization;
 import org.apache.avro.generic.GenericData;
@@ -48,6 +49,8 @@ import org.slf4j.Logger;
 
 @Parameters(commandDescription = "Create a file from CSV data")
 public class ConvertCSVCommand extends BaseCommand {
+
+  private static final Pattern INVALID_AVRO_NAME_CHAR = Pattern.compile("[^A-Za-z0-9_]");
 
   public ConvertCSVCommand(Logger console) {
     super(console);
@@ -146,12 +149,7 @@ public class ConvertCSVCommand extends BaseCommand {
       }
 
       String filename = new File(targets.get(0)).getName();
-      String recordName;
-      if (filename.contains(".")) {
-        recordName = filename.substring(0, filename.indexOf("."));
-      } else {
-        recordName = filename;
-      }
+      String recordName = recordNameFromFilename(filename);
 
       // If the schema is not explicitly provided,
       // ensure that all input files share the same one.
@@ -203,5 +201,22 @@ public class ConvertCSVCommand extends BaseCommand {
         "sample.csv -o sample.parquet --schema schema.avsc",
         "# Create a Parquet file in HDFS from local CSV",
         "path/to/sample.csv -o hdfs:/user/me/sample.parquet --schema schema.avsc");
+  }
+
+  private static String recordNameFromFilename(String filename) {
+    int firstNonDot = 0;
+    while (firstNonDot < filename.length() && filename.charAt(firstNonDot) == '.') {
+      firstNonDot++;
+    }
+    int dotIndex = filename.indexOf('.', firstNonDot);
+    String baseName = dotIndex >= 0 ? filename.substring(0, dotIndex) : filename;
+    String sanitized = INVALID_AVRO_NAME_CHAR.matcher(baseName).replaceAll("_");
+    if (sanitized.isEmpty()) {
+      return "_";
+    }
+    if (Character.isDigit(sanitized.charAt(0))) {
+      return "_" + sanitized;
+    }
+    return sanitized;
   }
 }
