@@ -26,6 +26,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -540,5 +541,76 @@ public abstract class TestByteBufferInputStreams {
     for (int i = 0; i < DATA_LENGTH; ++i) {
       assertThat((int) buffer.get()).isEqualTo(i);
     }
+  }
+
+  @Test
+  public void testReadInvalidArgumentsDoNotMutateState() throws Exception {
+    assertInvalidReadsRejected(newStream());
+    checkOriginalData();
+  }
+
+  @Test
+  public void testReadInvalidArgumentsAtEndOfStream() throws Exception {
+    ByteBufferInputStream stream = newStream();
+    byte[] consumed = new byte[Math.toIntExact(stream.available())];
+    assertThat(stream.read(consumed)).as("Should drain the stream").isEqualTo(consumed.length);
+    assertThat(stream.available()).as("Should be at end of stream").isZero();
+
+    assertInvalidReadsRejected(stream);
+
+    // a zero-length read at a valid offset must still succeed at end of stream
+    long position = stream.position();
+    byte[] dest = new byte[4];
+    assertThat(stream.read(dest, dest.length, 0))
+        .as("Should read 0 bytes at end of stream")
+        .isZero();
+    assertThat(stream.position()).as("Position should not change").isEqualTo(position);
+    assertThat(dest).as("Destination should not be modified").containsExactly(new byte[4]);
+
+    checkOriginalData();
+  }
+
+  private void assertInvalidReadsRejected(ByteBufferInputStream stream) throws IOException {
+    byte[] dest = new byte[4];
+    Arrays.fill(dest, (byte) 0x5A);
+
+    // offset + length extends past the end of the destination array
+    assertReadRejected(stream, dest, 0, dest.length + 1, IndexOutOfBoundsException.class);
+    assertReadRejected(stream, new byte[1], 0, 2, IndexOutOfBoundsException.class);
+    // negative offset and length
+    assertReadRejected(stream, dest, -1, 1, IndexOutOfBoundsException.class);
+    assertReadRejected(stream, dest, 0, -1, IndexOutOfBoundsException.class);
+    // zero length at an invalid offset
+    assertReadRejected(stream, dest, dest.length + 1, 0, IndexOutOfBoundsException.class);
+    assertReadRejected(stream, dest, -1, 0, IndexOutOfBoundsException.class);
+
+    // a null destination must be rejected before any state changes
+    long positionBefore = stream.position();
+    int availableBefore = stream.available();
+    assertThatThrownBy(() -> stream.read((byte[]) null, 0, 0))
+        .as("Should reject a null destination")
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> stream.read((byte[]) null))
+        .as("Should reject a null destination")
+        .isInstanceOf(NullPointerException.class);
+    assertThat(stream.position()).as("Position should not change").isEqualTo(positionBefore);
+    assertThat(stream.available()).as("Available should not change").isEqualTo(availableBefore);
+
+    checkOriginalData();
+  }
+
+  private static void assertReadRejected(
+      ByteBufferInputStream stream, byte[] dest, int offset, int length, Class<? extends Throwable> expected) {
+    byte[] expectedDest = dest.clone();
+    long positionBefore = stream.position();
+    int availableBefore = stream.available();
+
+    assertThatThrownBy(() -> stream.read(dest, offset, length))
+        .as("read(offset=%d, length=%d, dest.length=%d) should fail", offset, length, dest.length)
+        .isInstanceOf(expected);
+
+    assertThat(dest).as("Destination should not be modified").containsExactly(expectedDest);
+    assertThat(stream.position()).as("Position should not change").isEqualTo(positionBefore);
+    assertThat(stream.available()).as("Available should not change").isEqualTo(availableBefore);
   }
 }

@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 
 class MultiBufferInputStream extends ByteBufferInputStream {
   private static final ByteBuffer EMPTY = ByteBuffer.allocate(0);
@@ -207,10 +208,10 @@ class MultiBufferInputStream extends ByteBufferInputStream {
 
   @Override
   public int read(byte[] bytes, int off, int len) {
-    if (len <= 0) {
-      if (len < 0) {
-        throw new IndexOutOfBoundsException("Read length must be greater than 0: " + len);
-      }
+    Objects.requireNonNull(bytes, "bytes");
+    Objects.checkFromIndexSize(off, len, bytes.length);
+
+    if (len == 0) {
       return 0;
     }
 
