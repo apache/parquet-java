@@ -2203,9 +2203,25 @@ public class ParquetMetadataConverter {
       org.apache.parquet.column.Encoding rlEncoding,
       org.apache.parquet.column.Encoding dlEncoding,
       org.apache.parquet.column.Encoding valuesEncoding) {
+    return newDataPageHeader(
+        uncompressedSize, compressedSize, valueCount, -1, rlEncoding, dlEncoding, valuesEncoding);
+  }
+
+  private PageHeader newDataPageHeader(
+      int uncompressedSize,
+      int compressedSize,
+      int valueCount,
+      int rowCount,
+      org.apache.parquet.column.Encoding rlEncoding,
+      org.apache.parquet.column.Encoding dlEncoding,
+      org.apache.parquet.column.Encoding valuesEncoding) {
     PageHeader pageHeader = new PageHeader(PageType.DATA_PAGE, uncompressedSize, compressedSize);
-    pageHeader.setData_page_header(new DataPageHeader(
-        valueCount, getEncoding(valuesEncoding), getEncoding(dlEncoding), getEncoding(rlEncoding)));
+    DataPageHeader dataPageHeader = new DataPageHeader(
+        valueCount, getEncoding(valuesEncoding), getEncoding(dlEncoding), getEncoding(rlEncoding));
+    if (rowCount >= 0) {
+      dataPageHeader.setNum_rows(rowCount);
+    }
+    pageHeader.setData_page_header(dataPageHeader);
     return pageHeader;
   }
 
@@ -2213,14 +2229,14 @@ public class ParquetMetadataConverter {
       int uncompressedSize,
       int compressedSize,
       int valueCount,
+      int rowCount,
       org.apache.parquet.column.Encoding rlEncoding,
       org.apache.parquet.column.Encoding dlEncoding,
       org.apache.parquet.column.Encoding valuesEncoding,
       int crc) {
-    PageHeader pageHeader = new PageHeader(PageType.DATA_PAGE, uncompressedSize, compressedSize);
+    PageHeader pageHeader = newDataPageHeader(
+        uncompressedSize, compressedSize, valueCount, rowCount, rlEncoding, dlEncoding, valuesEncoding);
     pageHeader.setCrc(crc);
-    pageHeader.setData_page_header(new DataPageHeader(
-        valueCount, getEncoding(valuesEncoding), getEncoding(dlEncoding), getEncoding(rlEncoding)));
     return pageHeader;
   }
 
@@ -2276,8 +2292,34 @@ public class ParquetMetadataConverter {
       BlockCipher.Encryptor blockEncryptor,
       byte[] pageHeaderAAD)
       throws IOException {
+    writeDataPageV1Header(
+        uncompressedSize,
+        compressedSize,
+        valueCount,
+        -1,
+        rlEncoding,
+        dlEncoding,
+        valuesEncoding,
+        to,
+        blockEncryptor,
+        pageHeaderAAD);
+  }
+
+  public void writeDataPageV1Header(
+      int uncompressedSize,
+      int compressedSize,
+      int valueCount,
+      int rowCount,
+      org.apache.parquet.column.Encoding rlEncoding,
+      org.apache.parquet.column.Encoding dlEncoding,
+      org.apache.parquet.column.Encoding valuesEncoding,
+      OutputStream to,
+      BlockCipher.Encryptor blockEncryptor,
+      byte[] pageHeaderAAD)
+      throws IOException {
     writePageHeader(
-        newDataPageHeader(uncompressedSize, compressedSize, valueCount, rlEncoding, dlEncoding, valuesEncoding),
+        newDataPageHeader(
+            uncompressedSize, compressedSize, valueCount, rowCount, rlEncoding, dlEncoding, valuesEncoding),
         to,
         blockEncryptor,
         pageHeaderAAD);
@@ -2318,9 +2360,43 @@ public class ParquetMetadataConverter {
       BlockCipher.Encryptor blockEncryptor,
       byte[] pageHeaderAAD)
       throws IOException {
+    writeDataPageV1Header(
+        uncompressedSize,
+        compressedSize,
+        valueCount,
+        -1,
+        rlEncoding,
+        dlEncoding,
+        valuesEncoding,
+        crc,
+        to,
+        blockEncryptor,
+        pageHeaderAAD);
+  }
+
+  public void writeDataPageV1Header(
+      int uncompressedSize,
+      int compressedSize,
+      int valueCount,
+      int rowCount,
+      org.apache.parquet.column.Encoding rlEncoding,
+      org.apache.parquet.column.Encoding dlEncoding,
+      org.apache.parquet.column.Encoding valuesEncoding,
+      int crc,
+      OutputStream to,
+      BlockCipher.Encryptor blockEncryptor,
+      byte[] pageHeaderAAD)
+      throws IOException {
     writePageHeader(
         newDataPageHeader(
-            uncompressedSize, compressedSize, valueCount, rlEncoding, dlEncoding, valuesEncoding, crc),
+            uncompressedSize,
+            compressedSize,
+            valueCount,
+            rowCount,
+            rlEncoding,
+            dlEncoding,
+            valuesEncoding,
+            crc),
         to,
         blockEncryptor,
         pageHeaderAAD);

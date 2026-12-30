@@ -685,10 +685,12 @@ public class ParquetRewriter implements Closeable {
                 "Detected mixed null page statistics and non-null page statistics");
           }
           readValues += headerV1.getNum_values();
-          if (offsetIndex != null) {
-            long rowCount = 1
-                + offsetIndex.getLastRowIndex(pageOrdinal, blockRowCount)
-                - offsetIndex.getFirstRowIndex(pageOrdinal);
+          if (offsetIndex != null || headerV1.isSetNum_rows()) {
+            long rowCount = offsetIndex != null
+                ? 1
+                    + offsetIndex.getLastRowIndex(pageOrdinal, blockRowCount)
+                    - offsetIndex.getFirstRowIndex(pageOrdinal)
+                : headerV1.getNum_rows();
             readRows += rowCount;
             writer.writeDataPage(
                 toIntWithCheck(headerV1.getNum_values()),

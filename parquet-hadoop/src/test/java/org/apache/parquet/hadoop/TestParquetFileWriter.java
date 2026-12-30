@@ -226,6 +226,34 @@ public class TestParquetFileWriter {
   }
 
   @Test
+  public void testWriteReadV1PageRowCount() throws Exception {
+    Path path = newTempPath();
+    Configuration configuration = getTestConfiguration(vectoredRead);
+
+    ParquetFileWriter w = createWriter(configuration, SCHEMA, path);
+    w.start();
+    w.startBlock(3);
+    w.startColumn(C1, 5, CODEC);
+    w.writeDataPage(2, 4, BytesInput.from(BYTES1), EMPTY_STATS, 2, BIT_PACKED, BIT_PACKED, PLAIN, null, null, null);
+    w.writeDataPage(3, 4, BytesInput.from(BYTES1), EMPTY_STATS, BIT_PACKED, BIT_PACKED, PLAIN);
+    w.endColumn();
+    w.endBlock();
+    w.end(new HashMap<String, String>());
+
+    ParquetMetadata readFooter = ParquetFileReader.readFooter(configuration, path);
+    try (ParquetFileReader r = new ParquetFileReader(
+        configuration,
+        readFooter.getFileMetaData(),
+        path,
+        readFooter.getBlocks(),
+        List.of(SCHEMA.getColumnDescription(PATH1)))) {
+      PageReader pageReader = r.readNextRowGroup().getPageReader(SCHEMA.getColumnDescription(PATH1));
+      assertThat(((DataPageV1) pageReader.readPage()).getIndexRowCount()).hasValue(2);
+      assertThat(((DataPageV1) pageReader.readPage()).getIndexRowCount()).isEmpty();
+    }
+  }
+
+  @Test
   public void testWriteRead() throws Exception {
     Path path = newTempPath();
     Configuration configuration = getTestConfiguration(vectoredRead);
