@@ -87,6 +87,10 @@ public class BloomFilterImpl implements FilterPredicate.Visitor<Boolean> {
     if (isNaNLiteral(meta, value)) {
       return BLOCK_MIGHT_MATCH;
     }
+    if (meta.getPrimitiveType().getPrimitiveTypeName() == PrimitiveTypeName.BOOLEAN) {
+      // BOOLEAN values can't be hashed, so the bloom filter isn't helpful
+      return BLOCK_MIGHT_MATCH;
+    }
 
     try {
       BloomFilter bloomFilter = bloomFilterReader.readBloomFilter(meta);
@@ -149,6 +153,10 @@ public class BloomFilterImpl implements FilterPredicate.Visitor<Boolean> {
       return BLOCK_CANNOT_MATCH;
     }
     if (containsNaNLiteral(meta, values)) {
+      return BLOCK_MIGHT_MATCH;
+    }
+    if (meta.getPrimitiveType().getPrimitiveTypeName() == PrimitiveTypeName.BOOLEAN) {
+      // BOOLEAN values can't be hashed, so the bloom filter isn't helpful
       return BLOCK_MIGHT_MATCH;
     }
 
