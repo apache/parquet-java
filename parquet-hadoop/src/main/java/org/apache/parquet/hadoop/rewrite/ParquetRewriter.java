@@ -622,6 +622,7 @@ public class ParquetRewriter implements Closeable {
     long readRows = 0L;
     Statistics<?> statistics = null;
     boolean isColumnStatisticsMalformed = false;
+    boolean hasMissingNullCount = false;
     ParquetMetadataConverter converter = new ParquetMetadataConverter();
     int pageOrdinal = 0;
     long totalChunkValues = chunk.getValueCount();
@@ -677,7 +678,6 @@ public class ParquetRewriter implements Closeable {
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
           } else {
             Preconditions.checkState(
@@ -746,7 +746,6 @@ public class ParquetRewriter implements Closeable {
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
           } else {
             Preconditions.checkState(
@@ -755,6 +754,9 @@ public class ParquetRewriter implements Closeable {
           }
           readValues += headerV2.getNum_values();
           readRows += headerV2.getNum_rows();
+          boolean outputCompressed = compressor == null
+              ? headerV2.is_compressed
+              : newCodecName != CompressionCodecName.UNCOMPRESSED;
           writer.writeDataPageV2(
               headerV2.getNum_rows(),
               headerV2.getNum_nulls(),
@@ -763,7 +765,7 @@ public class ParquetRewriter implements Closeable {
               dlLevels,
               converter.getEncoding(headerV2.getEncoding()),
               BytesInput.from(pageLoad),
-              headerV2.is_compressed,
+              outputCompressed,
               rawDataLength,
               statistics,
               metaEncryptor,
@@ -777,6 +779,11 @@ public class ParquetRewriter implements Closeable {
           LOG.debug("skipping page of type {} of size {}", pageHeader.getType(), compressedPageSize);
           break;
       }
+      // Page headers can include bounds but omit null_count. The missing count (-1)
+      // cannot be added to the next page's count or used in a new column index.
+      if (statistics != null && !statistics.isNumNullsSet()) {
+        hasMissingNullCount = true;
+      }
     }
 
     Preconditions.checkState(
@@ -785,8 +792,8 @@ public class ParquetRewriter implements Closeable {
         readRows,
         blockRowCount);
 
-    if (isColumnStatisticsMalformed) {
-      // All the column statistics are invalid, so we need to overwrite the column statistics
+    if (isColumnStatisticsMalformed || hasMissingNullCount) {
+      // Keep the original chunk statistics when the page statistics cannot be reconstructed.
       writer.invalidateStatistics(chunk.getStatistics());
     }
   }
@@ -810,9 +817,15 @@ public class ParquetRewriter implements Closeable {
             "There are more pages " + pageIndex + " found in the column than in the columnIndex "
                 + columnIndex.getNullPages().size());
       }
+      // null_counts is optional. Fall back to chunk statistics for all pages in this
+      // column so an unknown count is never written as zero.
+      List<Long> nullCounts = columnIndex.getNullCounts();
+      if (nullCounts == null) {
+        return null;
+      }
       org.apache.parquet.column.statistics.Statistics.Builder statsBuilder =
           org.apache.parquet.column.statistics.Statistics.getBuilderForReading(type);
-      statsBuilder.withNumNulls(columnIndex.getNullCounts().get(pageIndex));
+      statsBuilder.withNumNulls(nullCounts.get(pageIndex));
       List<Long> nanCounts = columnIndex.getNanCounts();
       if (nanCounts != null && pageIndex < nanCounts.size()) {
         statsBuilder.withNanCount(nanCounts.get(pageIndex));

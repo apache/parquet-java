@@ -831,7 +831,9 @@ public class ParquetMetadataConverter {
     // the true minimum for aggregations and there is no way to mark that a
     // value has been truncated and is a lower bound and not in the page.
     if (!stats.isEmpty() && withinLimit(stats, truncateLength)) {
-      formatStats.setNull_count(stats.getNumNulls());
+      if (stats.isNumNullsSet()) {
+        formatStats.setNull_count(stats.getNumNulls());
+      }
       if (stats.isNanCountSet()) {
         formatStats.setNan_count(stats.getNanCount());
       }
