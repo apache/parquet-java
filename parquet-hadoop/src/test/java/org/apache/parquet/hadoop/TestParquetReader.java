@@ -31,6 +31,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -346,7 +347,9 @@ public class TestParquetReader {
 
   @Test
   public void testSimpleFiltering() throws Exception {
-    Set<Long> idSet = Set.of(123L, 567L);
+    Set<Long> idSet = new HashSet<>();
+    idSet.add(123l);
+    idSet.add(567l);
     // The readUsers also validates the rowIndex for each returned row.
     List<PhoneBookWriter.User> filteredUsers1 =
         readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), true, true);
@@ -357,6 +360,18 @@ public class TestParquetReader {
     List<PhoneBookWriter.User> filteredUsers3 =
         readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), false, false);
     assertThat(filteredUsers3).hasSize(1000);
+  }
+
+  @Test
+  public void testInFilterWithNullRejectingSet() throws Exception {
+    Set<Long> idSet = Set.of(123L, 567L);
+    // The readUsers also validates the rowIndex for each returned row.
+    assertThat(readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), true, true))
+        .hasSize(2);
+    assertThat(readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), true, false))
+        .hasSize(2);
+    assertThat(readUsers(file, FilterCompat.get(in(longColumn("id"), idSet)), false, false))
+        .hasSize(1000);
   }
 
   @Test

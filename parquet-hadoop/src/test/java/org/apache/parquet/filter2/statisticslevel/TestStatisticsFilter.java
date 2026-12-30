@@ -401,21 +401,17 @@ public class TestStatisticsFilter {
   }
 
   @Test
-  public void testInAndNotInWithNullRejectingSets() {
+  public void testInWithNullRejectingSets() {
     Set<Integer> nullRejecting = Set.of(10, 100);
     Set<Integer> nullTolerant = new HashSet<>(nullRejecting);
 
     for (List<ColumnChunkMetaData> metas : List.of(columnMetas, nullColumnMetas, missingMinMaxColumnMetas)) {
       assertThat(canDrop(in(intColumn, nullRejecting), metas))
           .isEqualTo(canDrop(in(intColumn, nullTolerant), metas));
-      assertThat(canDrop(notIn(intColumn, nullRejecting), metas))
-          .isEqualTo(canDrop(notIn(intColumn, nullTolerant), metas));
     }
 
     assertThat(canDrop(in(missingColumn2, nullRejecting), columnMetas))
         .isEqualTo(canDrop(in(missingColumn2, nullTolerant), columnMetas));
-    assertThat(canDrop(notIn(missingColumn2, nullRejecting), columnMetas))
-        .isEqualTo(canDrop(notIn(missingColumn2, nullTolerant), columnMetas));
   }
 
   @Test

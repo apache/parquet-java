@@ -40,6 +40,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
 import java.io.Serializable;
 import java.util.HashSet;
 import java.util.Set;
@@ -53,6 +54,7 @@ import org.apache.parquet.filter2.predicate.Operators.IntColumn;
 import org.apache.parquet.filter2.predicate.Operators.LongColumn;
 import org.apache.parquet.filter2.predicate.Operators.Not;
 import org.apache.parquet.filter2.predicate.Operators.Or;
+import org.apache.parquet.filter2.predicate.Operators.SetColumnFilterPredicate;
 import org.apache.parquet.filter2.predicate.Operators.UserDefined;
 import org.apache.parquet.filter2.predicate.Operators.UserDefinedByClass;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
@@ -139,6 +141,14 @@ public class TestFilterApiMethods {
     assertThatThrownBy(() -> contains(in(intColumn, values)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Contains predicate does not support null element value(s)");
+  }
+
+  @Test
+  public void testSetColumnFilterPredicateSerialVersionUIDIsPinned() {
+    // Must stay equal to the value computed by releases up to 1.18.x so that predicates serialized
+    // by older versions (e.g. via ParquetInputFormat.setFilterPredicate) remain readable
+    assertThat(ObjectStreamClass.lookup(SetColumnFilterPredicate.class).getSerialVersionUID())
+        .isEqualTo(-6539551196501383485L);
   }
 
   @Test

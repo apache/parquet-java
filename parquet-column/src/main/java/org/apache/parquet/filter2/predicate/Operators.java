@@ -261,6 +261,10 @@ public final class Operators {
    */
   public abstract static class SetColumnFilterPredicate<T extends Comparable<T>>
       extends SingleColumnFilterPredicate<T> {
+    // Value computed for releases up to 1.18.x; pinned so that adding methods (e.g.
+    // valuesContainNull) does not break predicates serialized by earlier versions
+    private static final long serialVersionUID = -6539551196501383485L;
+
     private final Column<T> column;
     private final Set<T> values;
 
