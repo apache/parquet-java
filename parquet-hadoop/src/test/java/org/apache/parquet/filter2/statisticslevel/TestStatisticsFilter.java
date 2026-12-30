@@ -191,6 +191,12 @@ public class TestStatisticsFilter {
             List.of(getIntColumnMeta(allSevens, 177L), getDoubleColumnMeta(doubleStats, 177L))))
         .isTrue();
 
+    allSevens.setNumNulls(-1);
+    assertThat(canDrop(
+            notEq(intColumn, 7),
+            List.of(getIntColumnMeta(allSevens, 177L), getDoubleColumnMeta(doubleStats, 177L))))
+        .isFalse();
+
     allSevens.setNumNulls(100L);
     assertThat(canDrop(
             notEq(intColumn, 7),
