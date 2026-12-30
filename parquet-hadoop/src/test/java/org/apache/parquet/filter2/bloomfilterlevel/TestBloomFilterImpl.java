@@ -138,6 +138,28 @@ public class TestBloomFilterImpl {
   }
 
   @Test
+  public void testBooleanDoesNotReadBloomFilter() {
+    BooleanColumn column = booleanColumn("boolean_column");
+    ColumnChunkMetaData meta = columnMeta("boolean_column", PrimitiveTypeName.BOOLEAN);
+    BlockMetaData block = new BlockMetaData();
+    block.addColumn(meta);
+    BloomFilterReader reader = new BloomFilterReader(null, block) {
+      @Override
+      public BloomFilter readBloomFilter(ColumnChunkMetaData requestedMeta) {
+        throw new AssertionError("The bloom filter of a BOOLEAN column should not be read");
+      }
+    };
+
+    assertThat(BloomFilterImpl.canDrop(eq(column, true), List.of(meta), reader))
+        .isFalse();
+
+    Set<Boolean> values = new HashSet<>();
+    values.add(true);
+    assertThat(BloomFilterImpl.canDrop(in(column, values), List.of(meta), reader))
+        .isFalse();
+  }
+
+  @Test
   public void testInOnBooleanColumnWithBloomFilter(@TempDir java.nio.file.Path tempDir) throws IOException {
     Configuration conf = new Configuration();
     Path path = new Path(tempDir.resolve("boolean.parquet").toUri());
