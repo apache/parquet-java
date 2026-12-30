@@ -26,6 +26,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import org.apache.parquet.bytes.BytesInput;
+import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.conf.PlainParquetConfiguration;
@@ -40,6 +42,7 @@ import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.io.LocalInputFile;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.MessageType;
@@ -58,7 +61,7 @@ class TestParquetRewriterNullCounts {
   @ParameterizedTest
   @EnumSource(WriterVersion.class)
   void recompressWithoutPageNullCounts(WriterVersion version) throws IOException {
-    LocalInputFile input = fileWithoutPageNullCounts(version);
+    LocalInputFile input = withoutPageNullCounts(writeSource(version));
     try (var reader = ParquetFileReader.open(input)) {
       var column = reader.getFooter().getBlocks().get(0).getColumns().get(0);
       var index = reader.readColumnIndex(column);
@@ -70,12 +73,50 @@ class TestParquetRewriterNullCounts {
   }
 
   @ParameterizedTest
+  @EnumSource(
+      value = CompressionCodecName.class,
+      names = {"UNCOMPRESSED", "GZIP"})
+  void rewriteUncompressedV2PageWithoutNullCounts(CompressionCodecName codec) throws IOException {
+    Path source = tempDir.resolve("source.parquet");
+    try (var writer = newWriter(source)) {
+      writer.start();
+      writer.startBlock(1);
+      writer.startColumn(SCHEMA.getColumns().get(0), 1, codec);
+      var stats = org.apache.parquet.column.statistics.Statistics.createStats(SCHEMA.getType(0));
+      stats.updateStats(7);
+      // A V2 page may store raw values even in a compressed column.
+      BytesInput onePresentValue = BytesInput.from(new byte[] {2, 1});
+      writer.writeDataPageV2(
+          1,
+          0,
+          1,
+          BytesInput.empty(),
+          onePresentValue,
+          Encoding.PLAIN,
+          BytesInput.fromInt(7),
+          false,
+          Integer.BYTES,
+          stats);
+      writer.endColumn();
+      writer.endBlock();
+      writer.end(Map.of());
+    }
+
+    Path output = rewriteWithGzip(withoutPageNullCounts(new LocalInputFile(source)));
+    try (var reader = ParquetReader.builder(new GroupReadSupport(), new org.apache.hadoop.fs.Path(output.toUri()))
+        .build()) {
+      assertThat(reader.read().getInteger("value", 0)).isEqualTo(7);
+      assertThat(reader.read()).isNull();
+    }
+  }
+
+  @ParameterizedTest
   @EnumSource(WriterVersion.class)
   void recompressWithoutFirstPageHeaderNullCount(WriterVersion version) throws IOException {
     checkRecompressed(fileWithPageHeaders(version));
   }
 
-  private void checkRecompressed(LocalInputFile input) throws IOException {
+  private Path rewriteWithGzip(LocalInputFile input) throws IOException {
     Path output = tempDir.resolve("output.parquet");
     var options = new RewriteOptions.Builder(new PlainParquetConfiguration(), input, new LocalOutputFile(output))
         .transform(GZIP)
@@ -83,7 +124,11 @@ class TestParquetRewriterNullCounts {
     try (var rewriter = new ParquetRewriter(options)) {
       rewriter.processBlocks();
     }
+    return output;
+  }
 
+  private void checkRecompressed(LocalInputFile input) throws IOException {
+    Path output = rewriteWithGzip(input);
     try (var reader = ParquetFileReader.open(new LocalInputFile(output))) {
       var column = reader.getFooter().getBlocks().get(0).getColumns().get(0);
       assertThat(column.getCodec()).isEqualTo(GZIP);
@@ -127,9 +172,8 @@ class TestParquetRewriterNullCounts {
     return new LocalInputFile(source);
   }
 
-  private LocalInputFile fileWithoutPageNullCounts(WriterVersion version) throws IOException {
+  private LocalInputFile withoutPageNullCounts(LocalInputFile file) throws IOException {
     // Copy the original pages and omit only the optional null_counts list from the index.
-    var file = writeSource(version);
     Path input = tempDir.resolve("input.parquet");
     try (var reader = ParquetFileReader.open(file);
         var stream = file.newStream();
