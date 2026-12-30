@@ -765,8 +765,14 @@ public class ParquetFileReader implements Closeable {
   private final Map<ColumnPath, ColumnDescriptor> paths = new HashMap<>();
   private final FileMetaData fileMetaData; // may be null
   private final List<BlockMetaData> blocks;
-  private final List<ColumnIndexStore> blockIndexStores;
-  private final List<RowRanges> blockRowRanges;
+  private final List<BlockIndexCache> blockIndexes;
+  private long projectionVersion;
+
+  private static final class BlockIndexCache {
+    private long projectionVersion;
+    private ColumnIndexStoreImpl store;
+    private RowRanges ranges;
+  }
 
   // not final. in some cases, this may be lazily loaded for backward-compat.
   private ParquetMetadata footer;
@@ -834,8 +840,7 @@ public class ParquetFileReader implements Closeable {
       f.close();
       throw e;
     }
-    this.blockIndexStores = listWithNulls(this.blocks.size());
-    this.blockRowRanges = listWithNulls(this.blocks.size());
+    this.blockIndexes = listWithNulls(this.blocks.size());
     for (ColumnDescriptor col : columns) {
       paths.put(ColumnPath.get(col.getPath()), col);
     }
@@ -891,8 +896,7 @@ public class ParquetFileReader implements Closeable {
       f.close();
       throw e;
     }
-    this.blockIndexStores = listWithNulls(this.blocks.size());
-    this.blockRowRanges = listWithNulls(this.blocks.size());
+    this.blockIndexes = listWithNulls(this.blocks.size());
     for (ColumnDescriptor col : footer.getFileMetaData().getSchema().getColumns()) {
       paths.put(ColumnPath.get(col.getPath()), col);
     }
@@ -942,8 +946,7 @@ public class ParquetFileReader implements Closeable {
       f.close();
       throw e;
     }
-    this.blockIndexStores = listWithNulls(this.blocks.size());
-    this.blockRowRanges = listWithNulls(this.blocks.size());
+    this.blockIndexes = listWithNulls(this.blocks.size());
     for (ColumnDescriptor col : footer.getFileMetaData().getSchema().getColumns()) {
       paths.put(ColumnPath.get(col.getPath()), col);
     }
@@ -998,8 +1001,7 @@ public class ParquetFileReader implements Closeable {
       f.close();
       throw e;
     }
-    this.blockIndexStores = listWithNulls(this.blocks.size());
-    this.blockRowRanges = listWithNulls(this.blocks.size());
+    this.blockIndexes = listWithNulls(this.blocks.size());
     for (ColumnDescriptor col : footer.getFileMetaData().getSchema().getColumns()) {
       paths.put(ColumnPath.get(col.getPath()), col);
     }
@@ -1102,6 +1104,8 @@ public class ParquetFileReader implements Closeable {
   }
 
   public void setRequestedSchema(List<ColumnDescriptor> columns) {
+    // A reader can switch projections several times per row group. Don't scan every block here.
+    projectionVersion++;
     paths.clear();
     for (ColumnDescriptor col : columns) {
       paths.put(ColumnPath.get(col.getPath()), col);
@@ -1638,13 +1642,29 @@ public class ParquetFileReader implements Closeable {
     }
   }
 
-  public ColumnIndexStore getColumnIndexStore(int blockIndex) {
-    ColumnIndexStore ciStore = blockIndexStores.get(blockIndex);
-    if (ciStore == null) {
-      ciStore = ColumnIndexStoreImpl.create(this, blocks.get(blockIndex), paths.keySet());
-      blockIndexStores.set(blockIndex, ciStore);
+  private BlockIndexCache getBlockIndexCache(int blockIndex) {
+    BlockIndexCache cache = blockIndexes.get(blockIndex);
+    if (cache == null) {
+      cache = new BlockIndexCache();
+      blockIndexes.set(blockIndex, cache);
     }
-    return ciStore;
+    if (cache.projectionVersion != projectionVersion) {
+      // A wider index store can still serve a narrower read, but the filter depends on the exact paths.
+      if (cache.store != null && !cache.store.covers(paths.keySet())) {
+        cache.store = null;
+      }
+      cache.ranges = null;
+      cache.projectionVersion = projectionVersion;
+    }
+    return cache;
+  }
+
+  public ColumnIndexStore getColumnIndexStore(int blockIndex) {
+    BlockIndexCache cache = getBlockIndexCache(blockIndex);
+    if (cache.store == null) {
+      cache.store = ColumnIndexStoreImpl.create(this, blocks.get(blockIndex), paths.keySet());
+    }
+    return cache.store;
   }
 
   /**
@@ -1675,16 +1695,15 @@ public class ParquetFileReader implements Closeable {
     if (!FilterCompat.isFilteringRequired(options.getRecordFilter())) {
       return RowRanges.createSingle(rowCount);
     }
-    RowRanges rowRanges = blockRowRanges.get(blockIndex);
-    if (rowRanges == null) {
-      rowRanges = ColumnIndexFilter.calculateRowRanges(
+    BlockIndexCache cache = getBlockIndexCache(blockIndex);
+    if (cache.ranges == null) {
+      cache.ranges = ColumnIndexFilter.calculateRowRanges(
           options.getRecordFilter(),
           getColumnIndexStore(blockIndex),
           paths.keySet(),
           blocks.get(blockIndex).getRowCount());
-      blockRowRanges.set(blockIndex, rowRanges);
     }
-    return rowRanges;
+    return cache.ranges;
   }
 
   public boolean skipNextRowGroup() {
