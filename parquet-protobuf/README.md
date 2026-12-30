@@ -81,4 +81,5 @@ try (ParquetReader<MyMessage> reader =
 ```
 
 Jobs that select a read support class can use `ProtoReadSupport.Messages.class`.
-When a projection omits required proto2 fields, the result is a partial message.
+A projection can omit required top-level proto2 fields and return a partial
+message. For nested messages, the projection must include all required fields.

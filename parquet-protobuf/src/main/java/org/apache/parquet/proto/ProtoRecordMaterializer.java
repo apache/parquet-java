@@ -65,7 +65,7 @@ class ProtoRecordMaterializer<T extends MessageOrBuilder> extends RecordMaterial
     T record = root.getCurrentRecord();
     // setBuildBefore may already have built the message.
     if (returnMessage && record instanceof Message.Builder) {
-      // A projection can omit required proto2 fields.
+      // A projection can omit required top-level proto2 fields.
       return (T) ((Message.Builder) record).buildPartial();
     }
     return record;

@@ -56,8 +56,9 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
   }
 
   /**
-   * Returns an immutable message for each row. Projections that omit required
-   * proto2 fields return partial messages.
+   * Returns an immutable message for each row. Projections can omit
+   * required top-level proto2 fields and return partial messages. For nested
+   * messages, projections must include all required fields.
    *
    * @param <T> the message type configured for the file
    */
