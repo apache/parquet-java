@@ -975,11 +975,11 @@ public class ParquetMetadataConverter {
     if (formatStats != null) {
       // Use the new V2 min-max statistics over the former one if it is filled
       if (formatStats.isSetMin_value() && formatStats.isSetMax_value()) {
-        byte[] min = formatStats.min_value.array();
-        byte[] max = formatStats.max_value.array();
-        if (isMinMaxStatsSupported(type) || Arrays.equals(min, max)) {
-          statsBuilder.withMin(min);
-          statsBuilder.withMax(max);
+        // Equal bounds can represent distinct physical values under an unknown
+        // order (for example, "A" and "a" under a case-insensitive order).
+        if (isMinMaxStatsSupported(type)) {
+          statsBuilder.withMin(formatStats.min_value.array());
+          statsBuilder.withMax(formatStats.max_value.array());
         }
       } else {
         boolean isSet = formatStats.isSetMax() && formatStats.isSetMin();
@@ -2099,6 +2099,12 @@ public class ParquetMetadataConverter {
           // A footer without column orders predates INT96_TIMESTAMP_ORDER, so an INT96 column here
           // must not inherit the (chronological) construction-time default: its stats, if any, were
           // written under the legacy order and must be ignored.
+          primitiveBuilder.columnOrder(org.apache.parquet.schema.ColumnOrder.undefined());
+        }
+        // A converted type can tell us how to read the values, but not how an
+        // unrecognized logical type ordered them. Consume the footer order above
+        // to keep subsequent columns aligned.
+        if (schemaElement.isSetLogicalType() && schemaElement.logicalType.getSetField() == null) {
           primitiveBuilder.columnOrder(org.apache.parquet.schema.ColumnOrder.undefined());
         }
         // Gracefully handle unsupported logical type combinations on the read path.
