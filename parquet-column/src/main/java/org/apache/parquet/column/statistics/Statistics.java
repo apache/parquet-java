@@ -413,7 +413,11 @@ public abstract class Statistics<T extends Comparable<T>> {
 
     // Merge stats only if they have the same type
     if (type.equals(stats.type)) {
-      incrementNumNulls(stats.getNumNulls());
+      if (isNumNullsSet() && stats.isNumNullsSet()) {
+        incrementNumNulls(stats.getNumNulls());
+      } else {
+        num_nulls = -1;
+      }
       if (stats.hasNonNullValue()) {
         mergeStatisticsMinMax(stats);
         markAsNotEmpty();

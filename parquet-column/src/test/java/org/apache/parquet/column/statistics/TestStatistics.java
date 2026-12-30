@@ -51,6 +51,26 @@ import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestStatistics {
+  @Test
+  void preservesUnknownNullCountsWhenMerging() {
+    IntStatistics known = new IntStatistics();
+    known.updateStats(3);
+    known.incrementNumNulls();
+
+    IntStatistics unknown = new IntStatistics();
+    unknown.setMinMax(7, 7);
+    unknown.setNumNulls(-1);
+
+    Statistics<?> knownFirst = known.copy();
+    knownFirst.mergeStatistics(unknown);
+    assertThat(knownFirst.isNumNullsSet()).isFalse();
+
+    unknown.mergeStatistics(known);
+    assertThat(unknown.isNumNullsSet()).isFalse();
+    assertThat(unknown.getMin()).isEqualTo(3);
+    assertThat(unknown.getMax()).isEqualTo(7);
+  }
+
   private int[] integerArray;
   private long[] longArray;
   private float[] floatArray;
