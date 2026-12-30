@@ -607,7 +607,10 @@ public class DictionaryFilter implements FilterPredicate.Visitor<Boolean> {
       return BLOCK_MIGHT_MATCH;
     }
 
-    if (udp.acceptsNullValue()) {
+    // The dictionary contains only non-null values. Negating the predicate also flips its null match.
+    var stats = meta.getStatistics();
+    if ((stats == null || !stats.isNumNullsSet() || stats.getNumNulls() > 0)
+        && udp.acceptsNullValue() != inverted) {
       return BLOCK_MIGHT_MATCH;
     }
 

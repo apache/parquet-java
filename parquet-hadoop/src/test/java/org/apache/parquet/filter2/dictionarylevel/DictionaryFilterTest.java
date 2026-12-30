@@ -1047,6 +1047,16 @@ public class DictionaryFilterTest {
   }
 
   @Test
+  public void testInverseUdpWithMatchingNulls() throws Exception {
+    IntColumn column = intColumn("optional_single_value_int32_field");
+    InInt32UDP only42 = new InInt32UDP(ImmutableSet.of(42));
+    FilterPredicate inverse = LogicalInverseRewriter.rewrite(not(userDefined(column, only42)));
+
+    // The dictionary contains only 42, but the inverse also matches the null rows.
+    assertThat(canDrop(inverse, ccmd, dictionaries)).isFalse();
+  }
+
+  @Test
   public void testInverseUdp() throws Exception {
     InInt32UDP droppable = new InInt32UDP(ImmutableSet.of(42));
     InInt32UDP undroppable = new InInt32UDP(ImmutableSet.of(205));

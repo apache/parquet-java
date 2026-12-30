@@ -18,6 +18,7 @@
  */
 package org.apache.parquet.internal.column.columnindex;
 
+import static org.apache.parquet.filter2.predicate.LogicalInverter.invert;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
@@ -279,6 +280,34 @@ public class TestColumnIndexBuilderNaN {
     assertThat(toList(ci.visit(FilterApi.lt(FLOAT_COL, 0.0f)))).containsExactly(0, 1);
     assertThat(toList(ci.visit(FilterApi.gt(FLOAT_COL, 5.0f)))).containsExactly(0, 1);
     assertThat(toList(ci.visit(FilterApi.notEq(FLOAT_COL, 1.5f)))).containsExactly(0, 1);
+  }
+
+  @Test
+  public void testInvertedUserDefinedPredicateWithNaNs() {
+    ColumnIndexBuilder builder = ColumnIndexBuilder.getBuilder(FLOAT_IEEE754_TYPE, Integer.MAX_VALUE);
+    builder.add(floatStats(FLOAT_IEEE754_TYPE, 7.0f));
+    builder.add(floatStats(FLOAT_IEEE754_TYPE, 7.0f, Float.NaN));
+    builder.add(floatStats(FLOAT_IEEE754_TYPE, 7.5f));
+
+    var isInteger = FilterApi.userDefined(FLOAT_COL, TestColumnIndexBuilder.FloatIsInteger.class);
+    assertThat(toList(invert(isInteger).accept(builder.build()))).containsExactly(1, 2);
+  }
+
+  @Test
+  public void testInvertedUserDefinedPredicateWithUnknownNaNCounts() {
+    ColumnIndex ci = ColumnIndexBuilder.build(
+        FLOAT_IEEE754_TYPE,
+        BoundaryOrder.ASCENDING,
+        List.of(false),
+        List.of(0L),
+        null,
+        List.of(floatBuffer(7.0f)),
+        List.of(floatBuffer(7.0f)),
+        null,
+        null);
+
+    var isInteger = FilterApi.userDefined(FLOAT_COL, TestColumnIndexBuilder.FloatIsInteger.class);
+    assertThat(toList(invert(isInteger).accept(ci))).containsExactly(0);
   }
 
   @Test
