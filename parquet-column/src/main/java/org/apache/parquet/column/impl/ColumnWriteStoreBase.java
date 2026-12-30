@@ -39,6 +39,7 @@ import org.apache.parquet.column.page.PageWriter;
 import org.apache.parquet.column.values.bloomfilter.BloomFilterWriteStore;
 import org.apache.parquet.column.values.bloomfilter.BloomFilterWriter;
 import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 
 /**
  * Base implementation for {@link ColumnWriteStore} to be extended to specialize for V1 and V2 pages.
@@ -136,7 +137,9 @@ abstract class ColumnWriteStoreBase implements ColumnWriteStore {
     for (ColumnDescriptor path : schema.getColumns()) {
       PageWriter pageWriter = pageWriteStore.getPageWriter(path);
       ContentDefinedChunker chunker = columnChunkers != null ? columnChunkers.next() : null;
-      if (props.isBloomFilterEnabled(path)) {
+      // The Bloom filter hash does not support BOOLEAN values.
+      if (path.getPrimitiveType().getPrimitiveTypeName() != PrimitiveTypeName.BOOLEAN
+          && props.isBloomFilterEnabled(path)) {
         BloomFilterWriter bloomFilterWriter = bloomFilterWriteStore.getBloomFilterWriter(path);
         mcolumns.put(path, createColumnWriterBase(path, pageWriter, bloomFilterWriter, chunker, props));
       } else {
