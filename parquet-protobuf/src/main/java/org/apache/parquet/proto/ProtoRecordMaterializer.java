@@ -31,6 +31,7 @@ import org.apache.parquet.schema.MessageType;
 class ProtoRecordMaterializer<T extends MessageOrBuilder> extends RecordMaterializer<T> {
 
   private final ProtoRecordConverter<T> root;
+  private final boolean returnMessage;
 
   public ProtoRecordMaterializer(
       Configuration conf,
@@ -45,12 +46,29 @@ class ProtoRecordMaterializer<T extends MessageOrBuilder> extends RecordMaterial
       MessageType requestedSchema,
       Class<? extends Message> protobufClass,
       Map<String, String> metadata) {
+    this(conf, requestedSchema, protobufClass, metadata, false);
+  }
+
+  ProtoRecordMaterializer(
+      ParquetConfiguration conf,
+      MessageType requestedSchema,
+      Class<? extends Message> protobufClass,
+      Map<String, String> metadata,
+      boolean returnMessage) {
+    this.returnMessage = returnMessage;
     this.root = new ProtoRecordConverter<T>(conf, protobufClass, requestedSchema, metadata);
   }
 
   @Override
+  @SuppressWarnings("unchecked")
   public T getCurrentRecord() {
-    return root.getCurrentRecord();
+    T record = root.getCurrentRecord();
+    // setBuildBefore may already have built the message.
+    if (returnMessage && record instanceof Message.Builder) {
+      // A projection can omit required top-level proto2 fields.
+      return (T) ((Message.Builder) record).buildPartial();
+    }
+    return record;
   }
 
   @Override

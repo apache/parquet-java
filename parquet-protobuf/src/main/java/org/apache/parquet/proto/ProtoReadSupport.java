@@ -30,6 +30,12 @@ import org.apache.parquet.schema.MessageType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Reads into a reusable builder by default for compatibility with existing jobs.
+ * Use {@link Messages} for typed reads that return immutable messages.
+ *
+ * @param <T> the message type configured for the file
+ */
 public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
 
   private static final Logger LOG = LoggerFactory.getLogger(ProtoReadSupport.class);
@@ -38,6 +44,29 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
 
   public static final String PB_CLASS = "parquet.proto.class";
   public static final String PB_DESCRIPTOR = "parquet.proto.descriptor";
+
+  private final boolean returnMessage;
+
+  public ProtoReadSupport() {
+    this(false);
+  }
+
+  private ProtoReadSupport(boolean returnMessage) {
+    this.returnMessage = returnMessage;
+  }
+
+  /**
+   * Returns an immutable message for each row. Projections can omit
+   * required top-level proto2 fields and return partial messages. For nested
+   * messages, projections must include all required fields.
+   *
+   * @param <T> the message type configured for the file
+   */
+  public static class Messages<T extends Message> extends ProtoReadSupport<T> {
+    public Messages() {
+      super(true);
+    }
+  }
 
   public static void setRequestedProjection(Configuration configuration, String requestedProjection) {
     configuration.set(PB_REQUESTED_PROJECTION, requestedProjection);
@@ -103,6 +132,7 @@ public class ProtoReadSupport<T extends Message> extends ReadSupport<T> {
 
     MessageType requestedSchema = readContext.getRequestedSchema();
     Class<? extends Message> protobufClass = ProtoUtils.getProtobufClass(headerProtoClass);
-    return new ProtoRecordMaterializer(configuration, requestedSchema, protobufClass, keyValueMetaData);
+    return new ProtoRecordMaterializer<>(
+        configuration, requestedSchema, protobufClass, keyValueMetaData, returnMessage);
   }
 }

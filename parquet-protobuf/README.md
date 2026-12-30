@@ -66,3 +66,20 @@ Note that the column type follows the proto schema at write time: if an empty me
 gains fields, or `parquet.proto.maxRecursion` is changed, new files store the field as a group
 where old files store `BINARY`. Tools that merge schemas across such files will report a type
 conflict, the same way they do for any other field whose type changed.
+
+## Reading immutable messages
+
+By default, `ProtoReadSupport` and `ProtoParquetReader` reuse a protobuf builder.
+To keep a message after reading the next row, opt in to immutable messages.
+
+```java
+try (ParquetReader<MyMessage> reader =
+    ParquetReader.builder(new ProtoReadSupport.Messages<MyMessage>(), path).build()) {
+  MyMessage first = reader.read();
+  MyMessage second = reader.read();
+}
+```
+
+Jobs that select a read support class can use `ProtoReadSupport.Messages.class`.
+A projection can omit required top-level proto2 fields and return a partial
+message. For nested messages, the projection must include all required fields.
