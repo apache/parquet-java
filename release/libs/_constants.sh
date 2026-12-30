@@ -40,7 +40,7 @@ NEXUS_VERIFY_ARTIFACT_ID="parquet-common"
 
 DRY_RUN=${DRY_RUN:-1}
 
-VERSION_REGEX="([0-9]+)\.([0-9]+)\.([0-9]+)"
+VERSION_REGEX="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 BRANCH_VERSION_REGEX="^${BRANCH_PREFIX}([0-9]+)\.([0-9]+)\.x$"
 
 GITHUB_REPO=${GITHUB_REPOSITORY:-"apache/parquet-java"}
