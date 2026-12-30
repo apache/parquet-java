@@ -48,6 +48,11 @@ Selecting `name` includes all its nested fields. Choose only one projection
 mechanism per read. `ThriftReadSupport` rejects configurations that combine the
 two filters or use either filter with `parquet.read.schema`.
 
+When migrating from the deprecated `parquet.thrift.column.filter` to
+`parquet.thrift.column.projection.globs`, note that the old filter separates
+nested fields with `/` (for example `name/first_name`), while the strict filter
+uses `.` (for example `name.first_name`), so rewrite patterns accordingly.
+
 ### Configuration for writing
 **Todo:** Add all write configs
 | Name                                    | Type      | Description                                                          |
