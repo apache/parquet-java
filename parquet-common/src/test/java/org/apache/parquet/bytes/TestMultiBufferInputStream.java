@@ -20,7 +20,9 @@
 package org.apache.parquet.bytes;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.EOFException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -138,5 +140,40 @@ public class TestMultiBufferInputStream extends TestByteBufferInputStreams {
     assertThat(buffers)
         .as("Should return duplicates of all non-empty buffers")
         .isEqualTo(nonEmptyBuffers);
+  }
+
+  @Test
+  public void testSliceBeyondRemainingDoesNotConsume() throws Exception {
+    ByteBufferInputStream stream = newThreeByteStream();
+    assertThat(stream.read()).isEqualTo(0);
+    long position = stream.position();
+
+    assertThatThrownBy(() -> stream.slice(5)).isInstanceOf(EOFException.class);
+    assertThat(stream.position())
+        .as("Position should not change on failed slice")
+        .isEqualTo(position);
+
+    assertThat(stream.read()).isEqualTo(1);
+    assertThat(stream.read()).isEqualTo(2);
+  }
+
+  @Test
+  public void testSliceBuffersBeyondRemainingDoesNotConsume() throws Exception {
+    ByteBufferInputStream stream = newThreeByteStream();
+    assertThat(stream.read()).isEqualTo(0);
+    long position = stream.position();
+
+    assertThatThrownBy(() -> stream.sliceBuffers(5)).isInstanceOf(EOFException.class);
+    assertThat(stream.position())
+        .as("Position should not change on failed sliceBuffers")
+        .isEqualTo(position);
+
+    assertThat(stream.read()).isEqualTo(1);
+    assertThat(stream.read()).isEqualTo(2);
+  }
+
+  private static ByteBufferInputStream newThreeByteStream() {
+    List<ByteBuffer> buffers = List.of(ByteBuffer.wrap(new byte[] {0, 1}), ByteBuffer.wrap(new byte[] {2}));
+    return new MultiBufferInputStream(buffers);
   }
 }

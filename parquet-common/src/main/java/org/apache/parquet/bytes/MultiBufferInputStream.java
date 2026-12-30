@@ -139,6 +139,10 @@ class MultiBufferInputStream extends ByteBufferInputStream {
       throw new EOFException();
     }
 
+    if (length > this.length - position) {
+      throw new EOFException();
+    }
+
     ByteBuffer slice;
     if (length > current.remaining()) {
       // a copy is needed to return a single buffer
@@ -165,6 +169,10 @@ class MultiBufferInputStream extends ByteBufferInputStream {
     }
 
     if (current == null) {
+      throw new EOFException();
+    }
+
+    if (len > length - position) {
       throw new EOFException();
     }
 
