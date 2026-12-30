@@ -20,6 +20,7 @@ package org.apache.parquet.hadoop.rewrite;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
@@ -36,6 +37,7 @@ import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -45,6 +47,89 @@ public class TestParquetRewriterRenameColumns {
   private java.nio.file.Path tempDir;
 
   private final Configuration conf = new Configuration();
+
+  @Test
+  void renameUpdatesOnlyTopLevelNamesInSparkSchema() throws IOException {
+    String schema = "{\"type\":\"struct\",\"fields\":["
+        + "{\"name\":\"%s\",\"type\":{\"type\":\"struct\",\"fields\":["
+        + "{\"name\":\"geo\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}}"
+        + "]},\"nullable\":true,\"metadata\":{\"comment\":\"geo\",\"parquet.field.id\":42}}]}";
+    ObjectMapper mapper = new ObjectMapper();
+    assertThat(mapper.readTree(rewriteSparkSchema(schema.formatted("geo"))))
+        .isEqualTo(mapper.readTree(schema.formatted("location")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "StructType(List(StructField(geo,StructType(List(StructField(geo,LongType,true))),true)))",
+        "{\"type\":\"struct\",\"fields\":[{\"name\":\"GEO\",\"type\":{\"type\":\"struct\",\"fields\":["
+            + "{\"name\":\"geo\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}}]},\"nullable\":true,\"metadata\":{}}]}",
+        "{\"type\":\"struct\",\"fields\":[{\"name\":\"other\",\"type\":\"long\"}]}",
+        "{\"type\":\"struct\",\"fields\":[{\"name\":\"geo\",\"type\":\"long\"}]} {}",
+        "{\"type\":\"struct\",\"fields\":[{\"name\":\"other\",\"name\":\"geo\",\"type\":\"long\"}]}"
+      })
+  void renamePreservesUnsupportedSparkSchema(String schema) throws IOException {
+    assertThat(rewriteSparkSchema(schema)).isEqualTo(schema);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void renameUpdatesSparkCollationPaths(boolean array) throws IOException {
+    String column = array
+        ? "optional group geo (LIST) { repeated group list { optional binary element (STRING); } }"
+        : "optional binary geo (STRING);";
+    MessageType schema = MessageTypeParser.parseMessageType("message event { " + column + " }");
+    Group row = new SimpleGroupFactory(schema).newGroup();
+    if (array) {
+      row.addGroup("geo").addGroup("list").append("element", "North");
+    } else {
+      row.append("geo", "North");
+    }
+    String type = array ? "{\"type\":\"array\",\"elementType\":\"string\",\"containsNull\":true}" : "\"string\"";
+    String suffix = array ? ".element" : "";
+    String sparkSchema = "{\"type\":\"struct\",\"fields\":[{\"name\":\"%1$s\",\"type\":" + type
+        + ",\"nullable\":true,\"metadata\":{\"comment\":\"geo\",\"__COLLATIONS\":{\"%1$s" + suffix
+        + "\":\"spark.UTF8_LCASE\"}}}]}";
+    ObjectMapper mapper = new ObjectMapper();
+    assertThat(mapper.readTree(rewriteSparkSchema(sparkSchema.formatted("geo"), schema, row)))
+        .isEqualTo(mapper.readTree(sparkSchema.formatted("location")));
+  }
+
+  private String rewriteSparkSchema(String sparkSchema) throws IOException {
+    MessageType schema =
+        MessageTypeParser.parseMessageType("message event { optional group geo = 42 { optional int64 geo; } }");
+    Group row = new SimpleGroupFactory(schema).newGroup();
+    row.addGroup("geo").append("geo", 7L);
+    return rewriteSparkSchema(sparkSchema, schema, row);
+  }
+
+  private String rewriteSparkSchema(String sparkSchema, MessageType schema, Group row) throws IOException {
+    String key = "org.apache.spark.sql.parquet.row.metadata";
+    Path input = new Path(tempDir.resolve("input.parquet").toUri());
+    Path output = new Path(tempDir.resolve("output.parquet").toUri());
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(input)
+        .withConf(conf)
+        .withType(schema)
+        .withExtraMetaData(Map.of(key, sparkSchema, "comment", "geo"))
+        .build()) {
+      writer.write(row);
+    }
+    RewriteOptions options = new RewriteOptions.Builder(conf, input, output)
+        .renameColumns(Map.of("geo", "location"))
+        .build();
+    try (ParquetRewriter rewriter = new ParquetRewriter(options)) {
+      rewriter.processBlocks();
+    }
+    try (ParquetFileReader reader = ParquetFileReader.open(HadoopInputFile.fromPath(output, conf))) {
+      var footer = reader.getFooter().getFileMetaData();
+      assertThat(footer.getSchema())
+          .isEqualTo(new MessageType(
+              schema.getName(), schema.getType("geo").withName("location")));
+      assertThat(footer.getKeyValueMetaData()).containsEntry("comment", "geo");
+      return footer.getKeyValueMetaData().get(key);
+    }
+  }
 
   @ParameterizedTest(name = "recompress={0}")
   @ValueSource(booleans = {false, true})

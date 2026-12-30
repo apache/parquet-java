@@ -302,6 +302,13 @@ public class ParquetRewriter implements Closeable {
             .reduce((a, b) -> a + "\n" + b)
             .orElse(""));
     allFiles.forEach(x -> result.putAll(x.getFileMetaData().getKeyValueMetaData()));
+    if (!renamedColumns.isEmpty()
+        && inputFiles.size() == 1
+        && inputFilesToJoin.isEmpty()
+        && (options.getPruneColumns() == null
+            || options.getPruneColumns().isEmpty())) {
+      SparkSchemaMetadata.renameColumns(result, outSchema, renamedColumns);
+    }
     return result;
   }
 
