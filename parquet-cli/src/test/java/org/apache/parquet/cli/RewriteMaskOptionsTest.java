@@ -31,23 +31,35 @@ import org.junit.jupiter.params.provider.ValueSource;
 class RewriteMaskOptionsTest extends CliTestBase {
   @Test
   void requiresModeWithMaskColumns() throws Exception {
-    assertRejectedBeforeOverwrite("--mask-mode", "--mask-columns", "binary_field");
+    assertRejectedBeforeOverwrite("--mask-mode is required with --mask-columns", "--mask-columns", "binary_field");
   }
 
   @Test
   void requiresColumnsWithMaskMode() throws Exception {
-    assertRejectedBeforeOverwrite("--mask-columns", "--mask-mode", "nullify");
+    assertRejectedBeforeOverwrite("--mask-columns is required with --mask-mode", "--mask-mode", "nullify");
   }
 
   @Test
   void rejectsUnsupportedMaskMode() throws Exception {
-    assertRejectedBeforeOverwrite("nullify", "--mask-mode", "unknown", "--mask-columns", "binary_field");
+    assertRejectedBeforeOverwrite(
+        "Only nullify is supported for --mask-mode",
+        "--mask-mode",
+        "unknown",
+        "--mask-columns",
+        "binary_field");
+  }
+
+  @Test
+  void rejectsEmptyMaskColumnList() throws Exception {
+    assertRejectedBeforeOverwrite(
+        "--mask-columns is required with --mask-mode", "--mask-mode", "nullify", "--mask-columns", ",");
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", ","})
-  void rejectsEmptyMaskColumns(String columns) throws Exception {
-    assertRejectedBeforeOverwrite("--mask-columns", "--mask-mode", "nullify", "--mask-columns", columns);
+  @ValueSource(strings = {"", " "})
+  void rejectsBlankMaskColumnNames(String columns) throws Exception {
+    assertRejectedBeforeOverwrite(
+        "--mask-columns requires non-blank column names", "--mask-mode", "nullify", "--mask-columns", columns);
   }
 
   private void assertRejectedBeforeOverwrite(String expectedMessage, String... options) throws Exception {
