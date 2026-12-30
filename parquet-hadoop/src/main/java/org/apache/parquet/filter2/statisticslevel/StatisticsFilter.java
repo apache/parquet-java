@@ -645,6 +645,11 @@ public class StatisticsFilter implements FilterPredicate.Visitor<Boolean> {
       return BLOCK_MIGHT_MATCH;
     }
 
+    // The bounds passed to the predicate describe only non-null values.
+    if ((!stats.isNumNullsSet() || hasNulls(columnChunk)) && udp.acceptsNullValue() != inverted) {
+      return BLOCK_MIGHT_MATCH;
+    }
+
     org.apache.parquet.filter2.predicate.Statistics<T> udpStats =
         new org.apache.parquet.filter2.predicate.Statistics<T>(
             stats.genericGetMin(), stats.genericGetMax(), stats.comparator());

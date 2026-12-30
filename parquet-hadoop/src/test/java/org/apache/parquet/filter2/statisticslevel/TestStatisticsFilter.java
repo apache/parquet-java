@@ -544,6 +544,32 @@ public class TestStatisticsFilter {
   }
 
   @Test
+  public void testUdpWithMatchingNulls() {
+    IntStatistics stats = new IntStatistics();
+    stats.setMinMax(7, 7);
+    stats.setNumNulls(1);
+    var columns = List.of(getIntColumnMeta(stats, 3L));
+
+    assertThat(canDrop(userDefined(intColumn, SevensAndEightsUdp.class), columns))
+        .isFalse();
+    assertThat(canDrop(userDefined(intColumn, DropNullUdp.class), columns)).isTrue();
+  }
+
+  @Test
+  public void testInverseUdpWithUnknownNullCount() {
+    var stats = org.apache.parquet.column.statistics.Statistics.getBuilderForReading(
+            Types.optional(PrimitiveTypeName.INT32).named("test_int32"))
+        .withMin(BytesUtils.intToBytes(8))
+        .withMax(BytesUtils.intToBytes(8))
+        .build();
+    var columns = List.of(getIntColumnMeta(stats, 3L));
+    var predicate = userDefined(intColumn, DropNullUdp.class);
+
+    assertThat(canDrop(LogicalInverseRewriter.rewrite(not(predicate)), columns))
+        .isFalse();
+  }
+
+  @Test
   public void testUdp() {
     FilterPredicate pred = userDefined(intColumn, SevensAndEightsUdp.class);
     FilterPredicate invPred = LogicalInverseRewriter.rewrite(not(userDefined(intColumn, SevensAndEightsUdp.class)));
