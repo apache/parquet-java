@@ -312,3 +312,18 @@ _repo_with_tags() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"apache-parquet-1.18.0 does not exist"* ]]
 }
+
+@test "resolve_base_release: rejects a malformed override" {
+  _repo_with_tags apache-parquet-1.18.0
+  run resolve_base_release "1.19.0" "1.18.0~1"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Invalid base release"* ]]
+}
+
+@test "resolve_base_release: does not accept revision expressions on an existing tag" {
+  _repo_with_tags apache-parquet-1.18.0
+  git commit -q --allow-empty -m second
+  git tag apache-parquet-1.18.0-extra
+  run resolve_base_release "1.19.0" "1.18.0^"
+  [ "$status" -eq 1 ]
+}

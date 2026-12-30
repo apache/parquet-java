@@ -154,10 +154,13 @@ step_summary "| Parameter | Value |"
 step_summary "| --- | --- |"
 step_summary "| Version | \`${version}\` |"
 
-if ! resolve_base_release "${version}" "${base_release_override}"; then
-  exit 1
+# The base release is only needed to create the GitHub pre-release.
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  if ! resolve_base_release "${version}" "${base_release_override}"; then
+    exit 1
+  fi
+  step_summary "| Base release | \`${base_release}\` |"
 fi
-step_summary "| Base release | \`${base_release}\` |"
 
 # Check prerequisites
 if ! command -v gpg &>/dev/null; then

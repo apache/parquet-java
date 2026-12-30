@@ -152,8 +152,13 @@ fi
 
 next_dev_version="${major}.${minor}.$(( patch + 1 ))"
 
-if ! resolve_base_release "${version}" "${base_release_override}"; then
-  exit 1
+# The base release is only needed to create the GitHub release. It is not
+# carried over from prepare-rc: repeat --base-release here if it was used there.
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  if ! resolve_base_release "${version}" "${base_release_override}"; then
+    exit 1
+  fi
+  print_info "Release notes will be generated against ${base_release_tag}"
 fi
 
 if ! [[ "${staging_repo_id}" =~ ^[a-zA-Z][a-zA-Z0-9._-]*$ ]]; then
@@ -222,7 +227,9 @@ step_summary "| --- | --- |"
 step_summary "| Version | \`${version}\` |"
 step_summary "| RC tag | \`${rc_tag}\` |"
 step_summary "| Final tag | \`${final_tag}\` |"
-step_summary "| Base release | \`${base_release}\` |"
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  step_summary "| Base release | \`${base_release}\` |"
+fi
 step_summary "| Staging repo | \`${staging_repo_id}\` |"
 step_summary "| Next dev version | \`${next_dev_version}-SNAPSHOT\` |"
 step_summary "| Commit | \`${rc_commit}\` |"

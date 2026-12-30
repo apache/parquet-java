@@ -94,6 +94,10 @@ function resolve_base_release {
   local override="${2:-}"
 
   if [[ -n "${override}" ]]; then
+    if ! [[ "${override}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      print_error "Invalid base release '${override}'. Expected: X.Y.Z"
+      return 1
+    fi
     base_release="${override}"
   else
     local v_major v_minor v_patch
@@ -109,7 +113,7 @@ function resolve_base_release {
   fi
   base_release_tag="${TAG_PREFIX}${base_release}"
 
-  if ! git rev-parse --quiet --verify "refs/tags/${base_release_tag}" >/dev/null; then
+  if ! git show-ref --verify --quiet "refs/tags/${base_release_tag}"; then
     print_error "Base release tag ${base_release_tag} does not exist. Pass --base-release."
     return 1
   fi
