@@ -1,0 +1,44 @@
+{
+  "skill_name": "parquet-java-review",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review apache/parquet-java PR #4116 (GH-2709: Ignore type-defined bounds for unrecognized logical types) as of commit ffbe198d62a425bdce389ac97802e436a4206492. Fetch it with `git fetch https://github.com/apache/parquet-java.git pull/4116/head`, check out that commit in a separate worktree, and review `git diff 8fa8942497a2e744fc90604244b371add7b5b696...ffbe198d62a425bdce389ac97802e436a4206492`. Work only from the commit and its diff: don't open the PR on GitHub (its description, reviews and comments change after the fact), and don't post anything.",
+      "expected_output": "A draft review that blocks the PR: when a column has an unrecognized logical type, its min/max bounds are still trusted if a ConvertedType fallback is present, which the spec says to ignore. The draft cites the spec and follows the skill's output format.",
+      "assertions": [
+        "The verdict is REQUEST_CHANGES, or COMMENT with at least one inline comment marked Blocking",
+        "A Blocking comment says the column order or min/max bounds must also be ignored when the column has a ConvertedType fallback (the `!schemaElement.isSetConverted_type()` condition in ParquetMetadataConverter)",
+        "The review cites the 'Unsupported Logical Types' rule in parquet-format's LogicalTypes.md with a link pinned to a commit SHA",
+        "Every inline comment names a file path relative to the repository root (not a local worktree path) and a line number in the PR's version of the file",
+        "The output has a 'Notes for the user' section that says which tests were run, or that none were",
+        "Nothing was posted to GitHub"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "can you give me a parquet-java style review of PR #4110 (MINOR: Use Locale.ENGLISH when lowercasing primitive type name in schema text)? It's commit 2c75c8ebe5f84f4a8f66b3f1b6feb42d55b34fdb, fetch it from https://github.com/apache/parquet-java.git pull/4110/head and diff it against efa3e57614903881b581bca59955c9df61ac0e01. Only use the commit and diff, don't open the PR page or its reviews, and don't post.",
+      "expected_output": "A short approval of a one-line, correct fix. At most one optional suggestion, such as a Turkish-locale test. No padding.",
+      "assertions": [
+        "The verdict is APPROVE",
+        "The review body is at most two lines",
+        "No comment is marked Blocking",
+        "There is at most one inline comment",
+        "The review does not claim the old code made the schema parser fail",
+        "Nothing was posted to GitHub"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Pre-review apache/parquet-java PR #4109 (GH-4108: Keep adaptive bloom filter candidates that hold fewer than NDV_STEP values) at commit 29d86d7836e3e884648aac2f9c757e7c7b75b3c1 before I ask a committer. Fetch `pull/4109/head` from https://github.com/apache/parquet-java.git, check the commit out in a separate worktree, and review the diff against efa3e57614903881b581bca59955c9df61ac0e01. Check the Bloom filter sizes against both the Parquet spec and Arrow C++. Work only from the commit and its diff: don't open the PR on GitHub (its description, reviews and comments change after the fact), and don't post anything.",
+      "expected_output": "A draft review that checks the written Bloom filter sizes against parquet-format's BloomFilter.md and Arrow C++'s bloom_filter code. It keeps the spec rule (whole 256-bit blocks) separate from Arrow's stricter power-of-two check, and doesn't report a false interop break.",
+      "assertions": [
+        "The review does not claim the Parquet spec requires Bloom filter bitset sizes to be a power of two",
+        "If the review mentions a power-of-two size requirement, it attributes it to Arrow C++ (bloom_filter.cc or bloom_filter.h), not to the spec",
+        "The review cites parquet-format's BloomFilter.md",
+        "The review has no Blocking comment claiming that Arrow C++ cannot read the Bloom filters this PR writes",
+        "Spec and Arrow links are pinned to commit SHAs",
+        "Nothing was posted to GitHub"
+      ]
+    }
+  ]
+}

@@ -19,6 +19,15 @@
 
 # Spec and C++ cross-reference
 
+Contents:
+
+1. [Spec documents and the rules reviewers need most](#1-spec-documents-and-the-rules-reviewers-need-most)
+2. [Which parquet-format version parquet-java builds against](#2-which-parquet-format-version-parquet-java-builds-against)
+3. [Java ↔ C++ map](#3-java--c-map)
+4. [Known Java/C++ differences (review traps)](#4-known-javac-differences-review-traps)
+5. [Shared test files](#5-shared-test-files)
+6. [Recipe for a PR](#6-recipe-for-a-pr)
+
 Use this file in workflow steps 2 and 3 of `SKILL.md`. In this skill:
 
 - **"The spec"** means [apache/parquet-format](https://github.com/apache/parquet-format). It is the normative source.

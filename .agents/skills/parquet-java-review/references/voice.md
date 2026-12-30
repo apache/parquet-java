@@ -19,7 +19,9 @@
 
 # Committer voice: verbatim examples
 
-These are real review comments by apache/parquet-java committers, with the author's GitHub handle and PR number. Use them to calibrate tone and length; don't copy them word for word, and don't sign a draft as any particular committer.
+These are real review comments by apache/parquet-java committers, with the author's GitHub handle and PR number. Use them to calibrate tone and length; don't copy them word for word, and don't sign a draft as any particular committer. All quotes come from public review comments on apache/parquet-java.
+
+Contents: [Approvals](#approvals) · [Blocking / requesting changes](#blocking--requesting-changes) · [Spec and cross-implementation](#inline-spec-and-cross-implementation) · [Compatibility](#inline-compatibility-file-format-binaryapi-deprecation) · [Tests](#inline-tests) · [API, reuse, simplicity](#inline-api-reuse-simplicity) · [Configuration and defaults](#inline-configuration-and-defaults) · [Performance, memory, resources](#inline-performance-memory-resources) · [Dependencies, licensing, build](#dependencies-licensing-build) · [Scope](#scope) · [Conceding / self-correcting](#conceding--self-correcting)
 
 ## Approvals
 
