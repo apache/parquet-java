@@ -62,12 +62,14 @@ public class TestParquetRewriterRenameColumns {
   @ParameterizedTest
   @ValueSource(
       strings = {
-        "legacy schema",
+        "StructType(List(StructField(geo,StructType(List(StructField(geo,LongType,true))),true)))",
+        "{\"type\":\"struct\",\"fields\":[{\"name\":\"GEO\",\"type\":{\"type\":\"struct\",\"fields\":["
+            + "{\"name\":\"geo\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}}]},\"nullable\":true,\"metadata\":{}}]}",
         "{\"type\":\"struct\",\"fields\":[{\"name\":\"other\",\"type\":\"long\"}]}",
         "{\"type\":\"struct\",\"fields\":[{\"name\":\"geo\",\"type\":\"long\"}]} {}",
         "{\"type\":\"struct\",\"fields\":[{\"name\":\"other\",\"name\":\"geo\",\"type\":\"long\"}]}"
       })
-  void renamePreservesUnrecognizedSparkSchema(String schema) throws IOException {
+  void renamePreservesUnsupportedSparkSchema(String schema) throws IOException {
     assertThat(rewriteSparkSchema(schema)).isEqualTo(schema);
   }
 

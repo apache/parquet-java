@@ -448,6 +448,12 @@ public class RewriteOptions {
      * Renaming preserves all other schema properties.
      * <p>
      * Note that nested columns can't be renamed, in case of GroupType column only top level column can be renamed.
+     * <p>
+     * For a single input without pruning or joining, the rewriter also updates Spark's JSON schema
+     * if its top-level names match the Parquet schema exactly, in order and case. The rename
+     * does not update legacy Spark schemas or JSON schemas with a case mismatch. Spark may
+     * still infer the old name and return nulls for a populated column. In those cases, supply
+     * the renamed schema when reading the file.
      *
      * @param renameColumns map where keys are original names and values are new names
      * @return self
