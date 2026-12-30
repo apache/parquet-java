@@ -144,4 +144,26 @@ public class TestParquetFileReaderRowRanges {
       assertThat(reader.getRowRanges(0).rowCount()).isBetween(100L, ROW_COUNT - 1L);
     }
   }
+
+  @Test
+  public void reuseCoveringIndexesButRecomputeRanges() throws IOException {
+    MessageType keys = new MessageType("test", SCHEMA.getType("id"));
+    MessageType values = new MessageType("test", SCHEMA.getType("grp"));
+    try (ParquetFileReader reader = openFilteredReader();
+        ParquetFileReader fresh = openFilteredReader()) {
+      RowRanges ranges = reader.getRowRanges(0);
+      var indexes = reader.getColumnIndexStore(0);
+
+      reader.setRequestedSchema(keys);
+      assertThat(reader.getColumnIndexStore(0)).isSameAs(indexes);
+      reader.setRequestedSchema(values);
+      fresh.setRequestedSchema(values);
+      assertThat(reader.getRowRanges(0).rowCount())
+          .isEqualTo(fresh.getRowRanges(0).rowCount());
+      assertThat(reader.getColumnIndexStore(0)).isSameAs(indexes);
+
+      reader.setRequestedSchema(SCHEMA);
+      assertThat(reader.getRowRanges(0).rowCount()).isEqualTo(ranges.rowCount());
+    }
+  }
 }

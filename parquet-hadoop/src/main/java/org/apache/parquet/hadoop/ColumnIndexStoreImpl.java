@@ -120,7 +120,7 @@ class ColumnIndexStoreImpl implements ColumnIndexStore {
    * Creates a column index store which lazily reads column/offset indexes for the columns in paths. (paths are the set
    * of columns used for the projection)
    */
-  static ColumnIndexStore create(ParquetFileReader reader, BlockMetaData block, Set<ColumnPath> paths) {
+  static ColumnIndexStoreImpl create(ParquetFileReader reader, BlockMetaData block, Set<ColumnPath> paths) {
     try {
       return new ColumnIndexStoreImpl(reader, block, paths);
     } catch (MissingOffsetIndexException e) {
@@ -140,6 +140,10 @@ class ColumnIndexStoreImpl implements ColumnIndexStore {
       }
     }
     this.store = store;
+  }
+
+  boolean covers(Set<ColumnPath> paths) {
+    return this != EMPTY && store.keySet().containsAll(paths);
   }
 
   @Override
