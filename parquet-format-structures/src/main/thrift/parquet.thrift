@@ -706,7 +706,7 @@ struct DataPageHeader {
   /**
    * Number of values, including NULLs, in this data page.
    *
-   * If an OffsetIndex is present, a page must begin at a row
+   * If an OffsetIndex is present or num_rows is set, a page must begin at a row
    * boundary (repetition_level = 0). Otherwise, pages may begin
    * within a row (repetition_level > 0).
    **/
@@ -723,6 +723,13 @@ struct DataPageHeader {
 
   /** Optional statistics for the data in this page **/
   5: optional Statistics statistics;
+
+  /**
+   * Optional number of rows in this data page. If set, the page must begin at
+   * a row boundary (repetition_level = 0) and contain exactly num_rows complete
+   * rows.
+   **/
+  6: optional i32 num_rows
 }
 
 struct IndexPageHeader {

@@ -187,6 +187,7 @@ class ColumnChunkPageReadStore implements PageReadStore, DictionaryPageReadStore
                   decompressed,
                   dataPageV1.getValueCount(),
                   dataPageV1.getUncompressedSize(),
+                  dataPageV1.getIndexRowCount().orElse(-1),
                   dataPageV1.getStatistics(),
                   dataPageV1.getRlEncoding(),
                   dataPageV1.getDlEncoding(),
@@ -197,6 +198,7 @@ class ColumnChunkPageReadStore implements PageReadStore, DictionaryPageReadStore
                   decompressed,
                   dataPageV1.getValueCount(),
                   dataPageV1.getUncompressedSize(),
+                  dataPageV1.getIndexRowCount().orElse(-1),
                   firstRowIndex,
                   Math.toIntExact(offsetIndex.getLastRowIndex(currentPageIndex, rowCount)
                       - firstRowIndex

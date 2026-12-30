@@ -2200,6 +2200,7 @@ public class ParquetFileReader implements Closeable {
                 pageBytes,
                 dataHeaderV1.getNum_values(),
                 uncompressedPageSize,
+                dataHeaderV1.isSetNum_rows() ? dataHeaderV1.getNum_rows() : -1,
                 converter.fromParquetStatistics(
                     getFileMetaData().getCreatedBy(), dataHeaderV1.getStatistics(), type),
                 converter.getEncoding(dataHeaderV1.getRepetition_level_encoding()),

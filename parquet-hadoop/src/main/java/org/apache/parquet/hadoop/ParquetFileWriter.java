@@ -807,7 +807,8 @@ public class ParquetFileWriter implements AutoCloseable {
         valuesEncoding,
         null,
         null,
-        null);
+        null,
+        -1);
   }
 
   /**
@@ -928,37 +929,13 @@ public class ParquetFileWriter implements AutoCloseable {
           valuesEncoding,
           metadataBlockEncryptor,
           pageHeaderAAD,
-          sizeStatistics);
+          sizeStatistics,
+          toIntWithCheck(rowCount, "page row count"));
       offsetIndexBuilder.add(
           toIntWithCheck(out.getPos() - beforeHeader, "page"),
           rowCount,
           sizeStatistics != null ? sizeStatistics.getUnencodedByteArrayDataBytes() : Optional.empty());
     });
-  }
-
-  private void innerWriteDataPage(
-      int valueCount,
-      int uncompressedPageSize,
-      BytesInput bytes,
-      Statistics<?> statistics,
-      Encoding rlEncoding,
-      Encoding dlEncoding,
-      Encoding valuesEncoding,
-      BlockCipher.Encryptor metadataBlockEncryptor,
-      byte[] pageHeaderAAD,
-      SizeStatistics sizeStatistics)
-      throws IOException {
-    writeDataPage(
-        valueCount,
-        uncompressedPageSize,
-        bytes,
-        statistics,
-        rlEncoding,
-        dlEncoding,
-        valuesEncoding,
-        metadataBlockEncryptor,
-        pageHeaderAAD,
-        sizeStatistics);
   }
 
   /**
@@ -1025,6 +1002,33 @@ public class ParquetFileWriter implements AutoCloseable {
       byte[] pageHeaderAAD,
       SizeStatistics sizeStatistics)
       throws IOException {
+    innerWriteDataPage(
+        valueCount,
+        uncompressedPageSize,
+        bytes,
+        statistics,
+        rlEncoding,
+        dlEncoding,
+        valuesEncoding,
+        metadataBlockEncryptor,
+        pageHeaderAAD,
+        sizeStatistics,
+        -1);
+  }
+
+  private void innerWriteDataPage(
+      int valueCount,
+      int uncompressedPageSize,
+      BytesInput bytes,
+      Statistics<?> statistics,
+      Encoding rlEncoding,
+      Encoding dlEncoding,
+      Encoding valuesEncoding,
+      BlockCipher.Encryptor metadataBlockEncryptor,
+      byte[] pageHeaderAAD,
+      SizeStatistics sizeStatistics,
+      int rowCount)
+      throws IOException {
     withAbortOnFailure(() -> {
       state = state.write();
       long beforeHeader = out.getPos();
@@ -1040,6 +1044,7 @@ public class ParquetFileWriter implements AutoCloseable {
             uncompressedPageSize,
             compressedPageSize,
             valueCount,
+            rowCount,
             rlEncoding,
             dlEncoding,
             valuesEncoding,
@@ -1052,6 +1057,7 @@ public class ParquetFileWriter implements AutoCloseable {
             uncompressedPageSize,
             compressedPageSize,
             valueCount,
+            rowCount,
             rlEncoding,
             dlEncoding,
             valuesEncoding,

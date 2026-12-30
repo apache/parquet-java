@@ -31,6 +31,7 @@ public class DataPageV1 extends DataPage {
   private final Encoding dlEncoding;
   private final Encoding valuesEncoding;
   private final int indexRowCount;
+  private final int rowCount;
 
   /**
    * @param bytes            the bytes for this page
@@ -56,6 +57,36 @@ public class DataPageV1 extends DataPage {
     this.dlEncoding = dlEncoding;
     this.valuesEncoding = valuesEncoding;
     this.indexRowCount = -1;
+    this.rowCount = -1;
+  }
+
+  /**
+   * @param bytes            the bytes for this page
+   * @param valueCount       count of values in this page
+   * @param uncompressedSize the uncompressed size of the page
+   * @param rowCount         the number of rows in this page, or -1 if unknown
+   * @param statistics       of the page's values (max, min, num_null)
+   * @param rlEncoding       the repetition level encoding for this page
+   * @param dlEncoding       the definition level encoding for this page
+   * @param valuesEncoding   the values encoding for this page
+   */
+  public DataPageV1(
+      BytesInput bytes,
+      int valueCount,
+      int uncompressedSize,
+      int rowCount,
+      Statistics<?> statistics,
+      Encoding rlEncoding,
+      Encoding dlEncoding,
+      Encoding valuesEncoding) {
+    super(Math.toIntExact(bytes.size()), uncompressedSize, valueCount);
+    this.bytes = bytes;
+    this.statistics = statistics;
+    this.rlEncoding = rlEncoding;
+    this.dlEncoding = dlEncoding;
+    this.valuesEncoding = valuesEncoding;
+    this.indexRowCount = -1;
+    this.rowCount = rowCount;
   }
 
   /**
@@ -86,6 +117,40 @@ public class DataPageV1 extends DataPage {
     this.dlEncoding = dlEncoding;
     this.valuesEncoding = valuesEncoding;
     this.indexRowCount = rowCount;
+    this.rowCount = -1;
+  }
+
+  /**
+   * @param bytes            the bytes for this page
+   * @param valueCount       count of values in this page
+   * @param uncompressedSize the uncompressed size of the page
+   * @param rowCount         the number of rows in this page, or -1 if unknown
+   * @param firstRowIndex    the index of the first row in this page
+   * @param indexRowCount    the number of rows in this page
+   * @param statistics       of the page's values (max, min, num_null)
+   * @param rlEncoding       the repetition level encoding for this page
+   * @param dlEncoding       the definition level encoding for this page
+   * @param valuesEncoding   the values encoding for this page
+   */
+  public DataPageV1(
+      BytesInput bytes,
+      int valueCount,
+      int uncompressedSize,
+      int rowCount,
+      long firstRowIndex,
+      int indexRowCount,
+      Statistics<?> statistics,
+      Encoding rlEncoding,
+      Encoding dlEncoding,
+      Encoding valuesEncoding) {
+    super(Math.toIntExact(bytes.size()), uncompressedSize, valueCount, firstRowIndex);
+    this.bytes = bytes;
+    this.statistics = statistics;
+    this.rlEncoding = rlEncoding;
+    this.dlEncoding = dlEncoding;
+    this.valuesEncoding = valuesEncoding;
+    this.indexRowCount = indexRowCount;
+    this.rowCount = rowCount;
   }
 
   /**
@@ -136,6 +201,9 @@ public class DataPageV1 extends DataPage {
 
   @Override
   public Optional<Integer> getIndexRowCount() {
-    return indexRowCount < 0 ? Optional.empty() : Optional.of(indexRowCount);
+    if (indexRowCount >= 0) {
+      return Optional.of(indexRowCount);
+    }
+    return rowCount < 0 ? Optional.empty() : Optional.of(rowCount);
   }
 }
