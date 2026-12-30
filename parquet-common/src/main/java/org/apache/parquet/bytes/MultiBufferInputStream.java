@@ -24,34 +24,31 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
-import java.util.NoSuchElementException;
+import java.util.ListIterator;
 
 class MultiBufferInputStream extends ByteBufferInputStream {
   private static final ByteBuffer EMPTY = ByteBuffer.allocate(0);
 
-  private final List<ByteBuffer> buffers;
   private final long length;
 
-  private Iterator<ByteBuffer> iterator;
+  private final ListIterator<ByteBuffer> iterator;
   private ByteBuffer current = EMPTY;
   private long position = 0;
 
   private long mark = -1;
   private long markLimit = 0;
-  private List<ByteBuffer> markBuffers = new ArrayList<>();
+  private int markNextIndex;
+  private ByteBuffer markBuffer;
 
   MultiBufferInputStream(List<ByteBuffer> buffers) {
-    this.buffers = buffers;
-
     long totalLen = 0;
     for (ByteBuffer buffer : buffers) {
       totalLen += buffer.remaining();
     }
     this.length = totalLen;
 
-    this.iterator = buffers.iterator();
+    this.iterator = buffers.listIterator();
 
     nextBuffer();
   }
@@ -268,34 +265,26 @@ class MultiBufferInputStream extends ByteBufferInputStream {
 
   @Override
   public void mark(int readlimit) {
-    if (mark >= 0) {
-      discardMark();
-    }
     this.mark = position;
     this.markLimit = mark + readlimit + 1;
-    if (current != null) {
-      markBuffers.add(current.duplicate());
-    }
+    this.markNextIndex = iterator.nextIndex();
+    this.markBuffer = current == null ? null : current.duplicate();
   }
 
   @Override
   public void reset() throws IOException {
-    if (mark >= 0 && position < markLimit) {
-      this.position = mark;
-      // replace the current iterator with one that adds back the buffers that
-      // have been used since mark was called.
-      this.iterator = concat(markBuffers.iterator(), iterator);
-      discardMark();
-      nextBuffer(); // go back to the marked buffers
-    } else {
+    if (mark < 0 || position >= markLimit) {
       throw new IOException("No mark defined or has read past the previous mark limit");
     }
-  }
 
-  private void discardMark() {
-    this.mark = -1;
-    this.markLimit = 0;
-    markBuffers = new ArrayList<>();
+    // Rewind only the buffers crossed since mark, without chaining replay iterators.
+    while (iterator.nextIndex() > markNextIndex) {
+      iterator.previous();
+    }
+    current = markBuffer;
+    position = mark;
+    mark = -1;
+    markBuffer = null;
   }
 
   @Override
@@ -310,70 +299,6 @@ class MultiBufferInputStream extends ByteBufferInputStream {
     }
 
     this.current = iterator.next().duplicate();
-
-    if (mark >= 0) {
-      if (position < markLimit) {
-        // the mark is defined and valid. save the new buffer
-        markBuffers.add(current.duplicate());
-      } else {
-        // the mark has not been used and is no longer valid
-        discardMark();
-      }
-    }
-
     return true;
-  }
-
-  private static <E> Iterator<E> concat(Iterator<E> first, Iterator<E> second) {
-    return new ConcatIterator<>(first, second);
-  }
-
-  private static class ConcatIterator<E> implements Iterator<E> {
-    private final Iterator<E> first;
-    private final Iterator<E> second;
-    boolean useFirst = true;
-
-    public ConcatIterator(Iterator<E> first, Iterator<E> second) {
-      this.first = first;
-      this.second = second;
-    }
-
-    @Override
-    public boolean hasNext() {
-      if (useFirst) {
-        if (first.hasNext()) {
-          return true;
-        } else {
-          useFirst = false;
-          return second.hasNext();
-        }
-      }
-      return second.hasNext();
-    }
-
-    @Override
-    public E next() {
-      if (useFirst && !first.hasNext()) {
-        useFirst = false;
-      }
-
-      if (!useFirst && !second.hasNext()) {
-        throw new NoSuchElementException();
-      }
-
-      if (useFirst) {
-        return first.next();
-      }
-
-      return second.next();
-    }
-
-    @Override
-    public void remove() {
-      if (useFirst) {
-        first.remove();
-      }
-      second.remove();
-    }
   }
 }
