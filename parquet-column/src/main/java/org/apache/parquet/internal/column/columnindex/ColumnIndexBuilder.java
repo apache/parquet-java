@@ -591,6 +591,9 @@ public abstract class ColumnIndexBuilder {
             return acceptNulls;
           } else {
             ++arrayIndex;
+            if (hasNaNs(pageIndex)) {
+              return true;
+            }
             if (acceptNulls && nullCounts[pageIndex] > 0) {
               return true;
             }
