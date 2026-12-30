@@ -84,7 +84,7 @@ public class Help implements Command {
           }
         }
         List<String> examples = ((Command) commander.getObjects().get(0)).getExamples();
-        if (examples != null) {
+        if (examples != null && !examples.isEmpty()) {
           console.info("\n  Examples:");
           for (String example : examples) {
             if (example.startsWith("#")) {
