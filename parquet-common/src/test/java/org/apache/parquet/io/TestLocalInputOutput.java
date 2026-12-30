@@ -149,6 +149,19 @@ public class TestLocalInputOutput {
   }
 
   @Test
+  public void readFullyIntoReadOnlyByteBufferDoesNotConsumeInput() throws IOException {
+    Path path = writeBytes(new byte[] {10, 20, 30, 40});
+    try (SeekableInputStream stream = new LocalInputFile(path).newStream()) {
+      stream.seek(2);
+      ByteBuffer buf = ByteBuffer.allocate(2).asReadOnlyBuffer();
+      assertThatThrownBy(() -> stream.readFully(buf)).isInstanceOf(ReadOnlyBufferException.class);
+      assertThat(buf.position()).isEqualTo(0);
+      assertThat(stream.getPos()).isEqualTo(2);
+      assertThat(stream.read()).isEqualTo(30);
+    }
+  }
+
+  @Test
   public void readIntoHeapByteBuffer() throws IOException {
     Path path = writeBytes(new byte[] {1, 2, 3, 4});
     try (SeekableInputStream stream = new LocalInputFile(path).newStream()) {
@@ -214,6 +227,42 @@ public class TestLocalInputOutput {
       byte[] out = new byte[5];
       buf.get(out);
       assertThat(out).isEqualTo(new byte[] {99, 99, 10, 20, 30});
+    }
+  }
+
+  @Test
+  public void readIntoReadOnlyByteBufferDoesNotConsumeInput() throws IOException {
+    Path path = writeBytes(new byte[] {10, 20, 30, 40});
+    try (SeekableInputStream stream = new LocalInputFile(path).newStream()) {
+      stream.seek(2);
+      ByteBuffer buf = ByteBuffer.allocate(2).asReadOnlyBuffer();
+      assertThatThrownBy(() -> stream.read(buf)).isInstanceOf(ReadOnlyBufferException.class);
+      assertThat(buf.position()).isEqualTo(0);
+      assertThat(stream.getPos()).isEqualTo(2);
+      assertThat(stream.read()).isEqualTo(30);
+    }
+  }
+
+  @Test
+  public void readIntoEmptyReadOnlyByteBufferReturnsZeroWithoutConsumingInput() throws IOException {
+    Path path = writeBytes(new byte[] {10, 20, 30, 40});
+    try (SeekableInputStream stream = new LocalInputFile(path).newStream()) {
+      ByteBuffer buf = ByteBuffer.allocate(0).asReadOnlyBuffer();
+      assertThat(stream.read(buf)).isEqualTo(0);
+      assertThat(buf.position()).isEqualTo(0);
+      assertThat(stream.getPos()).isEqualTo(0);
+      assertThat(stream.read()).isEqualTo(10);
+    }
+  }
+
+  @Test
+  public void readIntoEmptyByteBufferReturnsZeroWithoutConsumingInput() throws IOException {
+    Path path = writeBytes(new byte[] {10, 20});
+    try (SeekableInputStream stream = new LocalInputFile(path).newStream()) {
+      ByteBuffer buf = ByteBuffer.allocate(0);
+      assertThat(stream.read(buf)).isEqualTo(0);
+      assertThat(stream.getPos()).isEqualTo(0);
+      assertThat(stream.read()).isEqualTo(10);
     }
   }
 
