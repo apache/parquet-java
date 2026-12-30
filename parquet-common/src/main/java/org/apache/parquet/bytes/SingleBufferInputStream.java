@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * This ByteBufferInputStream does not consume the ByteBuffer being passed in,
@@ -56,6 +57,9 @@ class SingleBufferInputStream extends ByteBufferInputStream {
 
   @Override
   public int read(byte[] bytes, int offset, int length) throws IOException {
+    Objects.requireNonNull(bytes, "bytes");
+    Objects.checkFromIndexSize(offset, length, bytes.length);
+
     if (length == 0) {
       return 0;
     }
