@@ -34,3 +34,11 @@ reviewing, or migrating tests, read the relevant guide under
 
 - Writing or reviewing tests → [`agents/docs/writing-tests.md`](./agents/docs/writing-tests.md)
 - Migrating JUnit 4 tests → [`agents/docs/migrating-tests.md`](./agents/docs/migrating-tests.md)
+
+## Skills
+
+Project skills live in [`.agents/skills/`](./.agents/skills) (symlinked as
+`.claude/skills/`). To review a pull request the way the committers do, including
+checks against the Parquet spec (apache/parquet-format) and the Parquet C++
+implementation (apache/arrow), follow
+[`.agents/skills/parquet-java-review/SKILL.md`](./.agents/skills/parquet-java-review/SKILL.md).
