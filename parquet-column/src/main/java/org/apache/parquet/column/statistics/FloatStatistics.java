@@ -50,7 +50,7 @@ public class FloatStatistics extends Statistics<Float> {
     if (other.hasNonNullValue()) {
       initializeStats(other.min, other.max);
     }
-    setNumNulls(other.getNumNulls());
+    copyNumNullsFrom(other);
     incrementNanCount(other.getNanCount());
   }
 

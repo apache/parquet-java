@@ -48,7 +48,7 @@ public class LongStatistics extends Statistics<Long> {
     if (other.hasNonNullValue()) {
       initializeStats(other.min, other.max);
     }
-    setNumNulls(other.getNumNulls());
+    copyNumNullsFrom(other);
   }
 
   @Override

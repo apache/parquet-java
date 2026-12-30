@@ -45,6 +45,7 @@ public abstract class Statistics<T extends Comparable<T>> {
     private byte[] min;
     private byte[] max;
     private long numNulls = -1;
+    private boolean invalidNullCount;
     private long nanCount = -1;
 
     private Builder(PrimitiveType type) {
@@ -63,6 +64,7 @@ public abstract class Statistics<T extends Comparable<T>> {
 
     public Builder withNumNulls(long numNulls) {
       this.numNulls = numNulls;
+      this.invalidNullCount = numNulls < 0;
       return this;
     }
 
@@ -77,6 +79,7 @@ public abstract class Statistics<T extends Comparable<T>> {
         stats.setMinMaxFromBytes(min, max);
       }
       stats.num_nulls = this.numNulls;
+      stats.invalidNullCount = invalidNullCount;
       stats.nan_count = this.nanCount;
       return stats;
     }
@@ -203,6 +206,7 @@ public abstract class Statistics<T extends Comparable<T>> {
   private final PrimitiveComparator<T> comparator;
   private boolean hasNonNullValue;
   private long num_nulls;
+  private boolean invalidNullCount;
   private long nan_count = -1;
   final PrimitiveStringifier stringifier;
 
@@ -639,6 +643,13 @@ public abstract class Statistics<T extends Comparable<T>> {
   @Deprecated
   public void setNumNulls(long nulls) {
     num_nulls = nulls;
+    invalidNullCount = nulls < 0;
+  }
+
+  void copyNumNullsFrom(Statistics<?> other) {
+    setNumNulls(other.getNumNulls());
+    // A missing count also reads as -1, so the value alone cannot tell us if it was invalid.
+    invalidNullCount = other.invalidNullCount;
   }
 
   /**
@@ -665,6 +676,14 @@ public abstract class Statistics<T extends Comparable<T>> {
    */
   public boolean isNumNullsSet() {
     return num_nulls >= 0;
+  }
+
+  /**
+   * @return true if a negative null count was supplied. An omitted count also reads
+   *     as -1 from {@link #getNumNulls()}, but is valid.
+   */
+  public boolean hasInvalidNullCount() {
+    return invalidNullCount && num_nulls < 0;
   }
 
   /**

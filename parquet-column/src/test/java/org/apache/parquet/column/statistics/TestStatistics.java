@@ -960,6 +960,43 @@ public class TestStatistics {
   }
 
   @Test
+  void copyUsesOverriddenNullCount() {
+    BinaryStatistics stats = new BinaryStatistics(Types.optional(BINARY).named("value")) {
+      @Override
+      public long getNumNulls() {
+        return 7;
+      }
+    };
+
+    assertThat(stats.copy().getNumNulls()).isEqualTo(7);
+  }
+
+  @Test
+  void testInvalidNullCount() {
+    PrimitiveType type = Types.optional(BINARY).named("value");
+    Statistics.Builder builder = Statistics.getBuilderForReading(type);
+    Statistics<?> missing = builder.build();
+    assertThat(missing.isNumNullsSet()).isFalse();
+    assertThat(missing.hasInvalidNullCount()).isFalse();
+    assertThat(missing.copy().hasInvalidNullCount()).isFalse();
+
+    Statistics<?> withBounds =
+        builder.withMin(new byte[] {1}).withMax(new byte[] {2}).build();
+    Statistics<?> merged = Statistics.createStats(type);
+    merged.mergeStatistics(withBounds);
+    assertThat(merged.hasInvalidNullCount()).isFalse();
+
+    Statistics<?> negative = builder.withNumNulls(-1).build();
+    assertThat(negative.isNumNullsSet()).isFalse();
+    assertThat(negative.hasInvalidNullCount()).isTrue();
+    assertThat(negative.copy().hasInvalidNullCount()).isTrue();
+
+    Statistics<?> zero = builder.withNumNulls(0).build();
+    assertThat(zero.isNumNullsSet()).isTrue();
+    assertThat(zero.hasInvalidNullCount()).isFalse();
+  }
+
+  @Test
   public void testNoopStatistics() {
     // Test basic max/min
     integerArray = new int[] {1, 3, 14, 54, 66, 8, 0, 23, 54};

@@ -48,7 +48,7 @@ public class BinaryStatistics extends Statistics<Binary> {
     if (other.hasNonNullValue()) {
       initializeStats(other.min, other.max);
     }
-    setNumNulls(other.getNumNulls());
+    copyNumNullsFrom(other);
   }
 
   @Override

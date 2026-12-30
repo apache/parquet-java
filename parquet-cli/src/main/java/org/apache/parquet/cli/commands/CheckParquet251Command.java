@@ -291,6 +291,12 @@ public class CheckParquet251Command extends BaseCommand {
           VersionParser.ParsedVersion.class)
       .build();
 
+  static void validateNullCount(Statistics<?> stats, long numNulls) {
+    if (stats.hasInvalidNullCount() || (stats.isNumNullsSet() && numNulls != stats.getNumNulls())) {
+      throw new BadStatsException("Number of nulls doesn't match.");
+    }
+  }
+
   public class PageStatsValidator {
     public void validate(List<ColumnDescriptor> columns, PageReadStore store) {
       for (ColumnDescriptor desc : columns) {
@@ -331,17 +337,11 @@ public class CheckParquet251Command extends BaseCommand {
         column.consume();
       }
 
-      if (numNulls != stats.getNumNulls()) {
-        throw new BadStatsException("Number of nulls doesn't match.");
-      }
+      validateNullCount(stats, numNulls);
 
       console.debug(String.format(
           "Validated stats min=%s max=%s nulls=%d for page=%s col=%s",
-          stats.minAsString(),
-          stats.maxAsString(),
-          stats.getNumNulls(),
-          page,
-          Arrays.toString(desc.getPath())));
+          stats.minAsString(), stats.maxAsString(), numNulls, page, Arrays.toString(desc.getPath())));
     }
   }
 }
