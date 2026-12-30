@@ -1102,6 +1102,9 @@ public class ParquetFileReader implements Closeable {
   }
 
   public void setRequestedSchema(List<ColumnDescriptor> columns) {
+    // Both caches depend on the projected column paths.
+    Collections.fill(blockIndexStores, null);
+    Collections.fill(blockRowRanges, null);
     paths.clear();
     for (ColumnDescriptor col : columns) {
       paths.put(ColumnPath.get(col.getPath()), col);

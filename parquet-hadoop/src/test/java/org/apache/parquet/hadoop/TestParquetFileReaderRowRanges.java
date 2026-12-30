@@ -18,6 +18,8 @@
  */
 package org.apache.parquet.hadoop;
 
+import static org.apache.parquet.filter2.predicate.FilterApi.longColumn;
+import static org.apache.parquet.filter2.predicate.FilterApi.lt;
 import static org.apache.parquet.hadoop.ParquetFileWriter.Mode.OVERWRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,9 +29,11 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.parquet.HadoopReadOptions;
 import org.apache.parquet.ParquetReadOptions;
+import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.filter2.columnindex.RowRanges;
+import org.apache.parquet.filter2.compat.FilterCompat;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
@@ -100,6 +104,44 @@ public class TestParquetFileReaderRowRanges {
       assertThatThrownBy(() -> reader.getRowRanges(blockCount))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining("Invalid block index");
+    }
+  }
+
+  private ParquetFileReader openFilteredReader() throws IOException {
+    Configuration conf = new Configuration();
+    ParquetReadOptions options = HadoopReadOptions.builder(conf)
+        .useColumnIndexFilter(true)
+        .withRecordFilter(FilterCompat.get(lt(longColumn("id"), 100L)))
+        .build();
+    return ParquetFileReader.open(HadoopInputFile.fromPath(file, conf), options);
+  }
+
+  @Test
+  public void readSavedRangesWithANewProjection() throws IOException {
+    MessageType keys = new MessageType("test", SCHEMA.getType("id"));
+    MessageType values = new MessageType("test", SCHEMA.getType("grp"));
+    try (ParquetFileReader reader = openFilteredReader()) {
+      reader.setRequestedSchema(keys);
+      RowRanges ranges = reader.getRowRanges(0);
+      assertThat(ranges.rowCount()).isBetween(100L, ROW_COUNT - 1L);
+
+      reader.setRequestedSchema(values.getColumns());
+      try (PageReadStore pages = reader.readFilteredRowGroup(0, ranges)) {
+        assertThat(pages.getRowCount()).isEqualTo(ranges.rowCount());
+        assertThat(pages.getPageReader(values.getColumns().get(0)).readPage())
+            .isNotNull();
+      }
+    }
+  }
+
+  @Test
+  public void getRowRangesAfterAddingFilterColumn() throws IOException {
+    try (ParquetFileReader reader = openFilteredReader()) {
+      reader.setRequestedSchema(new MessageType("test", SCHEMA.getType("grp")));
+      reader.getRowRanges(0);
+
+      reader.setRequestedSchema(SCHEMA);
+      assertThat(reader.getRowRanges(0).rowCount()).isBetween(100L, ROW_COUNT - 1L);
     }
   }
 }
