@@ -647,7 +647,8 @@ public abstract class Statistics<T extends Comparable<T>> {
   }
 
   void copyNumNullsFrom(Statistics<?> other) {
-    num_nulls = other.num_nulls;
+    setNumNulls(other.getNumNulls());
+    // A missing count also reads as -1, so the value alone cannot tell us if it was invalid.
     invalidNullCount = other.invalidNullCount;
   }
 

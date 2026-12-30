@@ -45,6 +45,7 @@ import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class CheckParquet251CommandTest extends ParquetFileTest {
   @Test
@@ -84,7 +85,7 @@ public class CheckParquet251CommandTest extends ParquetFileTest {
   }
 
   @Test
-  void distinguishesMissingAndNegativeNullCounts() {
+  void acceptsMissingAndMatchingNullCounts() {
     var type = Types.optional(PrimitiveTypeName.BINARY).named("value");
     var converter = new ParquetMetadataConverter();
     var header = new Statistics();
@@ -95,8 +96,15 @@ public class CheckParquet251CommandTest extends ParquetFileTest {
     header.setNull_count(1);
     CheckParquet251Command.validateNullCount(
         converter.fromParquetStatistics(Version.FULL_VERSION, header, type), 1);
+  }
 
-    header.setNull_count(-1);
+  @ParameterizedTest
+  @ValueSource(longs = {0, -1})
+  void rejectsIncorrectNullCounts(long count) {
+    var type = Types.optional(PrimitiveTypeName.BINARY).named("value");
+    var converter = new ParquetMetadataConverter();
+    var header = new Statistics();
+    header.setNull_count(count);
     assertThatThrownBy(() -> CheckParquet251Command.validateNullCount(
             converter.fromParquetStatistics(Version.FULL_VERSION, header, type), 1))
         .isInstanceOf(CheckParquet251Command.BadStatsException.class)

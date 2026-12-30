@@ -960,6 +960,18 @@ public class TestStatistics {
   }
 
   @Test
+  void copyUsesOverriddenNullCount() {
+    BinaryStatistics stats = new BinaryStatistics(Types.optional(BINARY).named("value")) {
+      @Override
+      public long getNumNulls() {
+        return 7;
+      }
+    };
+
+    assertThat(stats.copy().getNumNulls()).isEqualTo(7);
+  }
+
+  @Test
   void testInvalidNullCount() {
     PrimitiveType type = Types.optional(BINARY).named("value");
     Statistics.Builder builder = Statistics.getBuilderForReading(type);
