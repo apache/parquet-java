@@ -32,7 +32,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.mapreduce.Job;
 
 Configuration conf = new Configuration();
-conf.set("parquet.page.size","128");
+conf.setInt("parquet.page.size", 128);
 
 Job writeJob = new Job(conf);
 ParquetOutputFormat.setBlockSize(writeJob, 1024);
@@ -106,9 +106,9 @@ Note that all configurations of this property will be combined (See the followin
 **Example:**
 ```java
 // Enable dictionary encoding for all columns
-conf.set("parquet.enable.dictionary", true);
+conf.setBoolean("parquet.enable.dictionary", true);
 // Disable dictionary encoding for 'column.path'
-conf.set("parquet.enable.dictionary#column.path", false);
+conf.setBoolean("parquet.enable.dictionary#column.path", false);
 // The final configuration will be: Enable dictionary encoding for all columns except 'column.path'
 ```
 
@@ -209,9 +209,9 @@ It is also possible to enable it for some columns by specifying the column name 
 **Example:**
 ```java
 // Enable the bloom filter for all columns
-conf.set("parquet.bloom.filter.enabled", true);
+conf.setBoolean("parquet.bloom.filter.enabled", true);
 // Disable the bloom filter for the column 'column.path'
-conf.set("parquet.bloom.filter.enabled#column.path", false);
+conf.setBoolean("parquet.bloom.filter.enabled#column.path", false);
 // The bloom filter will be enabled for all columns except 'column.path'
 ```
 
@@ -242,7 +242,7 @@ If this property is set for a column, then no need to enable the bloom filter wi
 **Example:**
 ```java
 // The bloom filter will be enabled for 'column.path' with expected number of distinct values equals to 200
-conf.set("parquet.bloom.filter.expected.ndv#column.path", 200)
+conf.setLong("parquet.bloom.filter.expected.ndv#column.path", 200);
 ```
 
 ---
@@ -254,8 +254,8 @@ Note that if this property is not set, the default value 0.01 is used.
 **Example:**
 ```java
 // The bloom filter will be enabled for 'column.path' with expected number of distinct values equals to 200 and maximum expected false positive probability sets to 0.02
-conf.set("parquet.bloom.filter.expected.ndv#column.path", 200)
-conf.set("parquet.bloom.filter.fpp#column.path", 0.02)
+conf.setLong("parquet.bloom.filter.expected.ndv#column.path", 200);
+conf.setDouble("parquet.bloom.filter.fpp#column.path", 0.02);
 ```
 
 ---
@@ -645,9 +645,9 @@ It is possible to enable or disable statistics for specific columns by appending
 **Example:**
 ```java
 // Enable statistics for all columns
-conf.set("parquet.column.statistics.enabled", true);
+conf.setBoolean("parquet.column.statistics.enabled", true);
 // Disable statistics for 'column.path'
-conf.set("parquet.column.statistics.enabled#column.path", false);
+conf.setBoolean("parquet.column.statistics.enabled#column.path", false);
 // The final configuration will be: Enable statistics for all columns except 'column.path'
 ```
 
@@ -662,8 +662,8 @@ It is possible to enable or disable size statistics for specific columns by appe
 **Example:**
 ```java
 // Enable size statistics for all columns
-conf.set("parquet.size.statistics.enabled", true);
+conf.setBoolean("parquet.size.statistics.enabled", true);
 // Disable size statistics for 'column.path'
-conf.set("parquet.size.statistics.enabled#column.path", false);
+conf.setBoolean("parquet.size.statistics.enabled#column.path", false);
 // The final configuration will be: Enable size statistics for all columns except 'column.path'
 ```
