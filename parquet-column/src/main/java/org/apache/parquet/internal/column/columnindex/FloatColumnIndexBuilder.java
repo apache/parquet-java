@@ -85,10 +85,23 @@ class FloatColumnIndexBuilder extends ColumnIndexBuilder {
       return stringifier.stringify(maxValues[pageIndex]);
     }
 
+    // Older TYPE_ORDER bounds may report only one sign of zero. Widen them for
+    // filtering without changing the stored values exposed by the index.
+    private float minForFiltering(int arrayIndex) {
+      float value = minValues[arrayIndex];
+      return !isIeee754TotalOrder && value == 0.0f ? -0.0f : value;
+    }
+
+    private float maxForFiltering(int arrayIndex) {
+      float value = maxValues[arrayIndex];
+      return !isIeee754TotalOrder && value == 0.0f ? +0.0f : value;
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     <T extends Comparable<T>> Statistics<T> createStats(int arrayIndex) {
-      return (Statistics<T>) new Statistics<>(minValues[arrayIndex], maxValues[arrayIndex], comparator);
+      return (Statistics<T>)
+          new Statistics<>(minForFiltering(arrayIndex), maxForFiltering(arrayIndex), comparator);
     }
 
     @Override
@@ -97,12 +110,12 @@ class FloatColumnIndexBuilder extends ColumnIndexBuilder {
       return new ValueComparator() {
         @Override
         int compareValueToMin(int arrayIndex) {
-          return comparator.compare(v, minValues[arrayIndex]);
+          return comparator.compare(v, minForFiltering(arrayIndex));
         }
 
         @Override
         int compareValueToMax(int arrayIndex) {
-          return comparator.compare(v, maxValues[arrayIndex]);
+          return comparator.compare(v, maxForFiltering(arrayIndex));
         }
       };
     }

@@ -73,6 +73,8 @@ import org.apache.parquet.filter2.predicate.Operators.LongColumn;
 import org.apache.parquet.filter2.predicate.UserDefinedPredicate;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.ColumnOrder;
+import org.apache.parquet.schema.Float16;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
@@ -1220,6 +1222,61 @@ public class TestColumnIndexBuilder {
     assertCorrectNullPages(columnIndex, true, true, true, false, false, false);
     assertCorrectValues(columnIndex.getMaxValues(), null, null, null, -2.0f, 0.0f, 6.0f);
     assertCorrectValues(columnIndex.getMinValues(), null, null, null, -3.0f, -2.0f, 0.1f);
+  }
+
+  @Test
+  public void testStoredFloatZeroBounds() {
+    FloatColumn col = floatColumn("f");
+    for (ColumnOrder order : List.of(ColumnOrder.typeDefined(), ColumnOrder.ieee754TotalOrder())) {
+      assertZeroBounds(
+          Types.required(FLOAT).columnOrder(order).named("f"),
+          toBBList(-0.0f, +0.0f),
+          eq(col, -0.0f),
+          in(col, Set.of(+0.0f)));
+    }
+  }
+
+  @Test
+  public void testStoredDoubleZeroBounds() {
+    DoubleColumn col = doubleColumn("d");
+    for (ColumnOrder order : List.of(ColumnOrder.typeDefined(), ColumnOrder.ieee754TotalOrder())) {
+      assertZeroBounds(
+          Types.required(DOUBLE).columnOrder(order).named("d"),
+          toBBList(-0.0, +0.0),
+          eq(col, -0.0),
+          in(col, Set.of(+0.0)));
+    }
+  }
+
+  @Test
+  public void testStoredFloat16ZeroBounds() {
+    BinaryColumn col = binaryColumn("h");
+    Binary neg = Float16.NEGATIVE_ZERO_LITTLE_ENDIAN;
+    Binary pos = Float16.POSITIVE_ZERO_LITTLE_ENDIAN;
+    for (ColumnOrder order : List.of(ColumnOrder.typeDefined(), ColumnOrder.ieee754TotalOrder())) {
+      PrimitiveType type = Types.required(FIXED_LEN_BYTE_ARRAY)
+          .length(2)
+          .as(LogicalTypeAnnotation.float16Type())
+          .columnOrder(order)
+          .named("h");
+      assertZeroBounds(type, toBBList(neg, pos), eq(col, neg), in(col, Set.of(pos)));
+    }
+  }
+
+  private static void assertZeroBounds(
+      PrimitiveType type, List<ByteBuffer> bounds, FilterPredicate negative, FilterPredicate positive) {
+    // Page 0 records only -0 and page 1 only +0. Under TYPE_ORDER either page may contain both.
+    ColumnIndex index = ColumnIndexBuilder.build(
+        type, BoundaryOrder.ASCENDING, List.of(false, false), List.of(0L, 0L), bounds, bounds);
+    if (type.columnOrder().equals(ColumnOrder.ieee754TotalOrder())) {
+      assertCorrectFiltering(index, negative, 0);
+      assertCorrectFiltering(index, positive, 1);
+    } else {
+      assertCorrectFiltering(index, negative, 0, 1);
+      assertCorrectFiltering(index, positive, 0, 1);
+    }
+    assertThat(index.getMinValues()).containsExactlyElementsOf(bounds);
+    assertThat(index.getMaxValues()).containsExactlyElementsOf(bounds);
   }
 
   @Test
