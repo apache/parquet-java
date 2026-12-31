@@ -113,7 +113,7 @@ import org.slf4j.LoggerFactory;
  *
  * <pre>
  *   // required group zipMap (MAP) {
- *   //   repeated group map {
+ *   //   repeated group key_value {
  *   //     required float key
  *   //     optional int32 value
  *   //   }
@@ -125,7 +125,7 @@ import org.slf4j.LoggerFactory;
  *
  *
  *   // required group zipMap (MAP) {
- *   //   repeated group map {
+ *   //   repeated group key_value {
  *   //     required group key {
  *   //       optional int64 first;
  *   //       required group second {
@@ -144,12 +144,12 @@ import org.slf4j.LoggerFactory;
  *   // }
  *   Types.requiredMap()
  *            .groupKey()
- *              .optional(INT64).named("id")
+ *              .optional(INT64).named("first")
  *              .requiredGroup()
  *                .required(FLOAT).named("inner_id_1")
- *                .required(FLOAT).named("inner_id_2")
+ *                .optional(INT32).named("inner_id_2")
  *              .named("second")
- *            .optionalGroup()
+ *            .optionalGroupValue()
  *              .optionalGroup()
  *                .required(FLOAT).named("inner_value_1")
  *                .optional(INT32).named("inner_value_2")
@@ -182,10 +182,10 @@ import org.slf4j.LoggerFactory;
  * These builders enforce consistency checks based on the specifications in
  * the parquet-format documentation. For example, if DECIMAL is used to annotate
  * a FIXED_LEN_BYTE_ARRAY that is not long enough for its maximum precision,
- * these builders will throw an IllegalArgumentException:
+ * these builders will throw an IllegalStateException:
  * <pre>
- *   // throws IllegalArgumentException with message:
- *   // "FIXED(4) is not long enough to store 10 digits"
+ *   // throws IllegalStateException with message:
+ *   // "FIXED(4) cannot store 10 digits (max 9)"
  *   Types.required(FIXED_LEN_BYTE_ARRAY).length(4)
  *        .as(DECIMAL).precision(10)
  *        .named("badDecimal");
