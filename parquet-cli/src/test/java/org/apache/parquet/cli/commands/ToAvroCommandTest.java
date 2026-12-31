@@ -20,6 +20,7 @@
 package org.apache.parquet.cli.commands;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.beust.jcommander.JCommander;
@@ -29,6 +30,8 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.apache.hadoop.fs.FileAlreadyExistsException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -105,6 +108,26 @@ public class ToAvroCommandTest extends AvroFileTest {
     assertThatThrownBy(() -> toAvro(parquetFile, "FOO"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Codec incompatible with Avro: FOO");
+  }
+
+  @Test
+  public void testHelpExamplesParse() {
+    ToAvroCommand command = new ToAvroCommand(null);
+    List<String> examples = new ArrayList<>();
+    for (String example : command.getExamples()) {
+      if (!example.startsWith("#")) {
+        examples.add(example);
+      }
+    }
+    assertThat(examples).isNotEmpty();
+
+    for (String example : examples) {
+      ToAvroCommand parsed = new ToAvroCommand(null);
+      JCommander commander = JCommander.newBuilder().addObject(parsed).build();
+      assertThatCode(() -> commander.parse(example.split("\\s+"))).doesNotThrowAnyException();
+      assertThat(parsed.outputPath).endsWith(".avro");
+      assertThat(parsed.targets).hasSize(1);
+    }
   }
 
   @Test

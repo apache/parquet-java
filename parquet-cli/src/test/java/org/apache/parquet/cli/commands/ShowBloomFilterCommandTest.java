@@ -22,12 +22,16 @@ package org.apache.parquet.cli.commands;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
+import com.beust.jcommander.JCommander;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
@@ -57,6 +61,27 @@ public class ShowBloomFilterCommandTest extends ParquetFileTest {
     command.testValues = Arrays.asList(new String[] {"1"});
     command.setConf(new Configuration());
     assertThat(command.run()).isZero();
+  }
+
+  @Test
+  public void testHelpExamplesParse() {
+    ShowBloomFilterCommand command = new ShowBloomFilterCommand(createLogger());
+    List<String> examples = new ArrayList<>();
+    for (String example : command.getExamples()) {
+      if (!example.startsWith("#")) {
+        examples.add(example);
+      }
+    }
+    assertThat(examples).isNotEmpty();
+
+    for (String example : examples) {
+      ShowBloomFilterCommand parsed = new ShowBloomFilterCommand(createLogger());
+      JCommander commander = JCommander.newBuilder().addObject(parsed).build();
+      assertThatCode(() -> commander.parse(example.split("\\s+"))).doesNotThrowAnyException();
+      assertThat(parsed.file).isEqualTo("sample.parquet");
+      assertThat(parsed.columnPath).isEqualTo("col");
+      assertThat(parsed.testValues).containsExactly("1", "2", "3");
+    }
   }
 
   @Test

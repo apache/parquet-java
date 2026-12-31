@@ -121,6 +121,6 @@ public class ShowBloomFilterCommand extends BaseCommand {
   @Override
   public List<String> getExamples() {
     return Arrays.asList(
-        "# Show bloom filter for column 'col' from a Parquet file", "-c col -v 1,2,3 -i sample.parquet");
+        "# Show bloom filter for column 'col' from a Parquet file", "-c col -v 1,2,3 sample.parquet");
   }
 }
