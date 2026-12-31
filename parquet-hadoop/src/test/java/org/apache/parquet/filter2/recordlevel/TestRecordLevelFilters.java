@@ -50,8 +50,10 @@ import java.util.Set;
 import java.util.stream.LongStream;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.filter2.compat.FilterCompat;
+import org.apache.parquet.filter2.predicate.ContainsRewriter;
 import org.apache.parquet.filter2.predicate.FilterPredicate;
 import org.apache.parquet.filter2.predicate.Operators.BinaryColumn;
+import org.apache.parquet.filter2.predicate.Operators.Contains;
 import org.apache.parquet.filter2.predicate.Operators.DoubleColumn;
 import org.apache.parquet.filter2.predicate.Operators.LongColumn;
 import org.apache.parquet.filter2.predicate.Statistics;
@@ -290,6 +292,37 @@ public class TestRecordLevelFilters {
         28L,
         30L,
         31L);
+  }
+
+  @Test
+  public void testArrayContainsNegationOfComposedContains() throws Exception {
+    LongColumn number = longColumn("phoneNumbers.phone.number");
+    Contains<Long> hasOne = contains(eq(number, 1111111111L));
+    Contains<Long> hasTwo = contains(eq(number, 2222222222L));
+
+    // Pre-composed predicates, as produced by ContainsRewriter before FilterCompat.get
+    // runs its logical inversion. Negating the combined predicate must keep the rows
+    // that contain neither number.
+    assertPredicate(
+        not(ContainsRewriter.rewrite(and(hasOne, hasTwo))),
+        LongStream.concat(LongStream.of(17L, 18L, 19L, 20L, 30L, 31L), LongStream.range(100L, 200L))
+            .toArray());
+
+    assertPredicate(
+        not(ContainsRewriter.rewrite(or(hasOne, hasTwo))),
+        LongStream.concat(LongStream.of(17L, 18L, 19L, 20L), LongStream.range(100L, 200L))
+            .toArray());
+
+    // Normal path control: the same logical filters without pre-composition
+    assertPredicate(
+        not(and(hasOne, hasTwo)),
+        LongStream.concat(LongStream.of(17L, 18L, 19L, 20L, 30L, 31L), LongStream.range(100L, 200L))
+            .toArray());
+
+    assertPredicate(
+        not(or(hasOne, hasTwo)),
+        LongStream.concat(LongStream.of(17L, 18L, 19L, 20L), LongStream.range(100L, 200L))
+            .toArray());
   }
 
   @Test

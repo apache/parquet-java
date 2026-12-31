@@ -456,7 +456,7 @@ public class IncrementallyUpdatedFilterPredicateGenerator {
         + "    @Override\n"
         + "    ContainsPredicate not() {\n"
         + "      Iterator<ValueInspector> it = getDelegates().iterator();\n"
-        + "      return new ContainsAndPredicate(((ContainsPredicate) it.next()).not(), ((ContainsPredicate) it.next()).not());\n"
+        + "      return new ContainsOrPredicate(((ContainsPredicate) it.next()).not(), ((ContainsPredicate) it.next()).not());\n"
         + "    }\n"
         + "  }\n\n");
 
@@ -490,7 +490,7 @@ public class IncrementallyUpdatedFilterPredicateGenerator {
         + "    @Override\n"
         + "    ContainsPredicate not() {\n"
         + "      Iterator<ValueInspector> it = getDelegates().iterator();\n"
-        + "      return new ContainsOrPredicate(((ContainsPredicate) it.next()).not(), ((ContainsPredicate) it.next()).not());\n"
+        + "      return new ContainsAndPredicate(((ContainsPredicate) it.next()).not(), ((ContainsPredicate) it.next()).not());\n"
         + "    }\n"
         + "  }\n\n");
 
