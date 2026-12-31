@@ -2045,8 +2045,8 @@ public class ParquetFileWriter implements AutoCloseable {
     long bytesCopied = 0;
     byte[] buffer = COPY_BUFFER.get();
     while (bytesCopied < length) {
-      int bytesLeft = Math.toIntExact(length - bytesCopied);
-      int bytesRead = from.read(buffer, 0, (Math.min(buffer.length, bytesLeft)));
+      int bytesToRead = Math.toIntExact(Math.min(buffer.length, length - bytesCopied));
+      int bytesRead = from.read(buffer, 0, bytesToRead);
       if (bytesRead < 0) {
         throw new IllegalArgumentException("Unexpected end of input file at " + start + bytesCopied);
       }
