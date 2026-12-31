@@ -621,6 +621,7 @@ public class ParquetRewriter implements Closeable {
     long readValues = 0L;
     long readRows = 0L;
     Statistics<?> statistics = null;
+    // Statistics are optional on each page. If any are missing, keep the original chunk statistics.
     boolean isColumnStatisticsMalformed = false;
     ParquetMetadataConverter converter = new ParquetMetadataConverter();
     int pageOrdinal = 0;
@@ -673,16 +674,12 @@ public class ParquetRewriter implements Closeable {
               originalCreatedBy,
               normalizeNameInType(chunk.getPrimitiveType()),
               headerV1.getStatistics(),
+              headerV1.getNum_values(),
               columnIndex,
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
-          } else {
-            Preconditions.checkState(
-                !isColumnStatisticsMalformed,
-                "Detected mixed null page statistics and non-null page statistics");
           }
           readValues += headerV1.getNum_values();
           if (offsetIndex != null) {
@@ -742,19 +739,18 @@ public class ParquetRewriter implements Closeable {
               originalCreatedBy,
               normalizeNameInType(chunk.getPrimitiveType()),
               headerV2.getStatistics(),
+              headerV2.getNum_values(),
               columnIndex,
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
-          } else {
-            Preconditions.checkState(
-                !isColumnStatisticsMalformed,
-                "Detected mixed null page statistics and non-null page statistics");
           }
           readValues += headerV2.getNum_values();
           readRows += headerV2.getNum_rows();
+          boolean outputCompressed = compressor == null
+              ? headerV2.is_compressed
+              : newCodecName != CompressionCodecName.UNCOMPRESSED;
           writer.writeDataPageV2(
               headerV2.getNum_rows(),
               headerV2.getNum_nulls(),
@@ -763,7 +759,7 @@ public class ParquetRewriter implements Closeable {
               dlLevels,
               converter.getEncoding(headerV2.getEncoding()),
               BytesInput.from(pageLoad),
-              headerV2.is_compressed,
+              outputCompressed,
               rawDataLength,
               statistics,
               metaEncryptor,
@@ -795,6 +791,7 @@ public class ParquetRewriter implements Closeable {
       String createdBy,
       PrimitiveType type,
       org.apache.parquet.format.Statistics pageStatistics,
+      int valueCount,
       ColumnIndex columnIndex,
       int pageIndex,
       ParquetMetadataConverter converter)
@@ -826,7 +823,12 @@ public class ParquetRewriter implements Closeable {
       }
       return statsBuilder.build();
     } else if (pageStatistics != null) {
-      return converter.fromParquetStatistics(createdBy, pageStatistics, type);
+      Statistics<?> stats = converter.fromParquetStatistics(createdBy, pageStatistics, type);
+      // Only an all-null page can safely contribute a null count without bounds.
+      if (!stats.hasNonNullValue() && stats.getNumNulls() != valueCount) {
+        return null;
+      }
+      return stats;
     } else {
       return null;
     }
