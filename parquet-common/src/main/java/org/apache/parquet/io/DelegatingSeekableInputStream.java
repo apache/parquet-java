@@ -23,6 +23,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Objects;
 
 /**
  * Implements read methods required by {@link SeekableInputStream} for generic input streams.
@@ -96,6 +97,7 @@ public abstract class DelegatingSeekableInputStream extends SeekableInputStream 
 
   // Visible for testing
   static void readFully(InputStream f, byte[] bytes, int start, int len) throws IOException {
+    Objects.checkFromIndexSize(start, len, bytes.length);
     int offset = start;
     int remaining = len;
     while (remaining > 0) {
