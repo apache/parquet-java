@@ -621,6 +621,7 @@ public class ParquetRewriter implements Closeable {
     long readValues = 0L;
     long readRows = 0L;
     Statistics<?> statistics = null;
+    // Statistics are optional on each page. If any are missing, keep the original chunk statistics.
     boolean isColumnStatisticsMalformed = false;
     ParquetMetadataConverter converter = new ParquetMetadataConverter();
     int pageOrdinal = 0;
@@ -679,10 +680,6 @@ public class ParquetRewriter implements Closeable {
           if (statistics == null) {
             // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
-          } else {
-            Preconditions.checkState(
-                !isColumnStatisticsMalformed,
-                "Detected mixed null page statistics and non-null page statistics");
           }
           readValues += headerV1.getNum_values();
           if (offsetIndex != null) {
@@ -748,10 +745,6 @@ public class ParquetRewriter implements Closeable {
           if (statistics == null) {
             // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
-          } else {
-            Preconditions.checkState(
-                !isColumnStatisticsMalformed,
-                "Detected mixed null page statistics and non-null page statistics");
           }
           readValues += headerV2.getNum_values();
           readRows += headerV2.getNum_rows();
