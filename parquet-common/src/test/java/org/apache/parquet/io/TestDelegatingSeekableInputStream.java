@@ -28,6 +28,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestDelegatingSeekableInputStream {
 
@@ -117,6 +119,38 @@ public class TestDelegatingSeekableInputStream {
     assertThat(stream.getPos())
         .as("Stream position should reflect bytes read")
         .isEqualTo(0);
+  }
+
+  @Test
+  public void testReadFullyZeroByteReadAtEnd() throws IOException {
+    byte[] buffer = new byte[5];
+
+    MockInputStream stream = new MockInputStream();
+    DelegatingSeekableInputStream.readFully(stream, buffer, buffer.length, 0);
+
+    assertThat(stream.getPos()).as("Stream position should not change").isZero();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, -1", "-1, 0", "6, 0", "5, 1", "2147483647, 1", "1, 2147483647"})
+  public void testReadFullyInvalidStartAndLength(int start, int len) {
+    byte[] buffer = new byte[5];
+    MockInputStream stream = new MockInputStream();
+
+    assertThatThrownBy(() -> DelegatingSeekableInputStream.readFully(stream, buffer, start, len))
+        .isInstanceOf(IndexOutOfBoundsException.class);
+
+    assertThat(stream.getPos()).as("Stream position should not change").isZero();
+  }
+
+  @Test
+  public void testReadFullyNullArrayWithZeroLength() {
+    MockInputStream stream = new MockInputStream();
+
+    assertThatThrownBy(() -> DelegatingSeekableInputStream.readFully(stream, null, 0, 0))
+        .isInstanceOf(NullPointerException.class);
+
+    assertThat(stream.getPos()).as("Stream position should not change").isZero();
   }
 
   @Test
