@@ -30,6 +30,7 @@ import com.beust.jcommander.Parameter;
 import com.beust.jcommander.Parameters;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -100,7 +101,7 @@ public class ParquetMetadataCommand extends BaseCommand {
 
   @Override
   public List<String> getExamples() {
-    return new ArrayList<>();
+    return Arrays.asList("# Show the metadata for a Parquet file", "sample.parquet");
   }
 
   private int maxSize(Iterable<String> strings) {
