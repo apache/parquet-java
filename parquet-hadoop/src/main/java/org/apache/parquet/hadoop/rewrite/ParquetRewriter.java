@@ -386,7 +386,6 @@ public class ParquetRewriter implements Closeable {
   }
 
   public void processBlocks() throws IOException {
-    TransParquetFileReader readerToJoin = null;
     IndexCache indexCacheToJoin = null;
     int blockIdxToJoin = 0;
     List<ColumnDescriptor> outColumns = outSchema.getColumns();
@@ -407,28 +406,28 @@ public class ParquetRewriter implements Closeable {
         Map<ColumnPath, ColumnChunkMetaData> pathToChunk =
             blockMetaData.getColumns().stream().collect(Collectors.toMap(x -> x.getPath(), x -> x));
 
-        if (!inputFilesToJoin.isEmpty()) {
-          if (readerToJoin == null
-              || ++blockIdxToJoin
-                  == readerToJoin.getFooter().getBlocks().size()) {
-            if (readerToJoin != null) readerToJoin.close();
-            blockIdxToJoin = 0;
-            readerToJoin = inputFilesToJoin.poll();
+        // The two sides have matching row groups, but file boundaries may differ.
+        while (!inputFilesToJoin.isEmpty()
+            && blockIdxToJoin
+                == inputFilesToJoin
+                    .peek()
+                    .getFooter()
+                    .getBlocks()
+                    .size()) {
+          inputFilesToJoin.remove().close();
+          blockIdxToJoin = 0;
+        }
+        TransParquetFileReader readerToJoin = inputFilesToJoin.peek();
+        if (readerToJoin != null) {
+          if (blockIdxToJoin == 0) {
             Set<ColumnPath> columnPathsToJoin =
                 readerToJoin.getFileMetaData().getSchema().getColumns().stream()
                     .map(x -> ColumnPath.get(x.getPath()))
                     .collect(Collectors.toSet());
-            if (indexCacheToJoin != null) {
-              indexCacheToJoin.clean();
-            }
             indexCacheToJoin = IndexCache.create(readerToJoin, columnPathsToJoin, indexCacheStrategy, true);
-            indexCacheToJoin.setBlockMetadata(
-                readerToJoin.getFooter().getBlocks().get(blockIdxToJoin));
-          } else {
-            blockIdxToJoin++;
-            indexCacheToJoin.setBlockMetadata(
-                readerToJoin.getFooter().getBlocks().get(blockIdxToJoin));
           }
+          indexCacheToJoin.setBlockMetadata(
+              readerToJoin.getFooter().getBlocks().get(blockIdxToJoin));
         }
 
         for (int outColumnIdx = 0; outColumnIdx < outColumns.size(); outColumnIdx++) {
@@ -453,6 +452,10 @@ public class ParquetRewriter implements Closeable {
 
         writer.endBlock();
         indexCache.clean();
+        if (readerToJoin != null) {
+          indexCacheToJoin.clean();
+          blockIdxToJoin++;
+        }
         numBlocksRewritten++;
       }
 
@@ -460,7 +463,9 @@ public class ParquetRewriter implements Closeable {
       LOG.info("Finish rewriting input file: {}", reader.getFile());
       reader.close();
     }
-    if (readerToJoin != null) readerToJoin.close();
+    while (!inputFilesToJoin.isEmpty()) {
+      inputFilesToJoin.remove().close();
+    }
   }
 
   private ColumnPath normalizeFieldsInPath(ColumnPath path) {
