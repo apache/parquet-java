@@ -177,7 +177,7 @@ public class SizeStatistics {
 
     if (other.repetitionLevelHistogram.isEmpty()) {
       repetitionLevelHistogram.clear();
-    } else {
+    } else if (!repetitionLevelHistogram.isEmpty()) {
       Preconditions.checkArgument(
           repetitionLevelHistogram.size() == other.repetitionLevelHistogram.size(),
           "Cannot merge SizeStatistics with different repetition level histogram size");
@@ -189,7 +189,7 @@ public class SizeStatistics {
 
     if (other.definitionLevelHistogram.isEmpty()) {
       definitionLevelHistogram.clear();
-    } else {
+    } else if (!definitionLevelHistogram.isEmpty()) {
       Preconditions.checkArgument(
           definitionLevelHistogram.size() == other.definitionLevelHistogram.size(),
           "Cannot merge SizeStatistics with different definition level histogram size");

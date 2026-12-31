@@ -61,6 +61,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.apache.parquet.bytes.BytesUtils;
+import org.apache.parquet.column.statistics.SizeStatistics;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.filter2.predicate.ContainsRewriter;
 import org.apache.parquet.filter2.predicate.FilterPredicate;
@@ -236,6 +237,28 @@ public class TestColumnIndexBuilder {
       long max = statistics.getMax();
       return min == max && min % 3 == 0;
     }
+  }
+
+  @Test
+  void onlyIndexHistogramsPresentOnEveryPage() {
+    PrimitiveType type = Types.optional(BINARY).named("tag");
+    Statistics<?> stats = Statistics.createStats(type);
+    stats.updateStats(Binary.fromString("x"));
+    SizeStatistics page = new SizeStatistics(type, 1L, List.of(1L, 0L), List.of(0L, 0L, 1L));
+
+    ColumnIndexBuilder builder = ColumnIndexBuilder.getBuilder(type, Integer.MAX_VALUE);
+    builder.add(stats, page);
+    builder.add(stats, new SizeStatistics(type, 1L, List.of(1L, 0L), null));
+    ColumnIndex index = builder.build();
+    assertThat(index.getDefinitionLevelHistogram()).isEmpty();
+    assertThat(index.getRepetitionLevelHistogram()).containsExactly(1L, 0L, 1L, 0L);
+
+    builder = ColumnIndexBuilder.getBuilder(type, Integer.MAX_VALUE);
+    builder.add(stats, new SizeStatistics(type, 1L, null, List.of(0L, 0L, 1L)));
+    builder.add(stats, page);
+    index = builder.build();
+    assertThat(index.getRepetitionLevelHistogram()).isEmpty();
+    assertThat(index.getDefinitionLevelHistogram()).containsExactly(0L, 0L, 1L, 0L, 0L, 1L);
   }
 
   @Test
