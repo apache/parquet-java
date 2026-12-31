@@ -22,6 +22,57 @@ parquet-protobuf
 
 Protocol Buffer support for Parquet columnar format.
 
+## Local round-trip example
+
+This example writes and reads a local Parquet file using the well-known
+`com.google.protobuf.StringValue` message already generated in `protobuf-java`,
+so no `.proto` file or generated class is needed. `LocalOutputFile` and
+`LocalInputFile` from `parquet-common` address local file paths rather than
+Hadoop filesystem URIs.
+
+```java
+import com.google.protobuf.StringValue;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalInputFile;
+import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.proto.ProtoParquetReader;
+import org.apache.parquet.proto.ProtoParquetWriter;
+
+public class StringValueRoundTrip {
+  public static void main(String[] args) throws IOException {
+    // The default writer mode requires a fresh path.
+    Path file =
+        Files.createTempDirectory("parquet-protobuf-example").resolve("string-value.parquet");
+
+    try (ParquetWriter<StringValue> writer =
+        ProtoParquetWriter.<StringValue>builder(new LocalOutputFile(file))
+            .withMessage(StringValue.class)
+            .build()) {
+      writer.write(StringValue.of("hello"));
+      writer.write(StringValue.of("world"));
+    }
+
+    List<String> values = new ArrayList<>();
+    // The default ProtoReadSupport returns a reusable Message.Builder, so build
+    // each row to get an immutable StringValue before the next read().
+    try (ParquetReader<StringValue.Builder> reader =
+        ProtoParquetReader.<StringValue.Builder>builder(new LocalInputFile(file)).build()) {
+      for (StringValue.Builder row = reader.read(); row != null; row = reader.read()) {
+        values.add(row.build().getValue());
+      }
+    }
+
+    System.out.println(values); // [hello, world]
+  }
+}
+```
+
 ## Message fields stored as proto bytes
 
 Two kinds of message fields cannot be mapped to a Parquet group, so `ProtoSchemaConverter`
