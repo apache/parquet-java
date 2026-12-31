@@ -1357,6 +1357,17 @@ public class TestParquetMetadataConverter {
     assertThat(stats.genericGetMin()).isEqualTo(-100);
     assertThat(stats.genericGetMax()).isEqualTo(100);
 
+    var roundTrip = ParquetMetadataConverter.toParquetStatistics(stats);
+    assertThat(roundTrip.isSetNull_count()).isFalse();
+    assertThat(roundTrip.getMin_value()).isEqualTo(BytesUtils.intToBytes(-100));
+    assertThat(roundTrip.getMax_value()).isEqualTo(BytesUtils.intToBytes(100));
+
+    formatStats.setNull_count(0);
+    stats = converter.fromParquetStatistics(Version.FULL_VERSION, formatStats, type);
+    roundTrip = ParquetMetadataConverter.toParquetStatistics(stats);
+    assertThat(roundTrip.isSetNull_count()).isTrue();
+    assertThat(roundTrip.getNull_count()).isZero();
+
     formatStats.clear();
     formatStats.setNull_count(2000);
     stats = converter.fromParquetStatistics(Version.FULL_VERSION, formatStats, type);

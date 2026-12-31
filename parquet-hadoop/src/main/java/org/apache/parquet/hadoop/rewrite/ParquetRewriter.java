@@ -674,11 +674,11 @@ public class ParquetRewriter implements Closeable {
               originalCreatedBy,
               normalizeNameInType(chunk.getPrimitiveType()),
               headerV1.getStatistics(),
+              headerV1.getNum_values(),
               columnIndex,
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
           }
           readValues += headerV1.getNum_values();
@@ -739,11 +739,11 @@ public class ParquetRewriter implements Closeable {
               originalCreatedBy,
               normalizeNameInType(chunk.getPrimitiveType()),
               headerV2.getStatistics(),
+              headerV2.getNum_values(),
               columnIndex,
               pageOrdinal,
               converter);
           if (statistics == null) {
-            // Reach here means both the columnIndex and the page header statistics are null
             isColumnStatisticsMalformed = true;
           }
           readValues += headerV2.getNum_values();
@@ -791,6 +791,7 @@ public class ParquetRewriter implements Closeable {
       String createdBy,
       PrimitiveType type,
       org.apache.parquet.format.Statistics pageStatistics,
+      int valueCount,
       ColumnIndex columnIndex,
       int pageIndex,
       ParquetMetadataConverter converter)
@@ -822,7 +823,12 @@ public class ParquetRewriter implements Closeable {
       }
       return statsBuilder.build();
     } else if (pageStatistics != null) {
-      return converter.fromParquetStatistics(createdBy, pageStatistics, type);
+      Statistics<?> stats = converter.fromParquetStatistics(createdBy, pageStatistics, type);
+      // Only an all-null page can safely contribute a null count without bounds.
+      if (!stats.hasNonNullValue() && stats.getNumNulls() != valueCount) {
+        return null;
+      }
+      return stats;
     } else {
       return null;
     }

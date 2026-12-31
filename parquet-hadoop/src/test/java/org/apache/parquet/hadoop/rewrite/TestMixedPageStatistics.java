@@ -63,22 +63,30 @@ class TestMixedPageStatistics {
   @TempDir
   private Path tempDir;
 
+  private enum PageStats {
+    FULL,
+    ABSENT,
+    NULL_COUNT_ONLY
+  }
+
   // Leave the V2 flag unset (default true) or mark both pages explicitly uncompressed.
   @ParameterizedTest
   @CsvSource({
-    "DATA_PAGE, true,",
-    "DATA_PAGE, false,",
-    "DATA_PAGE_V2, true,",
-    "DATA_PAGE_V2, false,",
-    "DATA_PAGE_V2, true, false",
-    "DATA_PAGE_V2, false, false"
+    "DATA_PAGE, FULL, ABSENT,",
+    "DATA_PAGE, ABSENT, FULL,",
+    "DATA_PAGE_V2, FULL, ABSENT,",
+    "DATA_PAGE_V2, ABSENT, FULL,",
+    "DATA_PAGE_V2, FULL, ABSENT, false",
+    "DATA_PAGE_V2, ABSENT, FULL, false",
+    "DATA_PAGE, NULL_COUNT_ONLY, FULL,",
+    "DATA_PAGE_V2, FULL, NULL_COUNT_ONLY, false"
   })
-  void rewriteWhenOnlyOnePageHasStatistics(PageType type, boolean firstHasStats, Boolean isCompressed)
-      throws IOException {
+  void rewriteWhenOnlyOnePageHasBounds(
+      PageType type, PageStats firstStats, PageStats secondStats, Boolean isCompressed) throws IOException {
     Path pages = tempDir.resolve("pages");
     try (var out = Files.newOutputStream(pages)) {
-      writePage(out, type, 7, firstHasStats, isCompressed);
-      writePage(out, type, 11, !firstHasStats, isCompressed);
+      writePage(out, type, 7, firstStats, isCompressed);
+      writePage(out, type, 11, secondStats, isCompressed);
     }
 
     Path input = tempDir.resolve("input.parquet");
@@ -141,16 +149,18 @@ class TestMixedPageStatistics {
   }
 
   // The regular writer puts page statistics in the column index instead of the header.
-  private static void writePage(OutputStream out, PageType type, int value, boolean withStats, Boolean isCompressed)
+  private static void writePage(OutputStream out, PageType type, int value, PageStats pageStats, Boolean isCompressed)
       throws IOException {
     byte[] bytes = BytesUtils.intToBytes(value);
     var page = new PageHeader(type, bytes.length, bytes.length);
     Statistics stats = null;
-    if (withStats) {
+    if (pageStats == PageStats.FULL) {
       stats = new Statistics()
           .setMin_value(ByteBuffer.wrap(bytes))
           .setMax_value(ByteBuffer.wrap(bytes))
           .setNull_count(0);
+    } else if (pageStats == PageStats.NULL_COUNT_ONLY) {
+      stats = new Statistics().setNull_count(0);
     }
     if (type == PageType.DATA_PAGE) {
       page.setData_page_header(new DataPageHeader(1, PLAIN, RLE, RLE).setStatistics(stats));
