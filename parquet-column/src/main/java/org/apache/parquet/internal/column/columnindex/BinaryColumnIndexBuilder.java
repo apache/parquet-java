@@ -90,10 +90,27 @@ class BinaryColumnIndexBuilder extends ColumnIndexBuilder {
       return stringifier.stringify(maxValues[pageIndex]);
     }
 
+    // Older TYPE_ORDER bounds may report only one sign of zero. Widen them for
+    // filtering without changing the stored values exposed by the index.
+    private Binary minForFiltering(int arrayIndex) {
+      Binary value = minValues[arrayIndex];
+      return isFloat16 && !isIeee754TotalOrder && Float16.POSITIVE_ZERO_LITTLE_ENDIAN.equals(value)
+          ? Float16.NEGATIVE_ZERO_LITTLE_ENDIAN
+          : value;
+    }
+
+    private Binary maxForFiltering(int arrayIndex) {
+      Binary value = maxValues[arrayIndex];
+      return isFloat16 && !isIeee754TotalOrder && Float16.NEGATIVE_ZERO_LITTLE_ENDIAN.equals(value)
+          ? Float16.POSITIVE_ZERO_LITTLE_ENDIAN
+          : value;
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     <T extends Comparable<T>> Statistics<T> createStats(int arrayIndex) {
-      return (Statistics<T>) new Statistics<>(minValues[arrayIndex], maxValues[arrayIndex], comparator);
+      return (Statistics<T>)
+          new Statistics<>(minForFiltering(arrayIndex), maxForFiltering(arrayIndex), comparator);
     }
 
     @Override
@@ -102,12 +119,12 @@ class BinaryColumnIndexBuilder extends ColumnIndexBuilder {
       return new ValueComparator() {
         @Override
         int compareValueToMin(int arrayIndex) {
-          return comparator.compare(v, minValues[arrayIndex]);
+          return comparator.compare(v, minForFiltering(arrayIndex));
         }
 
         @Override
         int compareValueToMax(int arrayIndex) {
-          return comparator.compare(v, maxValues[arrayIndex]);
+          return comparator.compare(v, maxForFiltering(arrayIndex));
         }
       };
     }
