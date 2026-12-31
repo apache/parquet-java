@@ -119,6 +119,31 @@ public class TestColumnIndexBuilderNaN {
     return buffer;
   }
 
+  @Test
+  public void testInIgnoresLegacyNaNBounds() {
+    // Legacy TYPE_ORDER indexes can have NaN bounds even when a page contains finite values.
+    PrimitiveType type = Types.optional(PrimitiveTypeName.FLOAT)
+        .columnOrder(ColumnOrder.typeDefined())
+        .named("measurement");
+    FloatColumn column = FilterApi.floatColumn(type.getName());
+    ColumnIndex ci = ColumnIndexBuilder.build(
+        type,
+        BoundaryOrder.UNORDERED,
+        List.of(false, true, false, false),
+        List.of(0L, 2L, 0L, 0L),
+        null,
+        List.of(floatBuffer(1), ByteBuffer.allocate(0), floatBuffer(Float.NaN), floatBuffer(42)),
+        List.of(floatBuffer(2), ByteBuffer.allocate(0), floatBuffer(Float.NaN), floatBuffer(43)),
+        null,
+        null);
+
+    assertThat(toList(ci.visit(FilterApi.in(column, new HashSet<>(List.of(42f))))))
+        .containsExactly(2, 3);
+    HashSet<Float> values = new HashSet<>(List.of(41f, 42f));
+    values.add(null);
+    assertThat(toList(ci.visit(FilterApi.in(column, values)))).containsExactly(1, 2, 3);
+  }
+
   // TYPE_DEFINED_ORDER: build column index with NaN
 
   @Test
@@ -197,6 +222,8 @@ public class TestColumnIndexBuilderNaN {
         .isEqualTo(0x7fc00001);
     assertThat(ci.getMaxValues().get(0).order(ByteOrder.LITTLE_ENDIAN).getInt(0))
         .isEqualTo(0x7fffffff);
+    assertThat(toList(ci.visit(FilterApi.in(FLOAT_COL, new HashSet<>(List.of(42f))))))
+        .isEmpty();
   }
 
   @Test

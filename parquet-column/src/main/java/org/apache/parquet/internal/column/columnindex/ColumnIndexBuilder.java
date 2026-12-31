@@ -520,6 +520,14 @@ public abstract class ColumnIndexBuilder {
       matchingIndexesLessThanMax.retainAll(matchingIndexesGreaterThanMin);
       IntSet matchingIndex = matchingIndexesLessThanMax;
       matchingIndex.addAll(matchingIndexesForNull); // add the matching null pages
+      if (mayHaveNaNPollutedMinMax()) {
+        // A legacy NaN bound cannot rule out a finite value in the IN set.
+        for (int i = 0; i < pageIndexes.length; i++) {
+          if (hasNaNMinMax(i)) {
+            matchingIndex.add(pageIndexes[i]);
+          }
+        }
+      }
       return IndexIterator.filter(getPageCount(), matchingIndex::contains);
     }
 
