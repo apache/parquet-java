@@ -748,6 +748,9 @@ public class ParquetRewriter implements Closeable {
           }
           readValues += headerV2.getNum_values();
           readRows += headerV2.getNum_rows();
+          boolean outputCompressed = compressor == null
+              ? headerV2.is_compressed
+              : newCodecName != CompressionCodecName.UNCOMPRESSED;
           writer.writeDataPageV2(
               headerV2.getNum_rows(),
               headerV2.getNum_nulls(),
@@ -756,7 +759,7 @@ public class ParquetRewriter implements Closeable {
               dlLevels,
               converter.getEncoding(headerV2.getEncoding()),
               BytesInput.from(pageLoad),
-              headerV2.is_compressed,
+              outputCompressed,
               rawDataLength,
               statistics,
               metaEncryptor,

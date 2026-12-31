@@ -63,13 +63,22 @@ class TestMixedPageStatistics {
   @TempDir
   private Path tempDir;
 
+  // Leave the V2 flag unset (default true) or mark both pages explicitly uncompressed.
   @ParameterizedTest
-  @CsvSource({"DATA_PAGE, true", "DATA_PAGE, false", "DATA_PAGE_V2, true", "DATA_PAGE_V2, false"})
-  void rewriteWhenOnlyOnePageHasStatistics(PageType type, boolean firstHasStats) throws IOException {
+  @CsvSource({
+    "DATA_PAGE, true,",
+    "DATA_PAGE, false,",
+    "DATA_PAGE_V2, true,",
+    "DATA_PAGE_V2, false,",
+    "DATA_PAGE_V2, true, false",
+    "DATA_PAGE_V2, false, false"
+  })
+  void rewriteWhenOnlyOnePageHasStatistics(PageType type, boolean firstHasStats, Boolean isCompressed)
+      throws IOException {
     Path pages = tempDir.resolve("pages");
     try (var out = Files.newOutputStream(pages)) {
-      writePage(out, type, 7, firstHasStats);
-      writePage(out, type, 11, !firstHasStats);
+      writePage(out, type, 7, firstHasStats, isCompressed);
+      writePage(out, type, 11, !firstHasStats, isCompressed);
     }
 
     Path input = tempDir.resolve("input.parquet");
@@ -124,14 +133,16 @@ class TestMixedPageStatistics {
     }
     try (var reader = ParquetReader.builder(new GroupReadSupport(), new org.apache.hadoop.fs.Path(output.toUri()))
         .build()) {
-      assertThat(reader.read().getInteger("value", 0)).isEqualTo(7);
-      assertThat(reader.read().getInteger("value", 0)).isEqualTo(11);
+      int first = reader.read().getInteger("value", 0);
+      int second = reader.read().getInteger("value", 0);
+      assertThat(new int[] {first, second}).containsExactly(7, 11);
       assertThat(reader.read()).isNull();
     }
   }
 
   // The regular writer puts page statistics in the column index instead of the header.
-  private static void writePage(OutputStream out, PageType type, int value, boolean withStats) throws IOException {
+  private static void writePage(OutputStream out, PageType type, int value, boolean withStats, Boolean isCompressed)
+      throws IOException {
     byte[] bytes = BytesUtils.intToBytes(value);
     var page = new PageHeader(type, bytes.length, bytes.length);
     Statistics stats = null;
@@ -144,7 +155,11 @@ class TestMixedPageStatistics {
     if (type == PageType.DATA_PAGE) {
       page.setData_page_header(new DataPageHeader(1, PLAIN, RLE, RLE).setStatistics(stats));
     } else {
-      page.setData_page_header_v2(new DataPageHeaderV2(1, 0, 1, PLAIN, 0, 0).setStatistics(stats));
+      var header = new DataPageHeaderV2(1, 0, 1, PLAIN, 0, 0).setStatistics(stats);
+      if (isCompressed != null) {
+        header.setIs_compressed(isCompressed);
+      }
+      page.setData_page_header_v2(header);
     }
     Util.writePageHeader(page, out);
     out.write(bytes);
