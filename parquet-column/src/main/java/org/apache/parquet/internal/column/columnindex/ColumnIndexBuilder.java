@@ -32,11 +32,11 @@ import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongLists;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Formatter;
 import java.util.List;
 import java.util.PrimitiveIterator;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.IntPredicate;
 import org.apache.parquet.column.MinMax;
 import org.apache.parquet.column.statistics.SizeStatistics;
@@ -279,11 +279,6 @@ public abstract class ColumnIndexBuilder {
       return isMinNaN(arrayIndex) || isMaxNaN(arrayIndex);
     }
 
-    boolean pageHasNaNMinMax(int pageIndex) {
-      int arrayIndex = Arrays.binarySearch(pageIndexes, pageIndex);
-      return arrayIndex >= 0 && hasNaNMinMax(arrayIndex);
-    }
-
     boolean hasNaNs(int pageIndex) {
       return false;
     }
@@ -319,16 +314,31 @@ public abstract class ColumnIndexBuilder {
     /* Creates a ValueComparator object containing the specified value to be compared for min/max values */
     abstract ValueComparator createValueComparator(Object value);
 
-    private PrimitiveIterator.OfInt includeMatchingPages(
-        PrimitiveIterator.OfInt result, IntPredicate extraPageMatcher) {
-      IntSet pages = new IntOpenHashSet();
-      result.forEachRemaining((int pageIndex) -> pages.add(pageIndex));
-      for (int pageIndex = 0; pageIndex < getPageCount(); pageIndex++) {
-        if (extraPageMatcher.test(pageIndex)) {
-          pages.add(pageIndex);
+    private BoundaryOrder boundaryOrderForFiltering(IntSet matchingPages) {
+      BoundaryOrder order = getBoundaryOrder();
+      if (mayHaveNaNPollutedMinMax()) {
+        for (int i = 0; i < pageIndexes.length; i++) {
+          if (hasNaNMinMax(i)) {
+            // A legacy NaN bound can cause binary search to skip other pages with finite bounds.
+            order = BoundaryOrder.UNORDERED;
+            matchingPages.add(pageIndexes[i]);
+          }
         }
       }
-      return IndexIterator.filter(getPageCount(), pages::contains);
+      return order;
+    }
+
+    private PrimitiveIterator.OfInt filterRange(
+        Object value, BiFunction<BoundaryOrder, ValueComparator, PrimitiveIterator.OfInt> search) {
+      if (isNaNLiteral(value)) {
+        return IndexIterator.all(getPageCount());
+      }
+      IntSet matchingPages = new IntOpenHashSet();
+      BoundaryOrder order = boundaryOrderForFiltering(matchingPages);
+      search.apply(order, createValueComparator(value))
+          .forEachRemaining((int pageIndex) -> matchingPages.add(pageIndex));
+      return IndexIterator.filter(
+          getPageCount(), pageIndex -> hasNaNs(pageIndex) || matchingPages.contains(pageIndex));
     }
 
     @Override
@@ -362,67 +372,37 @@ public abstract class ColumnIndexBuilder {
             ? IndexIterator.all(getPageCount())
             : IndexIterator.filter(getPageCount(), pageIndex -> nanCounts[pageIndex] > 0);
       }
-      if (mayHaveNaNPollutedMinMax()) {
-        return includeMatchingPages(
-            getBoundaryOrder().eq(createValueComparator(value)), this::pageHasNaNMinMax);
+      if (!mayHaveNaNPollutedMinMax()) {
+        return getBoundaryOrder().eq(createValueComparator(value));
       }
-      return getBoundaryOrder().eq(createValueComparator(value));
+      IntSet matchingPages = new IntOpenHashSet();
+      PrimitiveIterator.OfInt matches =
+          boundaryOrderForFiltering(matchingPages).eq(createValueComparator(value));
+      if (matchingPages.isEmpty()) {
+        return matches;
+      }
+      matches.forEachRemaining((int pageIndex) -> matchingPages.add(pageIndex));
+      return IndexIterator.filter(getPageCount(), matchingPages::contains);
     }
 
     @Override
     public <T extends Comparable<T>> PrimitiveIterator.OfInt visit(Gt<T> gt) {
-      T value = gt.getValue();
-      if (isNaNLiteral(value)) {
-        return IndexIterator.all(getPageCount());
-      }
-      if (mayHaveNaNPollutedMinMax()) {
-        return includeMatchingPages(
-            getBoundaryOrder().gt(createValueComparator(value)),
-            pageIndex -> hasNaNs(pageIndex) || pageHasNaNMinMax(pageIndex));
-      }
-      return includeMatchingPages(getBoundaryOrder().gt(createValueComparator(value)), this::hasNaNs);
+      return filterRange(gt.getValue(), BoundaryOrder::gt);
     }
 
     @Override
     public <T extends Comparable<T>> PrimitiveIterator.OfInt visit(GtEq<T> gtEq) {
-      T value = gtEq.getValue();
-      if (isNaNLiteral(value)) {
-        return IndexIterator.all(getPageCount());
-      }
-      if (mayHaveNaNPollutedMinMax()) {
-        return includeMatchingPages(
-            getBoundaryOrder().gtEq(createValueComparator(value)),
-            pageIndex -> hasNaNs(pageIndex) || pageHasNaNMinMax(pageIndex));
-      }
-      return includeMatchingPages(getBoundaryOrder().gtEq(createValueComparator(value)), this::hasNaNs);
+      return filterRange(gtEq.getValue(), BoundaryOrder::gtEq);
     }
 
     @Override
     public <T extends Comparable<T>> PrimitiveIterator.OfInt visit(Lt<T> lt) {
-      T value = lt.getValue();
-      if (isNaNLiteral(value)) {
-        return IndexIterator.all(getPageCount());
-      }
-      if (mayHaveNaNPollutedMinMax()) {
-        return includeMatchingPages(
-            getBoundaryOrder().lt(createValueComparator(value)),
-            pageIndex -> hasNaNs(pageIndex) || pageHasNaNMinMax(pageIndex));
-      }
-      return includeMatchingPages(getBoundaryOrder().lt(createValueComparator(value)), this::hasNaNs);
+      return filterRange(lt.getValue(), BoundaryOrder::lt);
     }
 
     @Override
     public <T extends Comparable<T>> PrimitiveIterator.OfInt visit(LtEq<T> ltEq) {
-      T value = ltEq.getValue();
-      if (isNaNLiteral(value)) {
-        return IndexIterator.all(getPageCount());
-      }
-      if (mayHaveNaNPollutedMinMax()) {
-        return includeMatchingPages(
-            getBoundaryOrder().ltEq(createValueComparator(value)),
-            pageIndex -> hasNaNs(pageIndex) || pageHasNaNMinMax(pageIndex));
-      }
-      return includeMatchingPages(getBoundaryOrder().ltEq(createValueComparator(value)), this::hasNaNs);
+      return filterRange(ltEq.getValue(), BoundaryOrder::ltEq);
     }
 
     @Override
@@ -448,14 +428,9 @@ public abstract class ColumnIndexBuilder {
 
       // Merging value filtering with pages containing nulls
       IntSet matchingIndexes = new IntOpenHashSet();
-      if (mayHaveNaNPollutedMinMax()) {
-        includeMatchingPages(getBoundaryOrder().notEq(createValueComparator(value)), this::pageHasNaNMinMax)
-            .forEachRemaining((int index) -> matchingIndexes.add(index));
-      } else {
-        getBoundaryOrder()
-            .notEq(createValueComparator(value))
-            .forEachRemaining((int index) -> matchingIndexes.add(index));
-      }
+      boundaryOrderForFiltering(matchingIndexes)
+          .notEq(createValueComparator(value))
+          .forEachRemaining((int index) -> matchingIndexes.add(index));
       return IndexIterator.filter(
           getPageCount(),
           pageIndex ->
@@ -465,7 +440,7 @@ public abstract class ColumnIndexBuilder {
     @Override
     public <T extends Comparable<T>> PrimitiveIterator.OfInt visit(In<T> in) {
       Set<T> values = in.getValues();
-      IntSet matchingIndexesForNull = new IntOpenHashSet(); // for null
+      IntSet additionalPages = new IntOpenHashSet();
       for (T value : values) {
         if (value == null) {
           if (nullCounts == null) {
@@ -474,11 +449,11 @@ public abstract class ColumnIndexBuilder {
           } else {
             for (int i = 0; i < nullCounts.length; i++) {
               if (nullCounts[i] > 0) {
-                matchingIndexesForNull.add(i);
+                additionalPages.add(i);
               }
             }
             if (values.size() == 1) {
-              return IndexIterator.filter(getPageCount(), matchingIndexesForNull::contains);
+              return IndexIterator.filter(getPageCount(), additionalPages::contains);
             }
           }
         } else if (isNaNLiteral(value)) {
@@ -497,6 +472,7 @@ public abstract class ColumnIndexBuilder {
         }
       }
 
+      BoundaryOrder order = boundaryOrderForFiltering(additionalPages);
       IntSet matchingIndexesLessThanMax = new IntOpenHashSet();
       IntSet matchingIndexesGreaterThanMin = new IntOpenHashSet();
 
@@ -511,15 +487,13 @@ public abstract class ColumnIndexBuilder {
       // If there might be values in a page that are <= the max value in the IN set,
       // and >= the min value in the IN set, then the page might contain
       // the values in the IN set.
-      getBoundaryOrder()
-          .ltEq(createValueComparator(max))
+      order.ltEq(createValueComparator(max))
           .forEachRemaining((int index) -> matchingIndexesLessThanMax.add(index));
-      getBoundaryOrder()
-          .gtEq(createValueComparator(min))
+      order.gtEq(createValueComparator(min))
           .forEachRemaining((int index) -> matchingIndexesGreaterThanMin.add(index));
       matchingIndexesLessThanMax.retainAll(matchingIndexesGreaterThanMin);
       IntSet matchingIndex = matchingIndexesLessThanMax;
-      matchingIndex.addAll(matchingIndexesForNull); // add the matching null pages
+      matchingIndex.addAll(additionalPages);
       return IndexIterator.filter(getPageCount(), matchingIndex::contains);
     }
 
