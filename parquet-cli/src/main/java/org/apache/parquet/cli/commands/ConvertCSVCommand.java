@@ -97,7 +97,9 @@ public class ConvertCSVCommand extends BaseCommand {
 
   @Parameter(
       names = {"-s", "--schema"},
-      description = "The file containing the Avro schema.")
+      description = "The file containing the Avro schema. When omitted, the schema is inferred with "
+          + "an ASCII Avro record name ([A-Za-z_][A-Za-z0-9_]*) derived from the first input "
+          + "filename, replacing non-ASCII and other disallowed characters with '_'.")
   String avroSchemaFile;
 
   @Parameter(
@@ -203,6 +205,16 @@ public class ConvertCSVCommand extends BaseCommand {
         "path/to/sample.csv -o hdfs:/user/me/sample.parquet --schema schema.avsc");
   }
 
+  /**
+   * Derives an Avro record name matching the Avro specification's ASCII rule
+   * ({@code [A-Za-z_][A-Za-z0-9_]*}) from the input filename.
+   *
+   * <p>Leading dots are kept as part of the base name instead of stripped as an extension.
+   * Characters outside {@code [A-Za-z0-9_]}, including non-ASCII letters that Avro's default Java
+   * validator accepts (for example, {@code échantillon.csv} becomes {@code _chantillon}), are
+   * intentionally replaced with {@code _} to produce a spec-compliant name. Names starting with a
+   * digit are prefixed with {@code _}.
+   */
   private static String recordNameFromFilename(String filename) {
     int firstNonDot = 0;
     while (firstNonDot < filename.length() && filename.charAt(firstNonDot) == '.') {

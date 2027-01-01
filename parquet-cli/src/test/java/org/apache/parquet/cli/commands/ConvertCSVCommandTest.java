@@ -100,7 +100,10 @@ public class ConvertCSVCommandTest extends CSVFileTest {
     "-sample.csv, _sample",
     "my-sample.csv, my_sample",
     "2024-01-01.csv, _2024_01_01",
-    "sample.v1.csv, sample"
+    "sample.v1.csv, sample",
+    "échantillon.csv, _chantillon",
+    "café.csv, caf_",
+    "数据.csv, __"
   })
   public void testConvertCSVCommandDerivesRecordNameFromFilename(String inputFileName, String expectedRecordName)
       throws IOException {
