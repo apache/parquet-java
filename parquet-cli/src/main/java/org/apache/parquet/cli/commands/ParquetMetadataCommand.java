@@ -60,6 +60,12 @@ public class ParquetMetadataCommand extends BaseCommand {
   @Parameter(description = "<parquet path>")
   List<String> targets;
 
+  @Parameter(
+      names = "--encryption",
+      description = "Print only the file encryption mode (UNENCRYPTED, PLAINTEXT_FOOTER or ENCRYPTED_FOOTER). "
+          + "Requires the same keys as meta.")
+  boolean encryption;
+
   @Override
   @SuppressWarnings("unchecked")
   public int run() throws IOException {
@@ -69,6 +75,11 @@ public class ParquetMetadataCommand extends BaseCommand {
     String source = targets.get(0);
     try (ParquetFileReader reader = createParquetFileReader(source)) {
       ParquetMetadata footer = reader.getFooter();
+      if (encryption) {
+        console.info("File encryption: "
+            + Objects.toString(footer.getFileMetaData().getEncryptionType(), "UNKNOWN"));
+        return 0;
+      }
 
       console.info("\nFile path:  {}", source);
       console.info("Created by: {}", footer.getFileMetaData().getCreatedBy());
