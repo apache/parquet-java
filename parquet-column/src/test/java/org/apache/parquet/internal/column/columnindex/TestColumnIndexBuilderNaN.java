@@ -146,15 +146,19 @@ public class TestColumnIndexBuilderNaN {
     assertThat(toList(ci.visit(FilterApi.in(column, values)))).containsExactly(1, 2, 3);
   }
 
+  private static List<ByteBuffer> orderedNaNBounds(BoundaryOrder order) {
+    ByteBuffer negativeNaN = floatBuffer(Float.intBitsToFloat(0xffc00000));
+    return order == BoundaryOrder.ASCENDING
+        ? List.of(negativeNaN, floatBuffer(42))
+        : List.of(floatBuffer(42), negativeNaN);
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = BoundaryOrder.class,
       names = {"ASCENDING", "DESCENDING"})
-  public void testInWithOrderedNaNBounds(BoundaryOrder order) {
-    ByteBuffer negativeNaN = floatBuffer(Float.intBitsToFloat(0xffc00000));
-    List<ByteBuffer> bounds = order == BoundaryOrder.ASCENDING
-        ? List.of(negativeNaN, floatBuffer(42))
-        : List.of(floatBuffer(42), negativeNaN);
+  public void testEqualityWithOrderedNaNBounds(BoundaryOrder order) {
+    List<ByteBuffer> bounds = orderedNaNBounds(order);
     ColumnIndex legacy =
         ColumnIndexBuilder.build(FLOAT_TYPE, order, List.of(false, false), List.of(0L, 0L), bounds, bounds);
     ColumnIndex ieee = ColumnIndexBuilder.build(
@@ -162,11 +166,36 @@ public class TestColumnIndexBuilderNaN {
 
     // Only IEEE total order can use the negative NaN to rule out a finite value.
     HashSet<Float> values = new HashSet<>(List.of(42f));
+    assertThat(toList(ieee.visit(FilterApi.eq(FLOAT_COL, 42f))))
+        .containsExactly(order == BoundaryOrder.ASCENDING ? 1 : 0);
     assertThat(toList(ieee.visit(FilterApi.in(FLOAT_COL, values))))
         .containsExactly(order == BoundaryOrder.ASCENDING ? 1 : 0);
     FloatColumn column = FilterApi.floatColumn(FLOAT_TYPE.getName());
+    assertThat(toList(legacy.visit(FilterApi.eq(column, 42f)))).containsExactly(0, 1);
     assertThat(toList(legacy.visit(FilterApi.in(column, values)))).containsExactly(0, 1);
     assertThat(toList(legacy.visit(FilterApi.in(column, new HashSet<>(List.of(41f))))))
+        .containsExactly(order == BoundaryOrder.ASCENDING ? 0 : 1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = BoundaryOrder.class,
+      names = {"ASCENDING", "DESCENDING"})
+  public void testRangeWithOrderedNaNBounds(BoundaryOrder order) {
+    List<ByteBuffer> bounds = orderedNaNBounds(order);
+    // Supply counts only to isolate the bounds check. Without them, range filters keep every
+    // page that might contain NaNs. Current writers do not produce these legacy bounds.
+    List<Long> counts = order == BoundaryOrder.ASCENDING ? List.of(1L, 0L) : List.of(0L, 1L);
+    ColumnIndex legacy = ColumnIndexBuilder.build(
+        FLOAT_TYPE, order, List.of(false, false), List.of(0L, 0L), counts, bounds, bounds, null, null);
+    FloatColumn column = FilterApi.floatColumn(FLOAT_TYPE.getName());
+
+    assertThat(toList(legacy.visit(FilterApi.lt(column, 43f)))).containsExactly(0, 1);
+    assertThat(toList(legacy.visit(FilterApi.ltEq(column, 42f)))).containsExactly(0, 1);
+    assertThat(toList(legacy.visit(FilterApi.gt(column, 42f))))
+        .containsExactly(order == BoundaryOrder.ASCENDING ? 0 : 1);
+    assertThat(toList(legacy.visit(FilterApi.gtEq(column, 42f)))).containsExactly(0, 1);
+    assertThat(toList(legacy.visit(FilterApi.notEq(column, 42f))))
         .containsExactly(order == BoundaryOrder.ASCENDING ? 0 : 1);
   }
 
