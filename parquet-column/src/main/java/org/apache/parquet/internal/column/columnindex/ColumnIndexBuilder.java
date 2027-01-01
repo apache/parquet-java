@@ -465,7 +465,7 @@ public abstract class ColumnIndexBuilder {
     @Override
     public <T extends Comparable<T>> PrimitiveIterator.OfInt visit(In<T> in) {
       Set<T> values = in.getValues();
-      IntSet matchingIndexesForNull = new IntOpenHashSet(); // for null
+      IntSet additionalPages = new IntOpenHashSet();
       for (T value : values) {
         if (value == null) {
           if (nullCounts == null) {
@@ -474,11 +474,11 @@ public abstract class ColumnIndexBuilder {
           } else {
             for (int i = 0; i < nullCounts.length; i++) {
               if (nullCounts[i] > 0) {
-                matchingIndexesForNull.add(i);
+                additionalPages.add(i);
               }
             }
             if (values.size() == 1) {
-              return IndexIterator.filter(getPageCount(), matchingIndexesForNull::contains);
+              return IndexIterator.filter(getPageCount(), additionalPages::contains);
             }
           }
         } else if (isNaNLiteral(value)) {
@@ -497,6 +497,17 @@ public abstract class ColumnIndexBuilder {
         }
       }
 
+      BoundaryOrder order = getBoundaryOrder();
+      if (mayHaveNaNPollutedMinMax()) {
+        for (int i = 0; i < pageIndexes.length; i++) {
+          if (hasNaNMinMax(i)) {
+            // A legacy NaN bound can cause binary search to skip other pages with finite bounds.
+            order = BoundaryOrder.UNORDERED;
+            additionalPages.add(pageIndexes[i]);
+          }
+        }
+      }
+
       IntSet matchingIndexesLessThanMax = new IntOpenHashSet();
       IntSet matchingIndexesGreaterThanMin = new IntOpenHashSet();
 
@@ -511,23 +522,13 @@ public abstract class ColumnIndexBuilder {
       // If there might be values in a page that are <= the max value in the IN set,
       // and >= the min value in the IN set, then the page might contain
       // the values in the IN set.
-      getBoundaryOrder()
-          .ltEq(createValueComparator(max))
+      order.ltEq(createValueComparator(max))
           .forEachRemaining((int index) -> matchingIndexesLessThanMax.add(index));
-      getBoundaryOrder()
-          .gtEq(createValueComparator(min))
+      order.gtEq(createValueComparator(min))
           .forEachRemaining((int index) -> matchingIndexesGreaterThanMin.add(index));
       matchingIndexesLessThanMax.retainAll(matchingIndexesGreaterThanMin);
       IntSet matchingIndex = matchingIndexesLessThanMax;
-      matchingIndex.addAll(matchingIndexesForNull); // add the matching null pages
-      if (mayHaveNaNPollutedMinMax()) {
-        // A legacy NaN bound cannot rule out a finite value in the IN set.
-        for (int i = 0; i < pageIndexes.length; i++) {
-          if (hasNaNMinMax(i)) {
-            matchingIndex.add(pageIndexes[i]);
-          }
-        }
-      }
+      matchingIndex.addAll(additionalPages);
       return IndexIterator.filter(getPageCount(), matchingIndex::contains);
     }
 

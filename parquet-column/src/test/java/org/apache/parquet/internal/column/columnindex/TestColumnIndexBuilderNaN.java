@@ -38,6 +38,8 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Tests for ColumnIndex NaN handling under IEEE_754_TOTAL_ORDER and TYPE_DEFINED_ORDER.
@@ -142,6 +144,30 @@ public class TestColumnIndexBuilderNaN {
     HashSet<Float> values = new HashSet<>(List.of(41f, 42f));
     values.add(null);
     assertThat(toList(ci.visit(FilterApi.in(column, values)))).containsExactly(1, 2, 3);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = BoundaryOrder.class,
+      names = {"ASCENDING", "DESCENDING"})
+  public void testInWithOrderedNaNBounds(BoundaryOrder order) {
+    ByteBuffer negativeNaN = floatBuffer(Float.intBitsToFloat(0xffc00000));
+    List<ByteBuffer> bounds = order == BoundaryOrder.ASCENDING
+        ? List.of(negativeNaN, floatBuffer(42))
+        : List.of(floatBuffer(42), negativeNaN);
+    ColumnIndex legacy =
+        ColumnIndexBuilder.build(FLOAT_TYPE, order, List.of(false, false), List.of(0L, 0L), bounds, bounds);
+    ColumnIndex ieee = ColumnIndexBuilder.build(
+        FLOAT_IEEE754_TYPE, order, List.of(false, false), List.of(0L, 0L), bounds, bounds);
+
+    // Only IEEE total order can use the negative NaN to rule out a finite value.
+    HashSet<Float> values = new HashSet<>(List.of(42f));
+    assertThat(toList(ieee.visit(FilterApi.in(FLOAT_COL, values))))
+        .containsExactly(order == BoundaryOrder.ASCENDING ? 1 : 0);
+    FloatColumn column = FilterApi.floatColumn(FLOAT_TYPE.getName());
+    assertThat(toList(legacy.visit(FilterApi.in(column, values)))).containsExactly(0, 1);
+    assertThat(toList(legacy.visit(FilterApi.in(column, new HashSet<>(List.of(41f))))))
+        .containsExactly(order == BoundaryOrder.ASCENDING ? 0 : 1);
   }
 
   // TYPE_DEFINED_ORDER: build column index with NaN
