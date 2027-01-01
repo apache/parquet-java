@@ -154,3 +154,17 @@ parquet --property parquet.avro.write-parquet-uuid=true \
 # Configuration file
 parquet --config-file config.properties convert nullable-list.avro -o list-from-config.parquet
 ```
+
+### Checking the file encryption mode
+
+`meta --encryption` prints only the file encryption mode, but still opens the footer
+with the regular `meta` reader. The reader needs the footer key for an encrypted
+footer. It also needs that key for a plaintext footer if any column is encrypted
+with the footer key. Without the required key, the command fails without printing a mode.
+
+Use a local configuration file for decryption settings. With `--verbose`, the CLI
+logs values passed through `--property`.
+
+```bash
+parquet --config-file reader.properties meta --encryption sample.parquet
+```

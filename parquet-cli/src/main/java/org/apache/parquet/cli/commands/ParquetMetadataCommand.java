@@ -62,7 +62,8 @@ public class ParquetMetadataCommand extends BaseCommand {
 
   @Parameter(
       names = "--encryption",
-      description = "Print only the file encryption mode (UNENCRYPTED, PLAINTEXT_FOOTER or ENCRYPTED_FOOTER)")
+      description = "Print only the file encryption mode (UNENCRYPTED, PLAINTEXT_FOOTER or ENCRYPTED_FOOTER). "
+          + "Requires the same keys as meta.")
   boolean encryption;
 
   @Override

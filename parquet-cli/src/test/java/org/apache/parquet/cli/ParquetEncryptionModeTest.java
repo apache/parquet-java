@@ -55,6 +55,19 @@ class ParquetEncryptionModeTest extends FileTest {
     });
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = EncryptionType.class,
+      names = {"ENCRYPTED_FOOTER", "PLAINTEXT_FOOTER"})
+  void requiresTheFooterKeyWhenTheFooterOrAColumnUsesIt(EncryptionType mode) throws Exception {
+    Path file = writeFile(mode, new Configuration());
+
+    CliTestBase.CliResult result = CliTestBase.cli("meta", "--encryption", file.toString());
+
+    assertThat(result.exitCode()).isOne();
+    assertThat(result.output()).contains("No keys available").doesNotContain("File encryption:");
+  }
+
   @Test
   void regularMetaStillPrintsTheSchema() throws IOException {
     Configuration conf = new Configuration();
