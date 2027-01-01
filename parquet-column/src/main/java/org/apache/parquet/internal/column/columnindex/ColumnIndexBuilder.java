@@ -848,16 +848,24 @@ public abstract class ColumnIndexBuilder {
       nanCounts = null;
     }
 
-    // Collect repetition and definition level histograms only when all pages are valid.
-    if (sizeStats != null && sizeStats.isValid() && repLevelHistogram != null && defLevelHistogram != null) {
-      repLevelHistogram.addAll(sizeStats.getRepetitionLevelHistogram());
-      defLevelHistogram.addAll(sizeStats.getDefinitionLevelHistogram());
+    // Each optional histogram must cover every page or be omitted.
+    if (sizeStats != null && sizeStats.isValid()) {
+      repLevelHistogram = appendHistogram(repLevelHistogram, sizeStats.getRepetitionLevelHistogram());
+      defLevelHistogram = appendHistogram(defLevelHistogram, sizeStats.getDefinitionLevelHistogram());
     } else {
       repLevelHistogram = null;
       defLevelHistogram = null;
     }
 
     ++nextPageIndex;
+  }
+
+  private static LongList appendHistogram(LongList histogram, List<Long> page) {
+    if (histogram == null || page.isEmpty()) {
+      return null;
+    }
+    histogram.addAll(page);
+    return histogram;
   }
 
   abstract void addMinMaxFromBytes(ByteBuffer min, ByteBuffer max);

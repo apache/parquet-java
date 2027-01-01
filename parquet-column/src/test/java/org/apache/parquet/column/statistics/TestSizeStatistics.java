@@ -21,6 +21,7 @@ package org.apache.parquet.column.statistics;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
@@ -141,5 +142,24 @@ public class TestSizeStatistics {
     assertThat(copy.getUnencodedByteArrayDataBytes()).contains(1024L);
     assertThat(copy.getRepetitionLevelHistogram()).isEmpty();
     assertThat(copy.getDefinitionLevelHistogram()).isEmpty();
+  }
+
+  @Test
+  void missingLevelsStayUnknownWhenLaterPagesHaveHistograms() {
+    PrimitiveType type =
+        Types.optional(PrimitiveType.PrimitiveTypeName.BINARY).named("tag");
+    SizeStatistics page = new SizeStatistics(type, 2L, List.of(1L, 0L), List.of(0L, 0L, 1L));
+
+    SizeStatistics withoutRepetition = new SizeStatistics(type, 1L, null, List.of(0L, 0L, 1L)).copy();
+    withoutRepetition.mergeStatistics(page);
+    assertThat(withoutRepetition.getRepetitionLevelHistogram()).isEmpty();
+    assertThat(withoutRepetition.getDefinitionLevelHistogram()).containsExactly(0L, 0L, 2L);
+    assertThat(withoutRepetition.getUnencodedByteArrayDataBytes()).contains(3L);
+
+    SizeStatistics withoutDefinition = new SizeStatistics(type, 1L, List.of(1L, 0L), null).copy();
+    withoutDefinition.mergeStatistics(page);
+    assertThat(withoutDefinition.getRepetitionLevelHistogram()).containsExactly(2L, 0L);
+    assertThat(withoutDefinition.getDefinitionLevelHistogram()).isEmpty();
+    assertThat(withoutDefinition.getUnencodedByteArrayDataBytes()).contains(3L);
   }
 }
