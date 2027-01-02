@@ -28,7 +28,9 @@ This example writes and reads a local Parquet file using the well-known
 `com.google.protobuf.StringValue` message already generated in `protobuf-java`,
 so no `.proto` file or generated class is needed. `LocalOutputFile` and
 `LocalInputFile` from `parquet-common` address local file paths rather than
-Hadoop filesystem URIs.
+Hadoop filesystem URIs. Hadoop is still required on both the compile and runtime
+classpath even for this local example, because `parquet-protobuf` declares its
+Hadoop dependencies as `provided` in `pom.xml`.
 
 ```java
 import com.google.protobuf.StringValue;
