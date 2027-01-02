@@ -22,8 +22,14 @@ import static org.apache.parquet.bytes.BytesUtils.getWidthFromMaxInt;
 import static org.apache.parquet.bytes.BytesUtils.getWidthFromMaxLong;
 import static org.apache.parquet.bytes.BytesUtils.readUnsignedByte;
 import static org.apache.parquet.bytes.BytesUtils.readUnsignedShortLittleEndian;
+import static org.apache.parquet.bytes.BytesUtils.readUnsignedVarInt;
+import static org.apache.parquet.bytes.BytesUtils.readUnsignedVarLong;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
@@ -106,5 +112,36 @@ public class TestBytesUtil {
           .as("order=%s", order)
           .isEqualTo(0x007f);
     }
+  }
+
+  @Test
+  public void testReadUnsignedVarInt() throws IOException {
+    assertThat(readUnsignedVarInt(boundedStream(0xac, 0x02))).isEqualTo(300);
+    assertThatThrownBy(() -> readUnsignedVarInt(boundedStream())).isInstanceOf(EOFException.class);
+    assertThatThrownBy(() -> readUnsignedVarInt(boundedStream(0x80))).isInstanceOf(EOFException.class);
+  }
+
+  @Test
+  public void testReadUnsignedVarLong() throws IOException {
+    assertThat(readUnsignedVarLong(boundedStream(0x80, 0x80, 0x80, 0x80, 0x10)))
+        .isEqualTo(1L << 32);
+    assertThatThrownBy(() -> readUnsignedVarLong(boundedStream())).isInstanceOf(EOFException.class);
+    assertThatThrownBy(() -> readUnsignedVarLong(boundedStream(0x80))).isInstanceOf(EOFException.class);
+  }
+
+  // Fail fast if a reader retries after EOF.
+  private static InputStream boundedStream(int... bytes) {
+    return new InputStream() {
+      private int position;
+
+      @Override
+      public int read() {
+        if (position > bytes.length) {
+          throw new AssertionError("Unexpected read after EOF");
+        }
+        int index = position++;
+        return index == bytes.length ? -1 : bytes[index];
+      }
+    };
   }
 }
