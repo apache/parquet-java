@@ -20,10 +20,15 @@ package org.apache.parquet.hadoop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.withinPercentage;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
@@ -68,5 +73,59 @@ public class TestLocalParquetFileReader {
       assertThat(reader.getRecordCount()).isEqualTo(1);
       assertThat(reader.getFooter().getFileMetaData().getSchema()).isEqualTo(schema);
     }
+  }
+
+  @Test
+  void readThroughputMetricUsesNanosecondsPerSecond() throws IOException {
+    Path path = tempDir.resolve("metrics.parquet");
+    MessageType schema = MessageTypeParser.parseMessageType("message test { required int32 value; }");
+    SimpleGroupFactory factory = new SimpleGroupFactory(schema);
+    try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(path))
+        .withType(schema)
+        .build()) {
+      for (int i = 0; i < 5_000; i++) {
+        writer.write(factory.newGroup().append("value", i));
+      }
+    }
+
+    Map<String, Long> durations = new HashMap<>();
+    Map<String, Long> longs = new HashMap<>();
+    Map<String, Double> doubles = new HashMap<>();
+    ParquetMetricsCallback callback = new ParquetMetricsCallback() {
+      @Override
+      public void setValueInt(String name, int value) {}
+
+      @Override
+      public void setValueLong(String name, long value) {
+        longs.put(name, value);
+      }
+
+      @Override
+      public void setValueFloat(String name, float value) {}
+
+      @Override
+      public void setValueDouble(String name, double value) {
+        doubles.put(name, value);
+      }
+
+      @Override
+      public void setDuration(String name, long value) {
+        durations.put(name, value);
+      }
+    };
+
+    ParquetReadOptions options =
+        ParquetReadOptions.builder().withMetricsCallback(callback).build();
+    try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(path), options)) {
+      reader.readNextRowGroup();
+    }
+
+    Long readTimeNs = durations.get(ParquetFileReaderMetrics.ReadTime.name());
+    Long readSize = longs.get(ParquetFileReaderMetrics.ReadSize.name());
+    Double reported = doubles.get(ParquetFileReaderMetrics.ReadThroughput.name());
+    assertThat(readTimeNs).isNotNull().isPositive();
+    assertThat(readSize).isNotNull().isPositive();
+    double expected = ((double) readSize / (1024 * 1024)) / ((double) readTimeNs / TimeUnit.SECONDS.toNanos(1));
+    assertThat(reported).isNotNull().isCloseTo(expected, withinPercentage(0.01));
   }
 }

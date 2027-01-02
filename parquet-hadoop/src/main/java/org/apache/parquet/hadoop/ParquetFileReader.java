@@ -2545,7 +2545,7 @@ public class ParquetFileReader implements Closeable {
       if (metricsCallback != null) {
         long totalFileReadTimeNs = Math.max(System.nanoTime() - startNs, 0);
         double sizeInMb = ((double) len) / (1024 * 1024);
-        double timeInSec = ((double) totalFileReadTimeNs) / 1000_0000_0000L;
+        double timeInSec = ((double) totalFileReadTimeNs) / TimeUnit.SECONDS.toNanos(1);
         double throughput = sizeInMb / timeInSec;
         LOG.debug(
             "Parquet: File Read stats:  Length: {} MB, Time: {} secs, throughput: {} MB/sec ",
