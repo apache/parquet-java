@@ -31,6 +31,7 @@ import java.nio.charset.Charset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaNormalization;
 import org.apache.avro.generic.GenericData;
@@ -48,6 +49,8 @@ import org.slf4j.Logger;
 
 @Parameters(commandDescription = "Create a file from CSV data")
 public class ConvertCSVCommand extends BaseCommand {
+
+  private static final Pattern INVALID_AVRO_NAME_CHAR = Pattern.compile("[^A-Za-z0-9_]");
 
   public ConvertCSVCommand(Logger console) {
     super(console);
@@ -94,7 +97,9 @@ public class ConvertCSVCommand extends BaseCommand {
 
   @Parameter(
       names = {"-s", "--schema"},
-      description = "The file containing the Avro schema.")
+      description = "The file containing the Avro schema. When omitted, the schema is inferred with "
+          + "an ASCII Avro record name ([A-Za-z_][A-Za-z0-9_]*) derived from the first input "
+          + "filename, replacing non-ASCII and other disallowed characters with '_'.")
   String avroSchemaFile;
 
   @Parameter(
@@ -146,12 +151,7 @@ public class ConvertCSVCommand extends BaseCommand {
       }
 
       String filename = new File(targets.get(0)).getName();
-      String recordName;
-      if (filename.contains(".")) {
-        recordName = filename.substring(0, filename.indexOf("."));
-      } else {
-        recordName = filename;
-      }
+      String recordName = recordNameFromFilename(filename);
 
       // If the schema is not explicitly provided,
       // ensure that all input files share the same one.
@@ -203,5 +203,32 @@ public class ConvertCSVCommand extends BaseCommand {
         "sample.csv -o sample.parquet --schema schema.avsc",
         "# Create a Parquet file in HDFS from local CSV",
         "path/to/sample.csv -o hdfs:/user/me/sample.parquet --schema schema.avsc");
+  }
+
+  /**
+   * Derives an Avro record name matching the Avro specification's ASCII rule
+   * ({@code [A-Za-z_][A-Za-z0-9_]*}) from the input filename.
+   *
+   * <p>Leading dots are kept as part of the base name instead of stripped as an extension.
+   * Characters outside {@code [A-Za-z0-9_]}, including non-ASCII letters that Avro's default Java
+   * validator accepts (for example, {@code échantillon.csv} becomes {@code _chantillon}), are
+   * intentionally replaced with {@code _} to produce a spec-compliant name. Names starting with a
+   * digit are prefixed with {@code _}.
+   */
+  private static String recordNameFromFilename(String filename) {
+    int firstNonDot = 0;
+    while (firstNonDot < filename.length() && filename.charAt(firstNonDot) == '.') {
+      firstNonDot++;
+    }
+    int dotIndex = filename.indexOf('.', firstNonDot);
+    String baseName = dotIndex >= 0 ? filename.substring(0, dotIndex) : filename;
+    String sanitized = INVALID_AVRO_NAME_CHAR.matcher(baseName).replaceAll("_");
+    if (sanitized.isEmpty()) {
+      return "_";
+    }
+    if (Character.isDigit(sanitized.charAt(0))) {
+      return "_" + sanitized;
+    }
+    return sanitized;
   }
 }
