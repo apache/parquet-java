@@ -231,7 +231,7 @@ public class BytesUtils {
     int value = 0;
     int i = 0;
     int b;
-    while (((b = in.read()) & 0x80) != 0) {
+    while (((b = readIntLittleEndianOnOneByte(in)) & 0x80) != 0) {
       value |= (b & 0x7F) << i;
       i += 7;
     }
@@ -289,7 +289,7 @@ public class BytesUtils {
     long value = 0;
     int i = 0;
     long b;
-    while (((b = in.read()) & 0x80) != 0) {
+    while (((b = readIntLittleEndianOnOneByte(in)) & 0x80) != 0) {
       value |= (b & 0x7F) << i;
       i += 7;
     }
