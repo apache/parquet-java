@@ -21,7 +21,6 @@ package org.apache.parquet.hadoop;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Objects;
-import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.mapreduce.RecordWriter;
 import org.apache.hadoop.mapreduce.TaskAttemptContext;
 import org.apache.parquet.column.ParquetProperties;
@@ -181,81 +180,6 @@ public class ParquetRecordWriter<T> extends RecordWriter<Void, T> {
   }
 
   /**
-   * @param w             the file to write to
-   * @param writeSupport  the class to convert incoming records
-   * @param schema        the schema of the records
-   * @param extraMetaData extra meta data to write in the footer of the file
-   * @param blockSize     the size of a block in the file (this will be approximate)
-   * @param codec         the compression codec used to compress the pages
-   * @param validating    if schema validation should be turned on
-   * @param props         parquet encoding properties
-   * @param memoryManager memory manager for the write
-   * @param conf          the Hadoop configuration used to build the default codec factory
-   */
-  ParquetRecordWriter(
-      ParquetFileWriter w,
-      WriteSupport<T> writeSupport,
-      MessageType schema,
-      Map<String, String> extraMetaData,
-      long blockSize,
-      CompressionCodecName codec,
-      boolean validating,
-      ParquetProperties props,
-      MemoryManager memoryManager,
-      Configuration conf) {
-    this(
-        w,
-        writeSupport,
-        schema,
-        extraMetaData,
-        blockSize,
-        codec,
-        validating,
-        props,
-        memoryManager,
-        new CodecFactory(conf, props.getPageSizeThreshold()));
-  }
-
-  /**
-   * @param w             the file to write to
-   * @param writeSupport  the class to convert incoming records
-   * @param schema        the schema of the records
-   * @param extraMetaData extra meta data to write in the footer of the file
-   * @param blockSize     the size of a block in the file (this will be approximate)
-   * @param codec         the compression codec used to compress the pages
-   * @param validating    if schema validation should be turned on
-   * @param props         parquet encoding properties
-   * @param memoryManager memory manager for the write
-   * @param codecFactory  the codec factory used to compress the pages; it is released (via
-   *                      {@link CompressionCodecFactory#release()}) when this record writer is closed, or if
-   *                      construction fails after the factory has already been assigned
-   */
-  ParquetRecordWriter(
-      ParquetFileWriter w,
-      WriteSupport<T> writeSupport,
-      MessageType schema,
-      Map<String, String> extraMetaData,
-      long blockSize,
-      CompressionCodecName codec,
-      boolean validating,
-      ParquetProperties props,
-      MemoryManager memoryManager,
-      CompressionCodecFactory codecFactory) {
-    this(
-        w,
-        writeSupport,
-        schema,
-        extraMetaData,
-        blockSize,
-        codec,
-        validating,
-        props,
-        memoryManager,
-        codecFactory,
-        codecFactory::release);
-  }
-
-  /**
    * @param w                   the file to write to
    * @param writeSupport        the class to convert incoming records
    * @param schema              the schema of the records
@@ -268,8 +192,9 @@ public class ParquetRecordWriter<T> extends RecordWriter<Void, T> {
    * @param codecFactory        the codec factory used to compress the pages
    * @param codecFactoryReleaser invoked to release {@code codecFactory} when this record writer is closed, or if
    *                             construction fails after the factory has already been assigned; a caller that
-   *                             shares {@code codecFactory} across multiple writers can pass a no-op here and
-   *                             manage the shared factory's lifecycle itself
+   *                             shares {@code codecFactory} across multiple writers used from the same thread
+   *                             (codec factories are not thread-safe) can pass a no-op here and manage the shared
+   *                             factory's lifecycle itself
    */
   ParquetRecordWriter(
       ParquetFileWriter w,
@@ -314,11 +239,25 @@ public class ParquetRecordWriter<T> extends RecordWriter<Void, T> {
   public void close(TaskAttemptContext context) throws IOException, InterruptedException {
     try {
       internalWriter.close();
-      // release after the writer closes in case it is used for a last flush
-    } finally {
+    } catch (Throwable t) {
+      try {
+        releaseResources();
+      } catch (Throwable suppressed) {
+        t.addSuppressed(suppressed);
+      }
+      throw t;
+    }
+    // release after the writer closes in case it is used for a last flush
+    releaseResources();
+  }
+
+  private void releaseResources() {
+    try {
       if (codecFactoryReleaser != null) {
         codecFactoryReleaser.run();
       }
+    } finally {
+      // the memory manager is shared by every writer of the JVM: never leave a closed writer registered in it
       if (memoryManager != null) {
         memoryManager.removeWriter(internalWriter);
       }

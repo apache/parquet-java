@@ -619,31 +619,48 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
           + "be reset by the new value: " + maxLoad);
     }
 
-    CompressionCodecFactory codecFactory = getCodecFactory(conf, props);
-    LOG.debug("Using codec factory: {}", codecFactory.getClass().getName());
+    try {
+      CompressionCodecFactory codecFactory =
+          Objects.requireNonNull(getCodecFactory(conf, props), "getCodecFactory returned null");
+      LOG.debug("Using codec factory: {}", codecFactory.getClass().getName());
 
-    return new ParquetRecordWriter<T>(
-        w,
-        writeSupport,
-        fileWriteContext.getSchema(),
-        fileWriteContext.getExtraMetaData(),
-        blockSize,
-        codec,
-        validating,
-        props,
-        memoryManager,
-        codecFactory,
-        () -> releaseCodecFactory(conf, props, codecFactory));
+      return new ParquetRecordWriter<T>(
+          w,
+          writeSupport,
+          fileWriteContext.getSchema(),
+          fileWriteContext.getExtraMetaData(),
+          blockSize,
+          codec,
+          validating,
+          props,
+          memoryManager,
+          codecFactory,
+          () -> releaseCodecFactory(conf, props, codecFactory));
+    } catch (RuntimeException | Error e) {
+      // The record writer releases the codec factory if its construction fails. Abort the file writer before
+      // closing it, like InternalParquetRecordWriter#close does, so the partial file is not flushed (GH-3350).
+      w.abort();
+      try {
+        w.close();
+      } catch (IOException | RuntimeException | Error suppressed) {
+        e.addSuppressed(suppressed);
+      }
+      throw e;
+    }
   }
 
   /**
    * Returns the {@link CompressionCodecFactory codec factory} used for compressing the pages of the written file.
    * <p>
    * Subclasses may override this method to return a custom codec factory; for example the direct memory based one
-   * created by {@link HadoopCodecs#newDirectFactory(Configuration, ByteBufferAllocator, int)} to compress the pages
-   * without copying through the Java heap. The returned factory is passed to {@link #releaseCodecFactory} once the
-   * record writer returned by {@link #getRecordWriter(Configuration, Path, CompressionCodecName, Mode)} is closed,
-   * or if construction of that record writer fails after the factory was acquired.
+   * created by {@link HadoopCodecs#newDirectFactory(Configuration, ByteBufferAllocator, int)}, which compresses
+   * SNAPPY and ZSTD pages through direct {@link java.nio.ByteBuffer}s with the native codec libraries instead of the
+   * Hadoop codec streams. The returned factory is passed to {@link #releaseCodecFactory} once the record writer
+   * returned by {@link #getRecordWriter(Configuration, Path, CompressionCodecName, Mode)} is closed, or if
+   * construction of that record writer fails after the factory was acquired.
+   * <p>
+   * Codec factories and the compressors they return are not thread-safe, so the returned factory must not be used
+   * concurrently by any other writer; see {@link #releaseCodecFactory} for sharing a factory across writers.
    *
    * @param conf the Hadoop configuration providing the compression codec settings (e.g. per-codec compression
    *             level) consumed by the default codec factory implementation
@@ -664,7 +681,9 @@ public class ParquetOutputFormat<T> extends FileOutputFormat<Void, T> {
    * initializing a native/direct memory codec across several {@link #getRecordWriter} calls) must override this
    * method to make it a no-op (or reference count the shared instance) and manage the shared factory's lifecycle
    * themselves; otherwise the factory would be torn down as soon as the first writer sharing it closes, while a
-   * sibling writer may still be using it.
+   * sibling writer may still be using it. As codec factories and the compressors they return are not thread-safe,
+   * such a shared factory may only be used by writers running on the same thread (for example one factory per
+   * thread); writers that may write concurrently would corrupt each other's pages.
    *
    * @param conf the Hadoop configuration that was passed to {@link #getCodecFactory}
    * @param props the parquet encoding properties that were passed to {@link #getCodecFactory}
